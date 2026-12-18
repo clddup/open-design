@@ -74,7 +74,7 @@ impl Workbench {
         if s.frame.as_ref() == Some(&frame) {
             return Ok(());
         }
-        if s.display.is_none() {
+        if !cfg!(test) && s.display.is_none() {
             s.display = Some(Display::new(ui)?);
         }
         let canvas = &self.canvas;
@@ -230,5 +230,63 @@ impl Workbench {
 
     pub(super) fn fit(&mut self) {
         self.stage.fit = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{Context, Offscreen, Theme};
+
+    fn check(width: f32, height: f32, scale: f32, dark: bool) -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut app = workbench(Host::open(root.path())?)?;
+        app.state.activity = application::Activity {
+            service: "请配置模型服务".into(),
+            ..Default::default()
+        };
+        let mut target = Offscreen::new(width, height, scale).unwrap();
+        let mut context = Context::new(if dark { Theme::dark() } else { Theme::light() });
+        for _ in 0..3 {
+            context.frame(&mut target, &mut app);
+        }
+        let area = app.stage.frame.as_ref().expect("stage laid out").area;
+        let pixels = target.snapshot();
+        if let Some(dir) = std::env::var_os("OD_LAYOUT_CAPTURES") {
+            use skia_safe::{EncodedImageFormat, surfaces};
+            let mut img =
+                surfaces::raster_n32_premul((pixels.width as i32, pixels.height as i32)).unwrap();
+            let mut map = img.canvas().peek_pixels().unwrap();
+            for (p, value) in map
+                .bytes_mut()
+                .unwrap()
+                .chunks_exact_mut(4)
+                .zip(&pixels.pixels)
+            {
+                p.copy_from_slice(&value.to_le_bytes());
+            }
+            let bytes = map.encode(EncodedImageFormat::PNG, None).unwrap();
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("ui-{width}.png")),
+                bytes,
+            )?;
+        }
+        assert_eq!(area.scale, scale);
+        assert_eq!(area.x, if width >= 1000. { 245. } else { 0. });
+        assert!(
+            (area.x + area.width + app.panels.right.min(width * 0.43) + 5. - width).abs() <= 1.,
+            "{area:?}"
+        );
+        assert!((area.y + area.height - height).abs() <= 1., "{area:?}");
+        assert!(area.width > 380. && area.height > 380.);
+        assert!(app.notice.is_empty(), "{}", app.notice);
+        Ok(())
+    }
+
+    #[test]
+    fn workbench_layout_keeps_the_stage_between_visible_panels() -> Result<()> {
+        check(1420., 900., 1., false)?;
+        check(750., 500., 1., true)?;
+        check(1280., 800., 2., false)
     }
 }
