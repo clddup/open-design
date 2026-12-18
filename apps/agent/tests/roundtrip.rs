@@ -146,7 +146,7 @@ fn stop_revokes_in_flight_response() {
         stream
     });
     until(&mut host, |_| rx.try_recv().is_ok());
-    let id = host.snapshot().unwrap().current.id;
+    let id = host.snapshot().unwrap().activity.current_run.unwrap();
     let stream = provider.join().unwrap();
     serve(stream, vec![edit("#aaaaaa")]);
     host.handle(Command::Stop(id)).unwrap();
@@ -250,7 +250,7 @@ fn critique(listener: &TcpListener) -> TcpStream {
     stream
 }
 
-fn after_critique(listener: &TcpListener) -> (TcpStream, Value) {
+fn author_request(listener: &TcpListener) -> (TcpStream, Value) {
     let (stream, _) = listener.accept().unwrap();
     let body = receive(&stream);
     assert!(body["tools"].is_array());
@@ -265,14 +265,14 @@ fn isolated_visual_review_can_inform_a_real_refinement() {
     let provider = thread::spawn(move || {
         let stream = critique(&listener);
         serve(stream, vec![answer("对比过强，建议压暗")]);
-        let (stream, ctx) = after_critique(&listener);
+        let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["last_tool_result"]["reviewed_revision"], 1);
         assert_eq!(
             ctx["last_tool_result"]["visual_review"],
             "对比过强，建议压暗"
         );
         serve(stream, vec![edit("#dabb36")]);
-        let (stream, ctx) = after_critique(&listener);
+        let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 2);
         assert_eq!(ctx["nodes"][0]["fill"], "#dabb36");
         serve(stream, vec![answer("已调整色卡。")]);
@@ -304,7 +304,7 @@ fn concurrent_human_edit_discards_review_of_stale_pixels() {
         let stream = critique(&listener);
         rx.recv_timeout(Duration::from_secs(4)).unwrap();
         serve(stream, vec![answer("不要转发这次旧结论")]);
-        let (stream, ctx) = after_critique(&listener);
+        let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 2);
         assert!(
             ctx["last_tool_result"]["failed"]
@@ -334,6 +334,68 @@ fn concurrent_human_edit_discards_review_of_stale_pixels() {
     let current = host.snapshot().unwrap();
     assert_eq!(current.revision, 2);
     assert!(current.messages.iter().all(|m| m.role != "review"));
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn redirect(host: &Host, id: &str, base: u64) -> Command {
+    let current = host.snapshot().unwrap().current;
+    Command::Redirect(
+        id.to_owned(),
+        Request {
+            conversation: current.id,
+            scope: Selection {
+                base,
+                ids: vec!["card".into()],
+                design: current.design,
+            },
+            restrict: true,
+            region: None,
+            text: "这张色卡保留，只换成绿色".into(),
+            model: "fixture".into(),
+        },
+    )
+}
+
+#[test]
+fn correction_revokes_only_the_previous_run_and_keeps_committed_work() {
+    let (mut host, listener, path) = create();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#ffeedd")]);
+        let (mut stream, _) = author_request(&listener);
+        let text = json!({"choices":[{"delta":{"content":"尝试另一种颜色"}}]});
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {text}\n\n").unwrap();
+        tx.send(stream).unwrap();
+        let (stream, context) = author_request(&listener);
+        assert_eq!(context["revision"], 1);
+        assert_eq!(context["only_edit_selection"], true);
+        assert_eq!(context["selected"][0]["id"], "card");
+        assert_eq!(context["conversation"][1]["body"], "尝试另一种颜色");
+        assert_eq!(
+            context["conversation"][2]["body"],
+            "这张色卡保留，只换成绿色"
+        );
+        serve(stream, vec![edit("#00ff00")]);
+        let (stream, context) = author_request(&listener);
+        assert_eq!(context["nodes"][0]["fill"], "#00ff00");
+        serve(stream, vec![answer("改好了")]);
+    });
+    until(&mut host, |h| {
+        !h.snapshot().unwrap().activity.partial.is_empty()
+    });
+    let mut stream = rx.recv().unwrap();
+    write!(stream, "data: {}\n\ndata: [DONE]\n\n", edit("#aaaaaa")).unwrap();
+    let id = host.snapshot().unwrap().activity.current_run.unwrap();
+    assert!(host.handle(redirect(&host, &id, 0)).is_err());
+    host.handle(redirect(&host, &id, 1)).unwrap();
+    assert!(host.handle(Command::Stop(id)).is_err());
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().revision, 2);
+    host.handle(Command::Undo).unwrap();
+    assert!(!host.snapshot().unwrap().scene.empty());
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }

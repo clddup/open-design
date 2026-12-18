@@ -4,9 +4,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 type Request = (Target, Command, cpui::Waker);
 
+pub enum Response {
+    Sent(String, String),
+    State(Box<Snapshot>),
+}
+
 pub struct Bridge {
     tx: Sender<Request>,
-    pub rx: Receiver<Result<Snapshot>>,
+    pub rx: Receiver<Result<Response>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -48,7 +53,7 @@ impl Drop for Bridge {
     }
 }
 
-fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Snapshot>>) {
+fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Response>>) {
     use mpsc::RecvTimeoutError;
     let mut wake = None;
     loop {
@@ -61,13 +66,10 @@ fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Snap
         match next {
             Ok((target, cmd, waker)) => {
                 wake = Some(waker);
-                changed = !matches!(cmd, Command::View(..));
-                if let Err(e) = host.dispatch(target, cmd) {
-                    changed = true;
-                    if events.send(Err(e)).is_err() {
-                        break;
-                    }
-                }
+                let Some(update) = dispatch(&mut host, target, cmd, &events) else {
+                    break;
+                };
+                changed = update;
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -83,7 +85,10 @@ fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Snap
             }
         }
         if changed {
-            if events.send(host.snapshot()).is_err() {
+            if events
+                .send(host.snapshot().map(Box::new).map(Response::State))
+                .is_err()
+            {
                 break;
             }
             if let Some(w) = &wake {
@@ -91,4 +96,27 @@ fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Snap
             }
         }
     }
+}
+
+fn dispatch(
+    host: &mut Host,
+    target: Target,
+    cmd: Command,
+    events: &Sender<Result<Response>>,
+) -> Option<bool> {
+    let changed = !matches!(cmd, Command::View(..));
+    let ack = match &cmd {
+        Command::Send(r) | Command::Redirect(_, r) => {
+            Some(Response::Sent(r.conversation.clone(), r.text.clone()))
+        }
+        _ => None,
+    };
+    if let Err(e) = host.dispatch(target, cmd) {
+        events.send(Err(e)).ok()?;
+        return Some(true);
+    }
+    if let Some(sent) = ack {
+        events.send(Ok(sent)).ok()?;
+    }
+    Some(changed)
 }

@@ -35,6 +35,7 @@ pub enum Command {
     },
     Revoke(String),
     Send(Request),
+    Redirect(String, Request),
     Stop(String),
     New {
         reuse: bool,
@@ -220,8 +221,9 @@ impl Host {
                 board,
             } => self.grant(design, client, board),
             Command::Revoke(id) => self.revoke(id),
-            Command::Send(request) => self.start(request),
-            Command::Stop(session) => self.stop(&session),
+            Command::Send(request) => self.start(request, None),
+            Command::Redirect(id, request) => self.start(request, Some(&id)),
+            Command::Stop(id) => self.stop(&id),
             Command::New { reuse } => {
                 let id = self.store.create(reuse.then_some(&self.current.design))?;
                 self.switch(&id)

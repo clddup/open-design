@@ -78,10 +78,11 @@ impl Workbench {
                 }
             }
         });
-        self.attachment_list(ui, &session, running);
     }
 
-    fn attachment_list(&mut self, ui: &mut Ui<'_>, session: &str, running: bool) {
+    pub(super) fn attachment_list(&mut self, ui: &mut Ui<'_>) {
+        let session = self.state.current.id.clone();
+        let running = self.state.activity.current_run.is_some();
         if self.state.attachments.is_empty() {
             return;
         }

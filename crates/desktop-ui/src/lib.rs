@@ -153,11 +153,12 @@ impl Workbench {
         while let Ok(result) = self.bridge.rx.try_recv() {
             match result {
                 Err(e) => self.notice = format!("{e:#}"),
-                Ok(state) => {
+                Ok(bridge::Response::Sent(id, text)) => self.composer.accepted(&id, &text),
+                Ok(bridge::Response::State(state)) => {
                     let switched = state.current.id != self.state.current.id;
                     let preview = state.preview != self.state.preview;
                     let first = self.state.scene.empty() && !state.scene.empty();
-                    self.state = state;
+                    self.state = *state;
                     if switched || preview {
                         if switched {
                             self.panels.history_only = false;

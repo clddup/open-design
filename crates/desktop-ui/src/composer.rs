@@ -10,6 +10,12 @@ pub(super) struct Composer {
 }
 
 impl Composer {
+    pub(super) fn accepted(&mut self, id: &str, text: &str) {
+        if self.drafts.get(id).is_some_and(|draft| draft == text) {
+            self.drafts.remove(id);
+        }
+    }
+
     pub(super) fn reset_model(&mut self) {
         self.model = 0;
     }
@@ -17,33 +23,29 @@ impl Composer {
 
 impl Workbench {
     pub(super) fn compose(&mut self, ui: &mut Ui<'_>) {
-        self.references(ui);
         self.model_picker(ui);
         self.scope_controls(ui);
         let session = self.state.current.id.clone();
-        let activity = &self.state.activity;
-        let running = activity.running.contains(&session);
-        let ready = !activity.models.is_empty();
+        let run = self.state.activity.current_run.clone();
+        let model = self.state.activity.models.get(self.composer.model).cloned();
         let text = self.composer.drafts.entry(session.clone()).or_default();
         ui.text_input(text)
             .w_fill()
             .multiline(3)
-            .placeholder("描述想要的设计，或指出需要调整的地方…");
-        if running {
-            if ui.button("停止生成").w_fill().clicked() {
-                self.send(ui, Command::Stop(session));
-            }
-        } else if ui
-            .button("发送")
-            .primary()
-            .w_fill()
-            .disabled(!ready || text.trim().is_empty() || self.state.preview.is_some())
-            .clicked()
-        {
+            .placeholder(if run.is_some() {
+                "补充要求，将停止原任务并从当前设计继续…"
+            } else {
+                "描述想要的设计，或指出需要调整的地方…"
+            });
+        let disabled = model.is_none() || text.trim().is_empty() || self.state.preview.is_some();
+        let (stop, send) = send_controls(ui, run.is_some(), disabled);
+        if stop && let Some(id) = run {
+            self.send(ui, Command::Stop(id));
+        } else if send && let Some(model) = model {
             let request = Request {
                 conversation: session,
-                model: activity.models[self.composer.model].clone(),
-                text: std::mem::take(text),
+                model,
+                text: text.clone(),
                 restrict: self.composer.restrict,
                 region: self.canvas.region_xywh(),
                 scope: Selection {
@@ -52,9 +54,16 @@ impl Workbench {
                     ids: self.canvas.selected.clone(),
                 },
             };
-            self.send(ui, Command::Send(request));
+            self.send(
+                ui,
+                match run {
+                    Some(id) => Command::Redirect(id, request),
+                    None => Command::Send(request),
+                },
+            );
         }
     }
+
     fn scope_controls(&mut self, ui: &mut Ui<'_>) {
         if !self.canvas.selected.is_empty() {
             ui.checkbox(&mut self.composer.restrict, "仅修改选区及其子对象");
@@ -107,4 +116,24 @@ impl Workbench {
             ui.text(&activity.service).muted().text_sm();
         }
     }
+}
+
+fn send_controls(ui: &mut Ui<'_>, running: bool, disabled: bool) -> (bool, bool) {
+    let mut send = false;
+    let mut stop = false;
+    ui.row().w_fill().gap(8).children(|ui| {
+        let label = if running {
+            stop = ui.button("停止生成").outline().clicked();
+            "补充并继续"
+        } else {
+            "发送"
+        };
+        send = ui
+            .button(label)
+            .primary()
+            .w_fill()
+            .disabled(disabled)
+            .clicked();
+    });
+    (stop, send)
 }

@@ -7,7 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use design_api::Tool;
 use model_gateway::Gateway;
 use serde_json::{Value, json};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use tokio::{runtime::Runtime, sync::oneshot, task::JoinHandle};
 
 pub struct Request {
@@ -41,11 +41,6 @@ enum Event {
     Text(String),
     Stop(String),
 }
-struct Update {
-    id: String,
-    event: Event,
-}
-
 struct Run {
     conversation: Conversation,
     base: u64,
@@ -56,6 +51,7 @@ struct Run {
     reviewing: Option<u64>,
     last_error: Option<String>,
     worker: JoinHandle<()>,
+    events: Receiver<Event>,
 }
 
 pub(super) struct Jobs {
@@ -63,8 +59,6 @@ pub(super) struct Jobs {
     executable: PathBuf,
     pub(super) runtime: Runtime,
     active: HashMap<String, Run>,
-    tx: Sender<Update>,
-    rx: Receiver<Update>,
 }
 
 #[derive(Default)]
@@ -72,6 +66,7 @@ pub struct Activity {
     pub service: String,
     pub models: Vec<String>,
     pub running: Vec<String>,
+    pub current_run: Option<String>,
     pub partial: String,
     pub reviewing: Option<u64>,
 }
@@ -82,7 +77,6 @@ impl Jobs {
     }
 
     pub(super) fn new() -> Result<Self> {
-        let (tx, rx) = mpsc::channel();
         let executable = std::env::current_exe()?
             .with_file_name(format!("od-agent{}", std::env::consts::EXE_SUFFIX));
         Ok(Self {
@@ -93,8 +87,6 @@ impl Jobs {
                 .enable_all()
                 .build()?,
             active: HashMap::new(),
-            tx,
-            rx,
         })
     }
 
@@ -107,9 +99,10 @@ impl Jobs {
             }
             Err(e) => a.service = e.to_string(),
         }
-        for job in self.active.values() {
+        for (id, job) in &self.active {
             a.running.push(job.conversation.id.clone());
             if job.conversation.id == session {
+                a.current_run = Some(id.clone());
                 a.partial = job.partial.clone();
                 a.reviewing = job.reviewing;
             }
@@ -156,30 +149,33 @@ impl Host {
         Ok(())
     }
 
-    pub(super) fn start(&mut self, r: Request) -> Result<()> {
+    pub(super) fn start(&mut self, r: Request, replacing: Option<&str>) -> Result<()> {
         self.validate_request(&r)?;
-        let jobs = &mut self.jobs;
-        ensure!(
-            !jobs
-                .active
-                .values()
-                .any(|j| j.conversation.id == self.current.id),
-            "请先停止当前任务"
-        );
+        let jobs = &self.jobs;
+        let active = jobs
+            .active
+            .iter()
+            .find(|(_, run)| run.conversation.id == r.conversation)
+            .map(|(id, _)| id.as_str());
+        ensure!(active == replacing, "当前任务已经变化，请重新发送");
         let gateway = jobs
             .gateway
             .as_ref()
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .clone();
         ensure!(gateway.models.contains(&r.model), "模型未配置");
+        if let Some(id) = replacing {
+            self.stop(id)?;
+        }
         self.store.message(&self.current.id, "user", &r.text)?;
+        let jobs = &mut self.jobs;
+        let (sender, events) = mpsc::channel();
         let id = Uuid::new_v4().to_string();
         let process = process::Process {
             path: jobs.executable.clone(),
-            id: id.clone(),
             model: r.model,
             gateway,
-            sender: jobs.tx.clone(),
+            sender,
         };
         let job = Run {
             conversation: self.current.clone(),
@@ -191,63 +187,87 @@ impl Host {
             reviewing: None,
             last_error: None,
             worker: jobs.runtime.spawn(process.run()),
+            events,
         };
         jobs.active.insert(id, job);
         Ok(())
     }
 
-    pub(super) fn stop(&mut self, session: &str) -> Result<()> {
-        let id = self
-            .jobs
-            .active
-            .iter()
-            .find(|(_, job)| job.conversation.id == session)
-            .map(|(id, _)| id.clone())
-            .context("任务已结束")?;
-        let mut job = self.jobs.active.remove(&id).context("任务已停止")?;
+    pub(super) fn stop(&mut self, id: &str) -> Result<()> {
+        let mut job = self.jobs.active.remove(id).context("任务已结束")?;
         job.worker.abort();
+        // Preserve already received text but never execute a queued operation after revocation.
+        for event in job.events.try_iter() {
+            if let Event::Text(delta) = event {
+                job.partial.push_str(&delta);
+            }
+        }
         job.flush(&mut self.store)?;
         self.store
-            .message(session, "status", "已停止，保留已提交内容")
+            .message(&job.conversation.id, "status", "已停止，保留已提交内容")
     }
 
-    /// Removing the run before handling its final event makes late messages harmless.
     pub fn poll(&mut self) -> Result<bool> {
         let mut changed = false;
-        for update in self.jobs.rx.try_iter().take(256) {
-            let Some(mut job) = self.jobs.active.remove(&update.id) else {
-                continue;
-            };
-            changed = true;
-            match update.event {
-                Event::Text(delta) => job.partial.push_str(&delta),
-                Event::Stop(status) => {
-                    job.flush(&mut self.store)?;
-                    self.store
-                        .message(&job.conversation.id, "status", &status)?;
-                    continue;
-                }
-                Event::Observe(step, reply) => {
-                    job.flush(&mut self.store)?;
-                    let e = self
-                        .editors
-                        .get_mut(&job.conversation.design)
-                        .context("作品未打开")?;
-                    let result = job.observe(e, &mut self.store, step, &update.id);
-                    if reply.send(result).is_err() {
-                        self.store
-                            .message(&job.conversation.id, "status", "Agent 连接中断")?;
-                        continue;
-                    }
-                }
+        let jobs = &mut self.jobs.active;
+        for id in jobs.keys().cloned().collect::<Vec<_>>() {
+            let mut job = jobs.remove(&id).context("任务已结束")?;
+            let e = self
+                .editors
+                .get_mut(&job.conversation.design)
+                .context("作品未打开")?;
+            if job.drain(e, &mut self.store, &id, &mut changed)? {
+                jobs.insert(id, job);
             }
-            self.jobs.active.insert(update.id, job);
         }
         Ok(changed)
     }
 }
 
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
 impl Run {
+    fn drain(
+        &mut self,
+        e: &mut Editor,
+        store: &mut Store,
+        id: &str,
+        changed: &mut bool,
+    ) -> Result<bool> {
+        for _ in 0..256 {
+            let event = match self.events.try_recv() {
+                Ok(event) => event,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => Event::Stop("Agent 连接中断".into()),
+            };
+            *changed = true;
+            match event {
+                Event::Text(delta) => self.partial.push_str(&delta),
+                Event::Stop(status) => {
+                    self.flush(store)?;
+                    store.message(&self.conversation.id, "status", &status)?;
+                    return Ok(false);
+                }
+                Event::Observe(step, reply) => {
+                    self.flush(store)?;
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    let result = self.observe(e, store, step, id);
+                    if reply.send(result).is_err() {
+                        store.message(&self.conversation.id, "status", "Agent 连接中断")?;
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn flush(&mut self, store: &mut Store) -> Result<()> {
         if !self.partial.is_empty() {
             store.message(&self.conversation.id, "assistant", &self.partial)?;

@@ -1,4 +1,4 @@
-use super::{Event, Step, Update};
+use super::{Event, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{WIRE_LIMIT, Worker};
 use model_gateway::{Gateway, Prompt};
@@ -14,17 +14,13 @@ pub(super) struct Process {
     pub path: PathBuf,
     pub gateway: Gateway,
     pub model: String,
-    pub id: String,
-    pub sender: Sender<Update>,
+    pub sender: Sender<Event>,
 }
 
 impl Process {
     fn send(&self, event: Event) -> Result<()> {
         self.sender
-            .send(Update {
-                id: self.id.clone(),
-                event,
-            })
+            .send(event)
             .map_err(|_| anyhow::anyhow!("host disconnected"))
     }
 

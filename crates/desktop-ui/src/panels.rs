@@ -196,10 +196,12 @@ impl Workbench {
             self.session_header(ui);
             ui.scroll().fill().stick_to_end().gap(10).children(|ui| {
                 self.timeline(ui);
+                if !self.state.scene.empty() && self.state.preview.is_none() {
+                    self.inspector(ui);
+                }
+                self.attachment_list(ui);
             });
-            if !self.state.scene.empty() && self.state.preview.is_none() {
-                self.inspector(ui);
-            }
+            self.references(ui);
             self.compose(ui);
         });
     }
