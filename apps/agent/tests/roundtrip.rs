@@ -81,21 +81,25 @@ fn configured_fixture(
             .unwrap(),
         env!("CARGO_BIN_EXE_od-agent").into(),
     );
-    let s = host.snapshot().unwrap();
-    host.handle(Command::Send(Request {
+    host.handle(Command::Send(request(&host, "请制作一张色卡")))
+        .unwrap();
+    (host, listener, path)
+}
+
+fn request(h: &Host, text: &str) -> Request {
+    let s = h.snapshot().unwrap();
+    Request {
         conversation: s.current.id,
         scope: Selection {
-            base: 0,
-            ids: vec![],
             design: s.current.design,
+            base: s.revision,
+            ids: vec![],
         },
+        text: text.into(),
+        model: s.activity.first_model().unwrap(),
         restrict: false,
         region: None,
-        text: "请制作一张色卡".into(),
-        model: s.activity.first_model().unwrap(),
-    }))
-    .unwrap();
-    (host, listener, path)
+    }
 }
 
 fn until(host: &mut Host, done: impl Fn(&Host) -> bool) {

@@ -68,7 +68,6 @@ struct Run {
     summary: bool,
     progress: Progress,
     reviewing: Option<u64>,
-    recent_ids: Vec<String>,
     reads: inspect::ReadHistory,
     last_error: Option<String>,
     worker: JoinHandle<()>,
@@ -240,7 +239,6 @@ impl Host {
             summary: false,
             progress: Progress::new(&process.model),
             reviewing: None,
-            recent_ids: Vec::new(),
             reads: Default::default(),
             last_error: None,
             worker: jobs.runtime.spawn(process.run()),
@@ -403,7 +401,7 @@ impl Run {
             .take(100)
             .map(|n| json!([n.id, n.name, n.width, n.height]))
             .collect();
-        let nodes = inspect::context_nodes(&e.doc, &self.recent_ids);
+        let nodes = inspect::context_nodes(&e.doc, &e.recent_ids);
         let mut images = Vec::new();
         if !e.scene.empty() {
             images.push(STANDARD.encode(e.scene.png(1440)?));
@@ -493,7 +491,6 @@ impl Run {
             selected,
         )?;
         e.record(task, inverse);
-        self.recent_ids = inspect::recent_ids(&changes);
         Ok(json!({"committed":e.doc.revision(),"label":label}))
     }
 }

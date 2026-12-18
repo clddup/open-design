@@ -1,22 +1,6 @@
 use super::*;
 use application::Reference;
 
-fn request(h: &Host, text: &str) -> Request {
-    let s = h.snapshot().unwrap();
-    Request {
-        conversation: s.current.id,
-        scope: Selection {
-            design: s.current.design,
-            base: s.revision,
-            ids: vec![],
-        },
-        text: text.into(),
-        model: s.activity.first_model().unwrap(),
-        restrict: false,
-        region: None,
-    }
-}
-
 fn reference(h: &mut Host, r: Reference) {
     let id = h.snapshot().unwrap().current.id;
     h.handle(Command::Reference(id, r)).unwrap();

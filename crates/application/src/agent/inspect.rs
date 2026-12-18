@@ -16,19 +16,37 @@ pub(super) fn prior_edits(history: &[Message]) -> Vec<Value> {
     edits
 }
 
-pub(super) fn recent_ids(edit: &Edit) -> Vec<String> {
-    edit.put
-        .iter()
-        .rev()
-        .take(64)
-        .map(|n| n.id.clone())
-        .collect()
+const LIMIT: usize = 120;
+
+impl Editor {
+    pub(crate) fn load_recent_ids(
+        store: &Store,
+        design: &str,
+        doc: &Document,
+    ) -> Result<Vec<String>> {
+        if doc.nodes().len() <= LIMIT {
+            return Ok(Vec::new());
+        }
+        Ok(store
+            .edit_at(design, doc.revision())?
+            .as_ref()
+            .map(Self::changed_ids)
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn changed_ids(edit: &Edit) -> Vec<String> {
+        edit.put
+            .iter()
+            .rev()
+            .take(64)
+            .map(|n| n.id.clone())
+            .collect()
+    }
 }
 
 // Keep the bounded sample in stable ID order, but don't make a large document's
 // last edit invisible just because its IDs sort after the first page.
 pub(super) fn context_nodes<'a>(doc: &'a Document, recent: &[String]) -> Vec<&'a Node> {
-    const LIMIT: usize = 120;
     let nodes = doc.nodes();
     if nodes.len() <= LIMIT || recent.is_empty() {
         return nodes.values().take(LIMIT).collect();

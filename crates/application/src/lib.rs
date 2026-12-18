@@ -127,6 +127,7 @@ pub struct Snapshot {
 
 struct Editor {
     last_task: Option<String>,
+    recent_ids: Vec<String>,
     doc: Document,
     scene: Arc<Scene>,
     movement: Option<Arc<Scene>>,
@@ -430,6 +431,7 @@ impl Editor {
         let doc = store.load(id, store.revision(id)?)?;
         let scene = Arc::new(Scene::with_assets(&doc, |id| store.asset(id))?);
         Ok(Self {
+            recent_ids: Self::load_recent_ids(store, id, &doc)?,
             doc,
             scene,
             movement: None,
@@ -457,6 +459,7 @@ impl Editor {
             store.append(session, doc, edit, label, task)?;
             Ok(scene)
         })?;
+        self.recent_ids = Self::changed_ids(edit);
         self.scene = scene;
         Ok(inverse)
     }

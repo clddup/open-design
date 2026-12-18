@@ -29,22 +29,52 @@ fn latest_edit_remains_visible_outside_the_first_page_of_a_large_design() {
         serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
         let (stream, follow_up) = author_request(&listener);
         serve(stream, vec![answer("已调整末行。")]);
-        for ctx in [after, follow_up] {
-            assert_eq!(ctx["revision"], 3);
-            let nodes = ctx["nodes"].as_array().unwrap();
-            assert_eq!(nodes.len(), 120);
-            assert!(
-                nodes
-                    .iter()
-                    .any(|n| n["id"] == "row-131" && n["width"] == 96.0)
-            );
-            assert!(nodes.iter().any(|n| n["id"] == "card"));
-        }
+        check_last_row(&after);
+        check_last_row(&follow_up);
+        listener
     });
     until(&mut host, |h| !h.running());
-    provider.join().unwrap();
+    let listener = provider.join().unwrap();
+    resume_large_design(&mut host, listener.try_clone().unwrap());
+    drop(host);
+    let mut host = Host::open(&path).unwrap();
+    resume_large_design(&mut host, listener);
     drop(host);
     fs::remove_dir_all(path).unwrap();
+}
+
+fn check_last_row(ctx: &Value) {
+    assert_eq!(ctx["revision"], 3);
+    let nodes = ctx["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 120);
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n["id"] == "row-131" && n["width"] == 96.0)
+    );
+    assert!(nodes.iter().any(|n| n["id"] == "card"));
+}
+
+fn resume_large_design(host: &mut Host, listener: TcpListener) {
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    host.configure(
+        Gateway::new("openai", &url, String::new(), "fixture").unwrap(),
+        env!("CARGO_BIN_EXE_od-agent").into(),
+    );
+    host.handle(Command::Resume(request(host, "继续"))).unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, ctx) = author_request(&listener);
+        serve(stream, vec![answer("末行已经调整。")]);
+        ctx
+    });
+    until(host, |h| !h.running());
+    let ctx = provider.join().unwrap();
+    assert_eq!(ctx["run_progress"]["recent_commits"], json!([]));
+    assert_eq!(ctx["recent_reads"], json!([]));
+    check_last_row(&ctx);
 }
 
 #[test]

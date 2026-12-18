@@ -265,6 +265,22 @@ impl Store {
             .context("invalid revision")
     }
 
+    /// An imported snapshot can exist without an edit at its initial revision.
+    pub fn edit_at(&self, design: &str, revision: u64) -> Result<Option<Edit>> {
+        let body = self
+            .db
+            .query_row(
+                "SELECT body FROM edits WHERE design=? AND revision=?",
+                params![design, i64::try_from(revision)?],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        body.as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .context("无法读取作品编辑记录")
+    }
+
     pub fn load(&self, design: &str, revision: u64) -> Result<Document> {
         let mut doc = self.checkpoint(design, revision)?;
         let mut stmt = self.db.prepare(
