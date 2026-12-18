@@ -5,6 +5,7 @@ mod layout;
 mod projection;
 pub use components::*;
 pub use layout::*;
+pub use projection::BoardKey;
 mod typography;
 use anyhow::{Result, ensure};
 pub use appearance::*;

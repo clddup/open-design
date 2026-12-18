@@ -210,3 +210,41 @@ fn ten_thousand_objects_keep_paint_order_and_exact_selection() -> Result<()> {
     assert_eq!(s.hit((21., 21.)), Some("tile0"));
     Ok(())
 }
+
+#[test]
+fn changed_board_rerecords_without_reloading_unaffected_assets() -> Result<()> {
+    let png = scene(vec![board()])?.png(64)?;
+    let asset = "a".repeat(64);
+    let image = child(Content::Image {
+        asset: asset.clone(),
+        fit: Default::default(),
+    });
+    let mut other = Node {
+        id: "other".into(),
+        x: 450.,
+        ..board()
+    };
+    let mut doc = Document::default();
+    let edit = |put| Edit {
+        put,
+        remove: vec![],
+    };
+    doc.apply(0, &edit(vec![board(), image, other.clone()]))?;
+    let first = Scene::with_assets(&doc, |_| Ok(png.clone()))?;
+    other.fill = "#990022".into();
+    other.z = -1;
+    doc.apply(1, &edit(vec![other]))?;
+    let updated = first.updated(&doc, |_| anyhow::bail!("unexpected asset load"))?;
+    assert!(Arc::ptr_eq(&first.layers[0], &updated.layers[1]));
+    assert!(!Arc::ptr_eq(&first.layers[1], &updated.layers[0]));
+    assert_eq!(updated.hit((100., 145.)), Some("object"));
+    let full = Scene::with_assets(&doc, |_| Ok(png.clone()))?;
+    assert_eq!(updated.png(900)?, full.png(900)?);
+    let unrelated = Document::restore(doc.revision(), doc.nodes().clone())?;
+    assert!(
+        updated
+            .updated(&unrelated, |_| anyhow::bail!("new document"))
+            .is_err()
+    );
+    Ok(())
+}

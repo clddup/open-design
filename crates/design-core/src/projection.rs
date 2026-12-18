@@ -270,13 +270,33 @@ impl Node {
     }
 }
 
+/// Opaque cache identity. A weak key cannot retain old design content or match an
+/// unrelated document with the same ID and revision.
+pub struct BoardKey(std::sync::Weak<Board>);
+
+impl PartialEq for BoardKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
 impl Document {
+    pub fn boards(&self) -> impl Iterator<Item = (&Node, BoardKey)> {
+        self.projection.boards.iter().map(|(id, board)| {
+            let root = board.values[id]
+                .as_deref()
+                .unwrap_or_else(|| &self.nodes[id]);
+            (root, BoardKey(Arc::downgrade(board)))
+        })
+    }
+
     /// IDs containing '/' denote read-only descendants. Edits address their instance root.
     pub fn rendered<'a>(&'a self, board: Option<&'a str>) -> impl Iterator<Item = &'a Node> {
+        use std::ops::Bound::{Included, Unbounded};
+        let bound = board.map_or(Unbounded, Included);
         self.projection
             .boards
-            .iter()
-            .filter(move |(id, _)| board.is_none_or(|b| b == id.as_str()))
+            .range::<str, _>((bound, bound))
             .flat_map(|(_, v)| v.values.iter())
             .map(|(id, n)| n.as_deref().unwrap_or_else(|| &self.nodes[id]))
     }

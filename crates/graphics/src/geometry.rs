@@ -35,7 +35,7 @@ pub(super) struct Hit {
     pub id: String,
     pub name: String,
     pub text: Option<String>,
-    pub parent: Option<usize>,
+    pub parent: Option<Arc<Hit>>,
     pub bounds: Rect,
     inverse: Matrix,
     pub shape: RRect,
@@ -45,7 +45,7 @@ pub(super) struct Hit {
 }
 
 impl Hit {
-    pub fn new(n: &Node, parent: Option<usize>, world: &Matrix, bounds: Rect) -> Result<Self> {
+    pub fn new(n: &Node, parent: Option<Arc<Hit>>, world: &Matrix, bounds: Rect) -> Result<Self> {
         let mask = n.appearance.mask.as_deref().map(parse_path).transpose()?;
         let path = vector(n)?;
         let outline = match (&path, &n.appearance.stroke) {
@@ -136,7 +136,7 @@ impl Scene {
                     if !item.contains(p) {
                         return false;
                     }
-                    current = item.parent.map(|i| &self.hits[i]);
+                    current = item.parent.as_ref();
                 }
                 true
             })
@@ -173,10 +173,10 @@ impl Scene {
 
     pub fn parent_delta(&self, id: &str, delta: (f32, f32)) -> Result<(f32, f32)> {
         let hit = self.object(id).context("object not visible")?;
-        let Some(parent) = hit.parent else {
+        let Some(parent) = &hit.parent else {
             return Ok(delta);
         };
-        let v = self.hits[parent].inverse.map_vector(delta);
+        let v = parent.inverse.map_vector(delta);
         Ok((v.x, v.y))
     }
 }
@@ -200,8 +200,10 @@ impl Scene {
             bounds.center_y() + delta.1,
             bounds.bottom + delta.1,
         ];
-        for (i, target) in self.hits.iter().enumerate() {
-            if (target.parent != active.parent && Some(i) != active.parent) || target.id == id {
+        let parent = active.parent.as_ref().map(Arc::as_ptr);
+        for target in &self.hits {
+            let sibling = target.parent.as_ref().map(Arc::as_ptr) == parent;
+            if (!sibling && Some(Arc::as_ptr(target)) != parent) || target.id == id {
                 continue;
             }
             let b = target.bounds;

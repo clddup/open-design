@@ -1,5 +1,5 @@
 //! A spatial index over immutable world bounds. Leaf offsets always refer to paint order.
-use super::{Hit, Rect};
+use super::{Arc, Hit, Rect};
 use std::ops::Range;
 
 pub(super) struct Index {
@@ -14,7 +14,7 @@ struct Bucket {
 }
 
 impl Bucket {
-    fn build(hits: &[Hit], order: &mut [usize], offset: usize) -> Self {
+    fn build(hits: &[Arc<Hit>], order: &mut [usize], offset: usize) -> Self {
         let mut bounds = Rect::default();
         for &i in order.iter() {
             bounds.join(hits[i].bounds);
@@ -66,7 +66,7 @@ impl Bucket {
 }
 
 impl Index {
-    pub fn new(hits: &[Hit]) -> Self {
+    pub fn new(hits: &[Arc<Hit>]) -> Self {
         let mut order: Vec<_> = (0..hits.len())
             .filter(|&i| !hits[i].id.contains('/'))
             .collect();

@@ -1,4 +1,6 @@
 mod geometry;
+mod layers;
+use std::sync::Arc;
 mod spatial;
 use geometry::Hit;
 mod paint;
@@ -61,9 +63,9 @@ impl View {
 }
 
 pub struct Scene {
-    picture: Picture,
+    layers: Vec<Arc<layers::Layer>>,
     bounds: Rect,
-    hits: Vec<Hit>,
+    hits: Vec<Arc<Hit>>,
     spatial: spatial::Index,
     by_id: BTreeMap<String, usize>,
     overflow: Vec<String>,
@@ -80,64 +82,6 @@ impl Scene {
         Self::for_board(doc, None, load)
     }
 
-    pub fn for_board(
-        doc: &Document,
-        board: Option<&str>,
-        mut load: impl FnMut(&str) -> Result<Vec<u8>>,
-    ) -> Result<Self> {
-        let mut images = BTreeMap::new();
-        let mut children = Children::new();
-        for node in doc.rendered(board) {
-            if let Content::Image { asset, .. } = &node.content
-                && !images.contains_key(asset)
-            {
-                images.insert(asset.clone(), paint::decode(&load(asset)?)?);
-            }
-            children
-                .entry(node.parent.as_deref())
-                .or_default()
-                .push(node);
-        }
-        for list in children.values_mut() {
-            list.sort_by_key(|node| node.z);
-        }
-        Self::record(children, images)
-    }
-
-    fn record(children: Children<'_>, images: BTreeMap<String, skia_safe::Image>) -> Result<Self> {
-        let bounds = scene_bounds(&children);
-        let mut fonts = FontCollection::new();
-        fonts.set_default_font_manager(FontMgr::new(), None);
-        let mut recorder = PictureRecorder::new();
-        let mut hits = Vec::new();
-        let mut overflow = Vec::new();
-        let canvas = recorder.begin_recording(bounds, true);
-        let mut painter = Painter {
-            canvas,
-            fonts,
-            children,
-            images,
-            hits: &mut hits,
-            overflow: &mut overflow,
-        };
-        painter.branch(None, bounds, None, skia_safe::Matrix::default())?;
-        let picture = recorder
-            .finish_recording_as_picture(None)
-            .context("record scene")?;
-        Ok(Self {
-            picture,
-            bounds,
-            spatial: spatial::Index::new(&hits),
-            by_id: hits
-                .iter()
-                .enumerate()
-                .map(|(i, h)| (h.id.clone(), i))
-                .collect(),
-            hits,
-            overflow,
-        })
-    }
-
     pub fn text_overflow(&self) -> &[String] {
         &self.overflow
     }
@@ -151,7 +95,7 @@ impl Scene {
             .map(|h| &h.id)
     }
     fn object(&self, id: &str) -> Option<&Hit> {
-        self.by_id.get(id).map(|&i| &self.hits[i])
+        self.by_id.get(id).map(|&i| self.hits[i].as_ref())
     }
     pub fn has(&self, id: &str) -> bool {
         self.by_id.contains_key(id)
@@ -187,7 +131,7 @@ impl Scene {
         c.save();
         c.translate((view.x, view.y));
         c.scale((view.zoom, view.zoom));
-        c.draw_picture(&self.picture, None, None);
+        self.draw_layers(c);
         let mut p = Paint::default();
         p.set_color(Color::from_rgb(36, 120, 255))
             .set_style(skia_safe::paint::Style::Stroke)
@@ -252,7 +196,7 @@ impl Scene {
         canvas.clear(Color::TRANSPARENT);
         canvas.scale((s, s));
         canvas.translate((-region.left, -region.top));
-        canvas.draw_picture(&self.picture, None, None);
+        self.draw_layers(canvas);
         canvas
             .peek_pixels()
             .context("pixels")?
@@ -271,16 +215,16 @@ impl Scene {
 
     fn export(&self, c: &Canvas) {
         c.translate((-self.bounds.left, -self.bounds.top));
-        c.draw_picture(&self.picture, None, None);
+        self.draw_layers(c);
     }
 }
 
 struct Painter<'a, 'b> {
     canvas: &'a Canvas,
-    images: BTreeMap<String, skia_safe::Image>,
+    images: &'a BTreeMap<String, skia_safe::Image>,
     fonts: FontCollection,
     children: Children<'b>,
-    hits: &'a mut Vec<Hit>,
+    hits: &'a mut Vec<Arc<Hit>>,
     overflow: &'a mut Vec<String>,
 }
 
@@ -289,7 +233,7 @@ impl<'b> Painter<'_, 'b> {
         &mut self,
         parent: Option<&'b str>,
         clip: Rect,
-        index: Option<usize>,
+        ancestor: Option<&Arc<Hit>>,
         matrix: skia_safe::Matrix,
     ) -> Result<()> {
         for n in self.children.remove(&parent).unwrap_or_default() {
@@ -301,7 +245,7 @@ impl<'b> Painter<'_, 'b> {
                 "invalid transformed bounds"
             );
             let visible = bounds.intersect(clip);
-            let mut hit = Hit::new(n, index, &world, bounds)?;
+            let mut hit = Hit::new(n, ancestor.cloned(), &world, bounds)?;
             if !visible {
                 // Validate even clipped descendants before publishing a durable revision.
                 self.branch(Some(&n.id), Rect::default(), None, world)?;
@@ -314,9 +258,9 @@ impl<'b> Painter<'_, 'b> {
             }
             paint::layer(self.canvas, &n.appearance)?;
             self.draw(n, &mut hit)?;
-            let here = self.hits.len();
-            self.hits.push(hit);
-            self.branch(Some(&n.id), bounds, Some(here), world)?;
+            let hit = Arc::new(hit);
+            self.hits.push(hit.clone());
+            self.branch(Some(&n.id), bounds, Some(&hit), world)?;
             self.canvas.restore_to_count(count);
         }
         Ok(())

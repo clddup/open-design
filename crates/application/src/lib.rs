@@ -413,7 +413,7 @@ impl Editor {
         selection: Option<&[String]>,
     ) -> Result<Edit> {
         let (inverse, scene) = self.doc.commit_scoped(base, edit, selection, |doc| {
-            let scene = Scene::with_assets(doc, |id| store.asset(id))?;
+            let scene = self.scene.updated(doc, |id| store.asset(id))?;
             store.append(session, doc, edit, label, task)?;
             Ok(scene)
         })?;

@@ -1,0 +1,159 @@
+//! Cache only immutable artboard recordings. Scope-limited reads never borrow the editor cache.
+use super::*;
+use design_core::BoardKey;
+
+pub(super) struct Layer {
+    id: String,
+    key: BoardKey,
+    bounds: Rect,
+    picture: Picture,
+    hits: Vec<Arc<Hit>>,
+    overflow: Vec<String>,
+}
+
+impl Scene {
+    pub fn for_board(
+        doc: &Document,
+        board: Option<&str>,
+        load: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        Self::build(doc, board, &[], load)
+    }
+
+    pub fn updated(
+        &self,
+        doc: &Document,
+        load: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        Self::build(doc, None, &self.layers, load)
+    }
+
+    fn build(
+        doc: &Document,
+        board: Option<&str>,
+        previous: &[Arc<Layer>],
+        mut load: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        let cached: BTreeMap<_, _> = previous.iter().map(|l| (&l.id, l)).collect();
+        let mut roots: Vec<_> = doc
+            .boards()
+            .filter(|(n, _)| board.is_none_or(|id| n.id == id))
+            .collect();
+        roots.sort_by_key(|(n, _)| n.z);
+        let mut layers = Vec::with_capacity(roots.len());
+        let mut resources = Resources::default();
+        for (n, key) in roots {
+            if let Some(layer) = cached.get(&n.id).filter(|l| l.key == key) {
+                layers.push(Arc::clone(layer));
+            } else {
+                let layer = resources.record(doc, &n.id, key, &mut load)?;
+                layers.push(Arc::new(layer));
+            }
+        }
+        Ok(Self::assemble(layers))
+    }
+
+    fn assemble(layers: Vec<Arc<Layer>>) -> Self {
+        let mut bounds = Rect::default();
+        let mut hits = Vec::new();
+        let mut overflow = Vec::new();
+        for layer in &layers {
+            bounds.join(layer.bounds);
+            hits.extend(layer.hits.iter().cloned());
+            overflow.extend(layer.overflow.iter().cloned());
+        }
+        if bounds.is_empty() {
+            bounds = Rect::from_wh(1., 1.);
+        }
+        Self {
+            layers,
+            bounds,
+            spatial: spatial::Index::new(&hits),
+            by_id: hits
+                .iter()
+                .enumerate()
+                .map(|(i, h)| (h.id.clone(), i))
+                .collect(),
+            hits,
+            overflow,
+        }
+    }
+
+    pub(super) fn draw_layers(&self, c: &Canvas) {
+        for layer in &self.layers {
+            c.draw_picture(&layer.picture, None, None);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Resources {
+    images: BTreeMap<String, skia_safe::Image>,
+    fonts: Option<FontCollection>,
+}
+
+impl Resources {
+    fn children<'a>(
+        &mut self,
+        doc: &'a Document,
+        id: &'a str,
+        load: &mut impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Children<'a>> {
+        let mut children = Children::new();
+        for node in doc.rendered(Some(id)) {
+            if let Content::Image { asset, .. } = &node.content
+                && !self.images.contains_key(asset)
+            {
+                self.images
+                    .insert(asset.clone(), paint::decode(&load(asset)?)?);
+            }
+            children
+                .entry(node.parent.as_deref())
+                .or_default()
+                .push(node);
+        }
+        for list in children.values_mut() {
+            list.sort_by_key(|node| node.z);
+        }
+        Ok(children)
+    }
+
+    fn record(
+        &mut self,
+        doc: &Document,
+        id: &str,
+        key: BoardKey,
+        load: &mut impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Layer> {
+        let children = self.children(doc, id, load)?;
+        let bounds = scene_bounds(&children);
+        let fonts = self.fonts.get_or_insert_with(|| {
+            let mut fonts = FontCollection::new();
+            fonts.set_default_font_manager(FontMgr::new(), None);
+            fonts
+        });
+        let mut recorder = PictureRecorder::new();
+        let mut hits = Vec::new();
+        let mut overflow = Vec::new();
+        let mut painter = Painter {
+            canvas: recorder.begin_recording(bounds, true),
+            fonts: fonts.clone(),
+            children,
+            images: &self.images,
+            hits: &mut hits,
+            overflow: &mut overflow,
+        };
+        painter.branch(None, bounds, None, skia_safe::Matrix::default())?;
+        let picture = recorder
+            .finish_recording_as_picture(None)
+            .context("record board")?;
+        Ok(Layer {
+            id: id.into(),
+            key,
+            bounds,
+            picture,
+            hits,
+            overflow,
+        })
+    }
+}
