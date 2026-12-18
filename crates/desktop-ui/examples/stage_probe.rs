@@ -152,6 +152,7 @@ impl Probe {
     fn frame(&mut self, ui: &mut Ui<'_>) -> Result<()> {
         let rect = ui.canvas(Sizing::FILL, Sizing::FILL).paint(|_| {}).rect();
         if rect.w < 1. || rect.h < 1. {
+            ui.request_repaint();
             return Ok(());
         }
         let area = Area {
@@ -162,6 +163,18 @@ impl Probe {
             scale: ui.scale_factor(),
         };
         self.prepare(ui, area)?;
+        if let Some(display) = &self.display
+            && !desktop_ui::frame_ready(ui, display)?
+        {
+            return Ok(());
+        }
+        if let Some(rx) = &self.edits
+            && let Ok(change) = rx.try_recv()
+        {
+            self.scene = change?;
+            self.applied += 1;
+        }
+        ui.request_repaint();
         let phase = (self.intervals.len() + self.warmup) as f32 / 30.;
         let view = View {
             zoom: 0.52 + phase.cos() * 0.18,
@@ -192,12 +205,6 @@ impl Probe {
                     .map(|d| d.presentation_times(self.samples + WARMUP + 1));
             }
             println!("gpu viewport {area:?}");
-        }
-        if let Some(rx) = &self.edits
-            && let Ok(change) = rx.try_recv()
-        {
-            self.scene = change?;
-            self.applied += 1;
         }
         #[cfg(target_os = "macos")]
         if self.warmup == WARMUP && self.intervals.len() < self.samples && !Display::visible(ui)? {
@@ -314,7 +321,6 @@ impl App for Probe {
                 ui.text("10,000 objects");
             });
         });
-        ui.request_repaint();
     }
 }
 

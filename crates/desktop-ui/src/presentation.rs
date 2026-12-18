@@ -187,6 +187,9 @@ impl Presentation {
         if self.last != Some(frame) {
             stage.init(ui)?;
             if let Some(display) = &mut stage.display {
+                if !frame_ready(ui, display)? {
+                    return Ok(());
+                }
                 display.present(area, |c| {
                     self.scene
                         .present_boards(c, (rect.w, rect.h), self.current, self.pinned)

@@ -5,6 +5,20 @@ use std::time::{Duration, Instant};
 mod movement;
 mod navigation;
 
+pub fn frame_ready(ui: &mut Ui<'_>, display: &Display) -> Result<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let waker = ui.waker();
+        if let Some(timeout) = display.defer(Display::visible(ui)?, move || waker.wake()) {
+            ui.request_repaint_after(timeout);
+            return Ok(false);
+        }
+    }
+    #[cfg(windows)]
+    let _ = (ui, display);
+    Ok(true)
+}
+
 #[derive(PartialEq)]
 struct Frame {
     area: Area,
@@ -154,6 +168,9 @@ impl Workbench {
         }
         s.init(ui)?;
         if let Some(display) = &mut s.display {
+            if !frame_ready(ui, display)? {
+                return Ok(());
+            }
             display.present(area, |c| {
                 s.movement.scene(&self.state.scene).paint(
                     c,

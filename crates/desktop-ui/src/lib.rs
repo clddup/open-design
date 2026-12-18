@@ -16,6 +16,7 @@ use bridge::Bridge;
 use canvas::Canvas;
 use cpui::{App, Options, Ui};
 use stage::Stage;
+pub use stage::frame_ready;
 
 pub fn run(path: Option<std::path::PathBuf>) -> Result<()> {
     let mut host = Host::open(&storage::home()?)?;

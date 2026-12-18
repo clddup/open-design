@@ -14,7 +14,12 @@ use skia_safe::{
     Canvas, ColorType,
     gpu::{self, mtl},
 };
-use std::{ptr::NonNull, sync::mpsc};
+use std::{
+    ptr::NonNull,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+mod pacing;
 
 struct Timing {
     index: usize,
@@ -28,6 +33,7 @@ pub struct Display {
     layer: Retained<CAMetalLayer>,
     area: Option<Area>,
     observer: Option<Timing>,
+    pacer: pacing::Pacer,
 }
 
 impl Display {
@@ -75,6 +81,7 @@ impl Display {
             queue,
             area: None,
             observer: None,
+            pacer: Default::default(),
         })
     }
 
@@ -114,23 +121,33 @@ impl Display {
         rx
     }
 
+    /// Coalesce rapid viewport changes without waiting for a drawable on the UI thread.
+    pub fn defer(&self, visible: bool, wake: impl FnOnce() + Send + 'static) -> Option<Duration> {
+        self.pacer.defer(Instant::now(), visible, wake)
+    }
+
     fn observe(&mut self, drawable: &ProtocolObject<dyn MTLDrawable>) {
-        if let Some(timing) = &mut self.observer
-            && timing.index < timing.count
-        {
-            let frame = timing.index;
-            timing.index += 1;
-            let tx = timing.events.clone();
-            let handler = RcBlock::new(move |item: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+        let event = self
+            .observer
+            .as_mut()
+            .filter(|t| t.index < t.count)
+            .map(|t| {
+                t.index += 1;
+                (t.index - 1, t.events.clone())
+            });
+        let flight = self.pacer.submitted(Instant::now());
+        let handler = RcBlock::new(move |item: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+            if let Some((frame, tx)) = &event {
                 // Metal keeps the drawable alive for the duration of its presented handler.
                 let time = unsafe { item.as_ref() }.presentedTime();
-                if tx.send((frame, time)).is_err() {
+                if tx.send((*frame, time)).is_err() {
                     eprintln!("Metal presentation probe disconnected");
                 }
-            });
-            // Metal copies the block, which captures only a frame number and a thread-safe sender.
-            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
-        }
+            }
+            flight.retire();
+        });
+        // Metal copies the block; it owns only thread-safe state for this drawable.
+        unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
     }
 
     pub fn gpu_cache_bytes(&self) -> usize {
