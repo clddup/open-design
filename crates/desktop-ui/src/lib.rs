@@ -91,7 +91,6 @@ struct Panels {
     left: f32,
     right: f32,
     search: String,
-    archived: bool,
     rename: Option<String>,
     edit_text: Option<TextTarget>,
     exporting: bool,

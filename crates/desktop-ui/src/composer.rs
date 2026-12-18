@@ -53,12 +53,15 @@ impl Workbench {
             self.send(ui, Command::Stop(id.clone()));
         }
         self.attachment_list(ui);
+        let surface = ui.theme().background;
         ui.column()
             .w_fill()
+            .bg(surface)
             .bordered()
-            .rounded(14)
-            .p(8)
-            .gap(6)
+            .rounded(18)
+            .shadow_sm()
+            .p(10)
+            .gap(8)
             .children(|ui| {
                 self.scope_controls(ui);
                 let (empty, shortcut) = self.prompt_input(ui);
@@ -77,7 +80,7 @@ impl Workbench {
         let submit = self.composer.focused && take_submit(ui);
         let input = ui
             .text_input(text)
-            .multiline(3)
+            .multiline(2)
             .max_rows(6)
             .w_fill()
             .unframed()
@@ -120,14 +123,19 @@ impl Workbench {
         } else {
             ("发送", Icon::ArrowUp, "Enter 发送 · Shift+Enter 换行")
         };
-        let clicked = ui
-            .button(label)
-            .icon(icon)
-            .icon_only()
-            .primary()
-            .tooltip(hint)
-            .disabled(!can_send && !stopping)
-            .clicked();
+        let theme = ui
+            .theme()
+            .with_accent(ui.theme().foreground)
+            .with_radius(16);
+        let clicked = ui.with_theme(theme, |ui| {
+            ui.button(label)
+                .icon(icon)
+                .icon_only()
+                .primary()
+                .tooltip(hint)
+                .disabled(!can_send && !stopping)
+                .clicked()
+        });
         if let Some(id) = &run
             && clicked
             && stopping
@@ -240,10 +248,27 @@ impl Workbench {
                 None => format!("{} · 会话、参考资料和画布预览", activity.service),
             };
             let options = activity.models.iter().enumerate().collect::<Vec<_>>();
-            ui.combobox(&mut self.composer.model, &options)
-                .aria_label("切换模型")
-                .w_fill()
-                .tooltip(hint);
+            let theme = ui.theme();
+            ui.spacer();
+            let width = self.panels.right.min(ui.window_size().0 * 0.43) - 124.;
+            ui.with_theme(
+                cpui::Theme {
+                    border: theme.background,
+                    surface: theme.background,
+                    ..theme
+                },
+                |ui| {
+                    let picker = ui
+                        .combobox(&mut self.composer.model, &options)
+                        .aria_label("切换模型")
+                        .small()
+                        .w(width.min(176.))
+                        .response();
+                    ui.tooltip_with(&picker, hint)
+                        .side(cpui::Side::Top)
+                        .align(cpui::Align::End);
+                },
+            );
         }
     }
 }

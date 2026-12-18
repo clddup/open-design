@@ -27,7 +27,6 @@ pub struct Conversation {
     pub title: String,
     pub design: String,
     pub pinned: bool,
-    pub archived: bool,
     pub day: String,
     pub last_turn: Option<LastTurn>,
     pub view: Option<[f32; 3]>,
@@ -100,8 +99,8 @@ impl Store {
         );
         ensure!(
             self.db.execute(
-                "UPDATE conversations SET title=?, pinned=?, archived=? WHERE id=?",
-                params![c.title, c.pinned, c.archived, c.id]
+                "UPDATE conversations SET title=?, pinned=? WHERE id=?",
+                params![c.title, c.pinned, c.id]
             )? == 1,
             "unknown conversation"
         );
@@ -125,7 +124,7 @@ impl Store {
 
     pub fn list(&self) -> Result<Vec<Conversation>> {
         let mut stmt = self.db.prepare(
-            "SELECT id,title,design,pinned,archived,
+            "SELECT id,title,design,pinned,
             CASE date(updated,'localtime') WHEN date('now','localtime') THEN '今天'
             WHEN date('now','localtime','-1 day') THEN '昨天' ELSE date(updated,'localtime') END,
             x,y,zoom, (SELECT role FROM messages WHERE conversation=conversations.id
@@ -134,22 +133,21 @@ impl Store {
         )?;
         Ok(stmt
             .query_map([], |row| {
-                let zoom: Option<f32> = row.get(8)?;
+                let zoom: Option<f32> = row.get(7)?;
                 Ok(Conversation {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     design: row.get(2)?,
                     pinned: row.get(3)?,
-                    archived: row.get(4)?,
-                    day: row.get(5)?,
-                    last_turn: match row.get::<_, Option<String>>(9)?.as_deref() {
+                    day: row.get(4)?,
+                    last_turn: match row.get::<_, Option<String>>(8)?.as_deref() {
                         Some("user") => Some(LastTurn::Unfinished),
                         Some("failed") => Some(LastTurn::Failed),
                         Some("stopped") => Some(LastTurn::Stopped),
                         _ => None,
                     },
                     view: if let Some(scale) = zoom {
-                        Some([row.get(6)?, row.get(7)?, scale])
+                        Some([row.get(5)?, row.get(6)?, scale])
                     } else {
                         None
                     },

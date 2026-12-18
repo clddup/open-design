@@ -101,9 +101,11 @@ impl Workbench {
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut Ui<'_>) {
+        let theme = ui.theme();
         ui.column()
             .w(self.panels.left)
             .h_fill()
+            .bg(theme.background.mix(theme.muted, 0.5))
             .p(12)
             .gap(10)
             .children(|ui| {
@@ -126,11 +128,6 @@ impl Workbench {
                     {
                         self.open_settings(ui);
                     }
-                    ui.spacer();
-                    ui.toggle(&mut self.panels.archived, "已归档")
-                        .icon(Icon::Archive)
-                        .icon_only()
-                        .tooltip("已归档");
                 });
             });
     }
@@ -148,7 +145,6 @@ impl Workbench {
 
     fn new_session(&mut self, ui: &Ui<'_>) {
         self.panels.show_details();
-        self.panels.archived = false;
         self.panels.search.clear();
         self.send(ui, Command::New { reuse: false });
     }
@@ -172,14 +168,15 @@ impl Workbench {
             {
                 self.new_session(ui);
             }
-            if ui
-                .button("打开作品")
+            let open = ui
+                .button("打开")
+                .aria_label("打开作品")
                 .icon(Icon::FolderOpen)
-                .icon_only()
                 .ghost()
-                .tooltip(format!("打开作品… · {}", Shortcut::command('o')))
-                .clicked()
-            {
+                .response();
+            ui.tooltip_with(&open, format!("打开作品… · {}", Shortcut::command('o')))
+                .align(Align::End);
+            if open.clicked() {
                 Self::open_design(ui);
             }
         });
@@ -203,7 +200,7 @@ impl Workbench {
             .state
             .conversations
             .iter()
-            .filter(|c| c.archived == self.panels.archived && c.title.to_lowercase().contains(&q))
+            .filter(|c| c.title.to_lowercase().contains(&q))
             .collect();
         items.sort_by_key(|c| !c.pinned);
         let mut group = "";
@@ -261,7 +258,7 @@ impl Workbench {
     fn session_header(&mut self, ui: &mut Ui<'_>) {
         let mut c = self.state.current.clone();
         ui.row().items_center().w_fill().children(|ui| {
-            ui.text("当前会话").font_semibold();
+            ui.text("设计助手").font_semibold();
             ui.spacer();
             let menu = ui
                 .button("会话选项")
@@ -312,15 +309,7 @@ impl Workbench {
                 .clicked()
             {
                 c.pinned = !c.pinned;
-                self.send(ui, Command::Properties(c.clone()));
-            }
-            if ui
-                .menu_item(if c.archived { "恢复会话" } else { "归档" })
-                .icon(Icon::Archive)
-                .clicked()
-            {
-                c.archived = !c.archived;
-                self.send(ui, Command::Properties(c.clone()));
+                self.send(ui, Command::Properties(c));
             }
             ui.menu_separator();
             if ui

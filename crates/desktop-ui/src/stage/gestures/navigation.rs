@@ -67,3 +67,23 @@ fn scrolling_then_closing_persists_the_last_view_without_an_edit() -> Result<()>
     assert_eq!(state.revision, revision);
     Ok(())
 }
+
+#[test]
+fn open_shortcut_stays_inside_the_sidebar_and_archive_is_gone() -> Result<()> {
+    let mut d = Desk::new(1240., 760.)?;
+    d.context.input.pointer = Some(d.find("打开作品"));
+    d.frame();
+    d.context.input.time = Some(Instant::now() + Duration::from_secs(2));
+    d.frame();
+    save_capture(&d.screen, "open-tooltip", &d.app)?;
+    d.click("会话选项");
+    assert!(d.find("置顶").0 > 0.);
+    assert!(
+        d.context
+            .accessibility()
+            .nodes
+            .iter()
+            .all(|(_, n)| !n.label().unwrap_or_default().contains("归档"))
+    );
+    Ok(())
+}
