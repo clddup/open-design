@@ -1,103 +1,117 @@
 # OpenDesign
 
-OpenDesign 是一个本地优先的 AI-native 通用设计平台。用户既可以直接操作结构化画布，也可以让内置设计 Agent 在明确作用域内读取设计上下文、生成可校验事务并通过同一撤销历史修改设计。
+原生设计 Agent 的开发版。**直接在仓库根目录构建**，不需要 Node.js 或 WebView。
+[产品与技术方案](docs/product-and-architecture.md)描述目标，不是已完成能力清单。
 
-UI 设计是第一个质量标杆，但不是产品边界。文档协议和能力架构同时面向 Logo、海报、品牌物料、社交图片、演示图形及后续设计类型。
+## 启动
 
-OpenDesign 定位为跨平台桌面产品。**macOS 与 Windows 是一级支持平台，两者都必须可安装、启动、编辑、运行 Agent、保存并恢复项目，任一平台不满足门禁都不能视为桌面版本可发布。** Linux 保留在跨平台目标中，但当前阶段不作为发布阻塞项。
+需要 Rust 2024 工具链及系统的 C++ 构建环境（macOS 上使用 Xcode 工具，Windows 上使用 MSVC 与 Windows SDK）。开发使用 Rust 1.97.1，项目根目录运行 `mise install`；未启用 shell 集成时使用 `mise exec -- cargo …`。首次构建会下载依赖与 Skia 预编译库。
 
-## 架构概览
-
-```text
-Electron Renderer ── 工作台 / LeaferJS 画布 / EditorRuntime
-        │                         │
-        │ typed preload API       └── DesignDocument / DesignTransaction
-        ▼
-Electron Main ─────── Project / 文件 / 凭据 / 策略 / 工具代理
-        │
-        ▼
-Agent utilityProcess ── Conversation / Provider / typed design tools
+```sh
+cargo build --workspace --locked
+./target/debug/od-desktop
 ```
 
-- OpenDesign 拥有唯一可持久化的设计文档、事务、revision、diff、history 和 undo/redo。
-- 固定版本 `leafer-editor@2.2.9` 是唯一生产画布与直接操作引擎；Leafer 场景只是当前 revision 的可丢弃投影。
-- Renderer 没有 Node.js、原始 IPC、任意文件系统或模型凭据能力。
-- Agent、MCP 和人工操作都必须通过版本化设计契约进入同一 `EditorRuntime`。
-- Conversation 是持续上下文；单次 Run 的失败、取消或 Provider 异常只结束本次执行，不删除历史消息、附件或已提交设计，也不阻塞下一条消息。
-- Provider 与 Main 共用每个工具的权威 Contract；Main 单次解析后再把 canonical 输入交给 Renderer。普通节点、层级和排列修改统一通过一个原子编辑入口执行。
-- Agent 新建设计优先尽快提交视觉成立、可编辑、可继续精修的真实首屏，并基于同一权威 brief 连续完成后续目标；产品不以低质量“快速模式”或展示骨架冒充真实设计进度。
-- 同一 Project 的 Design File 可以发布和启用 Component、Shared Style 与 Variable Library；跨文件 Instance、Style 和 Variable 引用继续通过唯一事务、revision 与撤销历史保持链接和更新。
-- 独立 Image 节点与 Shape/Frame/Text 的图片 Fill/Stroke 共用非破坏调整语义，人工与 Agent 修改都会进入同一事务、画布、capture 和位图导出链路。
-- 图片来源替换保留可恢复的原图与派生关系，Inspector、Assets、Agent、撤销和保存共用同一文档事实。
-- 全局图片服务同时承载原创图片生成、可信去背景、背景替换、typed 重打光、整图提示词编辑、区域擦除/对象提取、画布手柄扩图和分辨率提升；只有远端结果通过格式、尺寸与来源约束后才把结果、mask/参考来源、派生谱系与节点变化原子写入，失败、取消或并发过期不修改画布。
-- Shape、Text、Image 与容器共用非破坏 sibling mask；人工快捷键、Inspector、图层树和 Agent 通过同一原子事务创建、切换或解除 Alpha/Vector/Luminance 蒙版。
-- OpenPencil、旧 Canvas2D 后端和旧通用手写选择框已经从运行时与发行路径移除，不存在 fallback 或双写入口。
+Windows 运行 `target\debug\od-desktop.exe`。不要只构建桌面包：同级的 `od-agent` 和 `od-mcp` 分别负责设计任务和外部只读连接。
 
-## 项目状态
+- 工作区默认在 macOS 的 `~/Library/Application Support/OpenDesign` 或 Windows 的 `%LOCALAPPDATA%\OpenDesign`。可用 `OD_WORKSPACE` 指定独立目录。在备份时退出应用并备份整个目录。
+- 「设置 → 模型服务」或右侧「⋯ → 模型设置」选择 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages，填 API 基址（如 `https://api.openai.com/v1`）和密钥。支持添加、编辑、启停和删除多个服务。获取列表后勾选需要的模型，「全选 / 全不选」只作用于搜索结果。也可以手动添加模型 ID。点「保存」后，服务、启停、已选模型和每个模型的偏好保存在当前工作区，重开及更换应用包后恢复。旧版仅在内存中保存的配置需重填一次。
+- API Key 在 macOS 用钥匙串保存，在 Windows 用当前用户的 DPAPI 保护。不随作品导出。更换临时签名的 macOS 应用后，系统可能要求重新授权。也可临时设置 `OD_PROVIDER`（`openai`、`responses`、`anthropic`）、`OD_API_URL`（基址或完整接口）、`OD_MODEL`（逗号分隔）、`OD_API_KEY`。仅本机地址允许 HTTP 或空密钥。
+- 输入框底部点击模型，可搜索或按服务分组切换。悬停模型行或点击右侧箭头，在旁边的子菜单直接选择该模型的上下文和推理强度。偏好按服务和模型分别保留，从下一次发送生效。窗口默认采用列表返回的容量，缺失时按 128K 估算。默认不指定思考强度；非默认值需要模型支持，对应服务可能拒绝。强度不能强制模型返回思考文本。
+- 上下文窗口是本地估算预算，不会扩大模型实际容量。预留输出、工具、指令和图片空间后，超出预算时自动保留首末需求、最近能容纳的对话、选区、版本、工具回执和参考资料；必要时省略可重读的节点和历史读取。不会改动本地记录或额外请求模型。必要内容仍过大时，请减少引用或切换到更大窗口的模型。
+- 上下文窗口不是单次输出上限。优先使用模型列表声明的输出容量；未声明时，Chat 和 Responses 由服务决定，Messages 按窗口的四分之一、最多 16,000 tokens 请求。
+- 生成时若上游明确报告单次输出截断，保留已收到的正文和已提交的画布，不执行该次工具调用。画布未变且还有调用额度时，自动请求模型分小批继续。同一轮内每个画布版本最多恢复一次；成功提交新版本后可再次恢复。恢复计入生成次数，可能计费，可随时停止。
+- 同一版本再次截断或用完本轮生成次数时，显示「本轮已暂停」，展开查看原因。点「继续生成」按上次输入的需求、当前模型、选区和画布版本续做，不发送草稿。连续点击续做也不会把按钮文案当成新需求。网络错误、用户停止和正常完成不会自动续做。见[续做与提交记录](docs/adr/0021-resume-context.md)。
+- 每条消息初始允许 16 次生成。若本轮实际提交修改后余量不足 6 次，自动补至 6 次，但累计最多 32 次，独立视觉复核另计。多出的请求也可能计费。重复读取不会增加次数，短时间内在同一版本反复查相同对象或同一页会暂停。见[生成收尾规则](docs/adr/0016-run-progress.md)。
+- 连接限时 20 秒，响应读取空闲限时 120 秒，单次模型请求限时 15 分钟，多次请求不共用倒计时。超时或用尽生成次数时不自动重发，已提交版本保留。最后一次请求失败前若已记录画布修改，可点「继续生成」从当前版本续做，也可以「重新编辑」。
+- 网关按上游 API 格式设置推理请求头：Anthropic Messages 使用 Claude Code 格式，OpenAI Chat Completions 和 Responses 使用 Codex 格式。获取模型列表时不发送客户端标识。无需另行设置，不改变鉴权、模型参数和输出预算。见[推理请求头](docs/adr/0012-inference-headers.md)。
+- 模型列表请求只向填写的服务发送认证信息，不含设计内容。发送消息会将会话上下文、设计结构、预览和当前引用的资料传给选定服务。需要支持流式工具调用与图片输入的模型。不要把密钥写进仓库或发到会话。
+- 在需求输入框用 ⌘V / Ctrl+V 粘贴截图。也可把 PNG、JPEG、UTF-8 的 TXT 或 Markdown 拖入工作台，或点「＋」多选。每条消息最多 6 个附件，发送受理后只显示在消息中。生成时可增删下一条的附件，不影响当前任务。点缩略图旁的图层按钮可将图片放到画布或替换选中的图片。
+- 同一会话内，纯文字追问、「继续生成」和视觉复核会将最近一次已发送的附件组作为参考传给所选模型，发送新附件会替换这组参考。未发送的附件不作为参考上传。首次升级前请退出旧版并备份工作区，见[附件迁移说明](docs/adr/0015-message-attachments.md)。
+- 会话按发生顺序显示回复、工具操作和版本。服务明确返回的思考文本在当前请求内临时预览，不写入历史或下一轮上下文；明确标记的推理摘要单独保留。展开操作可查看读取的对象或复核截图。失败后「重新编辑」只回填空草稿，不会自动重发。
+- 设计 Agent 可按需调用同一模型做独立视觉复核，会产生额外请求。复核只看用户需求、参考资料、指定版本的截图及对应的尺寸数据，不能调用编辑工具。截图按目标所属画板渲染，不会混入重叠的其他画板。同一任务、版本、对象组和复核类型复用成功的意见，作品改动后旧意见失效。会话中可展开意见并回看当时版本；意见不代表作品已验收。见[复核范围与复用](docs/adr/0018-review-scope.md)。
+- 模型可指定 Web、移动界面、Logo 或海报的[专业复核](docs/adr/0022-review-domain.md)。Logo 复核在同一次请求中多发一张 32、64、128 像素长边的对照图，可能增加图片费用。透明部分分别衬白色和深色底，不去除原有背景。移动端整板复核可参考实际排版边界，海报整板复核可参考[图片裁剪与放大倍率](docs/adr/0025-image-sampling.md)。
+- 本机渲染会向设计 Agent 提示文字溢出、完全遮挡和明显偏低的纯色文字对比度。检查不产生额外模型请求。图片、渐变等无法可靠配对的背景需要视觉复核，未提示不代表达标。见[文字遮挡反馈](docs/adr/0010-text-coverage.md)和[文字对比度](docs/adr/0019-text-contrast.md)。
+- ⌘/Ctrl + N 新建会话，⌘/Ctrl + O 打开作品，画布聚焦时 ⌘/Ctrl + D 复制选中对象。
+- Enter 发送，Shift + Enter 换行，也可用 ⌘/Ctrl + Enter。生成时发送按钮原位变为停止，输入新要求后变为补充并继续；在输入区按 Esc 可以停止生成并保留草稿。宿主会先校验当前版本和选区，再停止原任务，用已提交的画布和同一会话重新开始；旧任务不能再写入。发送被拒绝时保留草稿。
+- 画布工具条的「＋」创建画板，「T」添加文字。选中后可拖动或双击文字修改，输入框上方的选区菜单可复制、删除、缩放和对齐。圈定区域会给模型提供局部截图和相交图层的位置、父级，不会自动选中图层；要限制编辑范围，请选中对象并勾选「仅改选区」。历史记录中的版本可预览和恢复。
+- 选中侧栏、卡片等容器后，模型从首次请求就能看到其内部图层和实际排版的样本。一次可引用至多 256 个对象，窗口紧张时仍保留全部有效选中 ID；超出窗口且无法再压缩时会明确提示。见[选区结构与实际布局](docs/adr/0028-selection-context.md)。
+- 多画板作品中，模型检查或改动单个画板后，下一次生成可同时看到全局缩略图和该页独立预览。优先使用你圈定的区域或选中的对象，最多附一张局部图，可能增加图片费用。上下文不足时可省略自动附带的画板图，不删用户引用。见[多画板预览](docs/adr/0027-author-preview.md)。
+- 同一段文字可混排颜色、字号和字重。双击普通文字改字时，按一次连续替换保留前后未改部分的样式。替换范围完全在一种样式内时沿用该样式，跨样式替换时新文字采用段落默认样式。
+- 编辑期间若同一段文字被改动，可选择「载入新版」或「覆盖新版」，回车不会覆盖。其他对象的改动不打断输入；提交冲突或原文字被删除时，输入框会保留草稿供复制。
+- 滚轮上下浏览，Shift + 滚轮横向平移，⌘（Windows 用 Ctrl）+ 滚轮以指针为中心缩放。触控板双指平移、捏合缩放。按住空格拖动或按住中键拖动可从任意对象上平移画布。直接拖动空白处平移，单击空白处取消选择，Shift 拖动空白处框选。单击缩放百分比适应窗口。生成期间同样可用。
+- 可以让 Agent 对图片重新取景，例如「只保留右半边，完整显示在卡片里」。替换素材时保留相对裁剪范围和适配方式。裁剪不是打码：SVG、作品包和获准读取素材的 MCP 客户端仍可得到完整图片。仅分享可见结果请导出 PNG。
+- 拖动对象时，靠近同层对象或父容器的边缘、中心会吸附并显示对齐线。同层多选按整体外框吸附，跨容器多选自由移动。缩放不会改变屏幕上的吸附距离。
+- 拖动时预览实际布局，松手提交一次，Esc 取消。预览和对齐线不会写入历史、导出或 MCP；如果其他操作在拖动期间提交了新版本，请在新版本上重新拖动。
+- 同一作品的撤销、重做在切换会话和重启后仍可用。同一任务连续提交的修改可一起撤销，中途的手动编辑单独保留。升级前的版本仍可预览和恢复，撤销从升级后的首次编辑开始。见[撤销历史](docs/adr/0029-undo-history.md)。
+- 「演示」（F5）固定当前显示的版本；左右键切换画板，「并排对比」固定左边的方案，再选择右边的方案。也可先选两个画板中的对象再进入演示。F11 全屏，Esc 逐级返回，不改动画布视图。
+- 多画板作品中，选中一张画板或其中的对象，点击「导出」可选「画板」或「全图」下的 PNG、SVG。前者导出该画板的完整内容，不包含与它重叠的其他画板。未选中或跨画板多选时只提供全图。「导出作品」始终保存完整的可编辑 `.opendesign` 文件。
+- PNG、SVG 及 `.opendesign` 导出支持在系统保存对话框中确认替换同名文件。只替换与导出格式匹配且经确认的普通文件；自动补改扩展名时不覆盖其他文件。通过 macOS Finder、应用内打开、拖入或将作品路径作为启动参数会**导入一份新作品**，不修改原文件，不导入历史、授权、会话或未使用的参考资料。
 
-OpenDesign 仍处于早期开发阶段，按专业桌面设计平台的能力依赖顺序持续推进。README 只提供项目入口；当前实现、限制、验证证据和后续顺序分别以[能力事实清单](docs/generated/design-capabilities.md)、[专业能力基线](docs/design-capability-baseline.md)、[验证记录](docs/verification.md)和[路线图](docs/roadmap.md)为准。
+## MCP 交付
 
-## 开发
+左下角「设置 → 外部 Agent（MCP）」打开 MCP 服务，复制配置到可信的本机客户端。默认关闭；开启期间只读跟随当前作品，切换作品后同一连接只能读取新作品，无需逐个配置。配置含临时令牌，关闭服务或退出应用即失效。不要将配置发到聊天或提交到版本库。
 
-要求：
+先用 `list_designs` 查 ID，调用 `get_design` 得到 revision，同一批 `get_nodes`、`get_styles`、`get_preview`、`get_asset` 读取都使用该版本。下一批重新读取最新 revision，再通过 `get_changes` 对比。授权前的历史版本不可读。用 `get_components` 查询定义、实例与覆盖。对象坐标为解析布局后的父级局部坐标，含 `/` 的 ID 是只读实例后代。详见 [布局与组件](docs/adr/0002-design-projection.md)。
 
-- Node.js `>=22.19.0`
-- pnpm `10.32.1`（仓库通过 `packageManager` 固定）
+下载 PNG 时，`get_asset` 的 `id` 用图片节点的 `content.asset`。小于 8 MiB 的图默认直接返回；更大的图或显式传 `offset: 0` 时按字节分页。逐页解码 `structuredContent.data`（Base64），固定作品、版本和素材 ID，将 `next_offset` 作为下次的 `offset`，直到它为 `null`。拼接后对照 `total_bytes` 和 ID（SHA-256）。[素材分页协议](docs/adr/0026-asset-pages.md)
 
-```bash
-pnpm install
-pnpm dev
+`get_styles` 的文字条目包含 `text.metrics`，给出本机排版后的行数、首行基线、字形边界和实际绘制偏移。基线和边界以文字框左上角为原点，已包含偏移，不要重复叠加。换设备或缺少字体可能导致排版差异，可用同一版本的 `get_preview` 对照。
+
+## 验证和本机测试包
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --release --locked -p desktop-ui --example stage_probe
 ```
 
-常用验证：
+最后一项会打开万节点测试窗口，请在有 GPU 的桌面保持窗口可见。默认预热 30 帧，采集 300 个间隔，限时 60 秒。命令末尾加 `-- --long --live-edits` 可采集 3,000 个间隔（限时 240 秒），后台每次等待 200 ms 后修改一个对象；加 `--vector` 可关闭移动纹理缓存做对照。这只测画布路径，不含磁盘或模型延迟。Skia 缓存峰值不代表全部显存。
 
-```bash
-pnpm format:check
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm verify
+应用帧间隔 P95 目标为 16.7 ms，提交耗时不是显示耗时。macOS 另按 Metal 实际显示时间计算 P95，遮挡、未显示、回调缺失或超预算时不通过；Windows 目前只测应用侧。通过 `OD_LAYOUT_CAPTURES` 指定已有目录可保存布局测试截图。离屏测试把同一场景绘制到预留画布，仅验证软件投影和交互，不替代 GPU 合成测试。
+
+macOS 工作台、演示和探针共用[画布提交节奏与实测记录](docs/metal-pacing.md)。窗口被完全遮挡后暂停提交，恢复时只绘制最新状态；测量期间出现遮挡的结果仍然无效。
+
+长会话回归：`cargo test --locked -p application --test history -- --nocapture` 检查 1,000 条消息下的快照复用、跨连接追加和会话切换；`cargo test --locked -p desktop-ui --lib long_history -- --nocapture` 检查变高消息的按需排版、底部跟随、上翻定位和旧版本点击。切入会话时仍读取完整历史，随后仅增量读取新消息。测试输出为本机平均耗时，不代表 GPU 显示帧率或模型响应速度。
+
+- macOS：执行 `packaging/macos.sh`，在 `target/packaging` 下生成本机架构的临时签名 DMG，仅供本机测试，未公证。退出旧版本后替换应用即可升级；移除应用不会删除本地工作区。用 `python3 tests/desktop/finder.py target/packaging/OpenDesign-$(uname -m).dmg` 在临时副本和独立工作区测试冷启动、运行中打开和损坏文件隔离。
+- Windows x64：安装 Python 3 和 Inno Setup 6 后，在 PowerShell 执行 `./packaging/windows.ps1`。目标是当前用户安装，卸载保留工作区。尚需 Windows 实机验证。
+- 两平台脚本都从本机构建产物收集第三方声明。CI 不替代真实的窗口合成、输入法、跨屏、性能与产品验收。
+
+当前阶段：已用独立进程和本机模拟模型测试生成、停止、按版本复核与只读交付。工作台框架待双平台验证。真实模型的四类作品质量尚未验收。见 [ADR-0001](docs/adr/0001-native-design-host.md)。
+
+### MCP 页面交付对照
+
+测试通过独立的 `od-mcp` 读取 Folio 测试作品，按同一 revision 收集结构、样式、组件及预览。根据这些数据实现的[静态页面](tests/handoff/index.html)不参与桌面构建。以下可选对照需要本机 Chrome、Python 3、Playwright 和 Pillow：
+
+```sh
+out=$(mktemp -d)
+OD_HANDOFF_CAPTURE="$out/folio.json" cargo test --locked -p od-mcp --test handoff web_design
+python3 tests/handoff/verify.py "$out/folio.json" "$out/browser.png"
 ```
 
-原生安装包必须在对应操作系统构建和验证，不能用跨平台产物推断可用性：
+在 1120 × 800、1× 下检查 26 个布局锚点（误差 ≤ 1 px）、全部文本、表格和组件复用。另记录 RGB 平均绝对误差及任一通道误差超过 16 的像素占比，字体与栅格化会影响结果。该样例验证读取与静态还原，不验证在线模型创作或自动生成业务逻辑。
 
-```bash
-# macOS：DMG + ZIP
-pnpm --dir apps/desktop package:mac
+### 真实模型验收（可选，可能计费）
 
-# Windows：可选择安装目录的 NSIS assisted installer
-pnpm --dir apps/desktop package:win
+默认测试不会调用线上模型。设置上文的模型环境变量后，每次只运行指定用例（`web`、`mobile`、`logo` 或 `poster`）。使用列表第一个模型，向该服务发送测试需求、设计结构和预览。海报还需要 `OD_POSTER_IMAGE` 指定一张允许外发的图片。
+
+```sh
+OD_LIVE_DESIGN=1 cargo test --locked -p od-agent --test live_design -- --ignored --exact web --nocapture
 ```
 
-原生构建、安装和 smoke 必须在对应操作系统验证；最新证据见[验证记录](docs/verification.md)。
+每个用例在 `target/acceptance` 的新目录中保存测试工作区、初版与修改版 PNG、SVG 和可编辑作品。检查单一画板、分类对象、文字溢出、覆盖最终画板和对应领域的同版本复核记录、选区修改、撤销重做、重启和重新导入。Logo 另存 `first.sizes.png` 和 `final.sizes.png`。目录含会话内容，不要提交或直接分享。通过只证明这些检查成立；还要对照[四类作品质量标准](docs/product-and-architecture.md)人工评审两版成品，不能把存在复核记录当成视觉合格。
 
-## 仓库结构
+Web 用例在两版中都要求同一组件至少有两处互不重叠的排版位置。独立复核可以对照截图和匿名的组件位置，检查列表行距、卡片对齐与重复控件的尺寸。是否复用了正确的工单内容、页面是否完整仍需人工评审。见 [ADR-0030](docs/adr/0030-web-review.md)。
 
-```text
-apps/desktop/            Electron Main、Preload、Renderer 与 Agent 入口
-  src/renderer/          React 客户端源码根（不重复嵌套 src）
-    router/              生产 Hash Router、测试 Memory Router 与 route 契约
-    layouts/             应用布局和跨页面 route context 组合
-    pages/               Workspace、Project、Conversation、Editor、Settings 页面
-    features/            Agent、画布工作台、诊断、导入导出等业务垂直切片
-    components/          仅跨页面共享的应用窗口组件
-packages/design-contracts/ 设计文档、事务和运行时 schema
-packages/editor-runtime/   权威文档状态、revision、history 与几何查询
-packages/leafer-engine/    LeaferJS 场景与直接操作 adapter
-packages/library-service/ 同 Project 跨 Design File Library 发布与更新规划
-packages/agent-*/          Agent 协议与运行时
-packages/model-gateway/    模型 Provider adapter
-packages/tool-runtime/     工具策略与执行边界
-packages/workspace-contracts/ Workspace/Project/Conversation 契约
-packages/ui/               OpenDesign 桌面 UI 公共组件
-docs/                      架构、ADR、能力、路线图与验证
+Logo 整板复核会告知模型：排除路径图层后，32、64、128 像素的对照图各有多少像素变化。验收用例另存移走路径几何后的 `*.control.png` 和 `*.control.svg`。使用上述 MCP 对照相同的本地 Chrome、Python 3、Playwright 和 Pillow，在验收目录的 `first.svg` 和 `final.svg` 上分别执行 `python3 tests/logo/verify.py <SVG路径>`，检查浏览器中路径图形是否可见、位置是否与 PNG 对应。只运行 Rust 测试不包含此检查。见 [ADR-0031](docs/adr/0031-logo-path-evidence.md)。不调用模型也可验证固定样例：
+
+```sh
+OD_LAYOUT_CAPTURES="$PWD/target/ui-live" cargo test --locked -p od-agent --test live_design logo_requires
+python3 tests/logo/verify.py target/ui-live/logo.svg
 ```
 
-## 文档
+手机用例指定 390×844 逻辑点，在初版与改字后分别检查标题和「开始导航」按钮容器的画板内位置（顶部至少 48、底部至少 34），按钮裁剪后的包围框至少 44×44。这是该用例的设计要求，不代表真实设备安全区或交互热区已验证。见 [ADR-0024](docs/adr/0024-mobile-review.md)。
 
-从[文档索引](docs/README.md)开始。架构变更必须通过 ADR；固定引擎与协议版本记录在 [`docs/engine-baseline.json`](docs/engine-baseline.json)，第三方依赖通知见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-
-## 数据与安全
-
-用户设计内容默认保留在本地。模型凭据由 Electron Main 使用系统安全存储托管；Renderer 和 Agent utility process 不接收原始凭据。发送给外部模型的数据范围由当前 Conversation/run、附件和工具调用决定，附件与外部内容始终按不可信输入处理。
+海报用例检查初版和修改版实际 PNG 为 1800×2400，且与当前画布及重开后的渲染一致。另在隔离副本中隐藏指定照片，若输出不变则验收失败。控制台记录可测的素材尺寸、裁剪尺寸和放大倍率，仍需人工判断清晰度和图文融合效果。

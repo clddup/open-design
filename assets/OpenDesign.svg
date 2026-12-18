@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>OpenDesign</title>
+  <defs>
+    <linearGradient id="tile" x1=".26" y1="0" x2=".72" y2="1">
+      <stop stop-color="#ff9341"/>
+      <stop offset=".45" stop-color="#ff6422"/>
+      <stop offset="1" stop-color="#eb3816"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".48"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#9b1803" stop-opacity=".22"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="350" y1="632" x2="350" y2="389">
+      <stop stop-color="#fff9eb"/>
+      <stop offset=".52" stop-color="#ffe6c7"/>
+      <stop offset="1" stop-color="#ffab72"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+    <path id="base" d="M376 102H648C754 102 811 115 860 164S922 270 922 376V648C922 754 909 811 860 860S754 922 648 922H376C270 922 213 909 164 860S102 754 102 648V376C102 270 115 213 164 164S270 102 376 102Z"/>
+    <path id="loop" d="M280 396 420 256H526a256 256 0 0 1 0 512H280l140-140h106a116 116 0 1 0 0-232Z"/>
+    <path id="stem" d="M280 396 420 256v306L280 702Z"/>
+  </defs>
+  <use href="#base" transform="translate(0 15)" filter="url(#shadow)" opacity=".23"/>
+  <use href="#base" fill="url(#tile)" stroke="url(#edge)" stroke-width="6"/>
+  <g transform="translate(-10 0)">
+    <g transform="translate(0 12)" filter="url(#shadow)" fill="#a21b00" opacity=".24">
+      <use href="#loop"/>
+      <use href="#stem"/>
+    </g>
+    <use href="#stem" fill="url(#fold)"/>
+    <use href="#loop" fill="white"/>
+  </g>
+</svg>

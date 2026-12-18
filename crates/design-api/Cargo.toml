@@ -1,0 +1,14 @@
+[package]
+name = "design-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpui-icons.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error = "=0.1.20"
+schemars.workspace = true
+design-core.workspace = true

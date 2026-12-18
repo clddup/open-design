@@ -1,0 +1,25 @@
+[package]
+name = "application"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+design-core.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+tokio.workspace = true
+graphics.workspace = true
+storage.workspace = true
+design-api.workspace = true
+model-gateway.workspace = true
+base64.workspace = true
+tempfile = "=3.27.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "=3.7.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

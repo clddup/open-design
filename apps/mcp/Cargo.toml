@@ -1,0 +1,17 @@
+[package]
+name = "od-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+design-api.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+application.workspace = true
+skia-safe.workspace = true
+uuid.workspace = true

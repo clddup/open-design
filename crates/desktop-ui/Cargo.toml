@@ -1,0 +1,27 @@
+[package]
+name = "desktop-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+design-core.workspace = true
+graphics.workspace = true
+storage.workspace = true
+application.workspace = true
+canvas.workspace = true
+cpui.workspace = true
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+skia-safe.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+objc2-core-services = { version = "=0.3.2", default-features = false, features = ["AE", "AppleEvents"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-services", "NSAppleEventManager", "NSAppleEventDescriptor", "NSNotification", "NSString", "NSURL"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.101.0", features = ["Win32_UI_Input_KeyboardAndMouse"] }

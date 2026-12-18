@@ -1,0 +1,25 @@
+[package]
+name = "graphics"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpui-icons.workspace = true
+anyhow.workspace = true
+design-core.workspace = true
+raw-window-handle = "=0.6.2"
+skia-safe.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+skia-safe = { workspace = true, features = ["metal", "ganesh"] }
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSResponder", "NSView", "NSWindow", "objc2-quartz-core"] }
+objc2-core-foundation = "=0.3.2"
+objc2-metal = "=0.3.2"
+objc2-quartz-core = "=0.3.2"
+
+[target.'cfg(windows)'.dependencies]
+skia-safe = { workspace = true, features = ["d3d"] }
+windows = { version = "=0.101.0", features = ["Win32_Graphics_DirectComposition", "Win32_Graphics_Direct2D_Common"] }

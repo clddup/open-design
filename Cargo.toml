@@ -1,0 +1,33 @@
+[workspace]
+members = ["apps/*", "crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+rig-core = { version = "=0.47.2", default-features = false }
+design-api = { path = "crates/design-api" }
+agent-runtime = { path = "crates/agent-runtime" }
+model-gateway = { path = "crates/model-gateway" }
+cpui = "=0.4.0"
+cpui-icons = "=0.4.0"
+desktop-ui = { path = "crates/desktop-ui" }
+canvas = { path = "crates/canvas" }
+storage = { path = "crates/storage" }
+design-core = { path = "crates/design-core" }
+graphics = { path = "crates/graphics" }
+application = { path = "crates/application" }
+anyhow = "=1.0.104"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.150"
+schemars = "=1.2.3"
+uuid = { version = "=1.29.2", features = ["v4"] }
+base64 = "=0.22.1"
+skia-safe = { version = "=0.159.0", features = ["textlayout"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "process", "io-util", "macros", "time", "sync"] }
+
+[profile.dev]
+debug = 1
