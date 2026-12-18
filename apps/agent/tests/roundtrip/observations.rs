@@ -123,3 +123,44 @@ fn real_measurements_guide_an_edit_then_clear_on_the_next_revision() {
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn missing_inspect_ids_do_not_discard_valid_reads_or_abort_follow_up_edits() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#e8d4be")]);
+        let (stream, _) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool("inspect", json!({"ids":["gone","card"]}))],
+        );
+        let (stream, mixed) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["missing"]}))]);
+        let (stream, empty) = author_request(&listener);
+        serve(stream, vec![edit("#123456")]);
+        let (stream, changed) = author_request(&listener);
+        serve(stream, vec![answer("已完成")]);
+        assert_eq!(
+            mixed["last_tool_result"]["items"][0]["source"]["id"],
+            "card"
+        );
+        assert_eq!(mixed["last_tool_result"]["missing_ids"], json!(["gone"]));
+        assert_eq!(empty["last_tool_result"]["items"], json!([]));
+        assert_eq!(empty["last_tool_result"]["missing_ids"], json!(["missing"]));
+        assert!(
+            empty["last_tool_result"]["recovery"]
+                .as_str()
+                .unwrap()
+                .contains("browse")
+        );
+        assert_eq!(changed["revision"], 2);
+    });
+    until(&mut host, |h| !h.running());
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.revision, 2);
+    assert_eq!(state.messages.last().unwrap().role, "status");
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}

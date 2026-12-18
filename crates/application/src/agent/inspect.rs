@@ -33,8 +33,12 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
     let doc = &e.doc;
     let mut entries = Vec::new();
     let mut names = Vec::new();
+    let mut missing = Vec::new();
     for id in ids {
-        let visible = doc.resolved(id).context("unknown inspect id")?;
+        let Some(visible) = doc.resolved(id) else {
+            missing.push(id);
+            continue;
+        };
         names.push(if visible.name.is_empty() {
             id.as_str()
         } else {
@@ -52,10 +56,19 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
         .take(128)
         .map(|n| [n.id.as_str(), &n.name])
         .collect();
-    Ok((
-        json!({"items":entries,"children":children}),
-        names.join("、"),
-    ))
+    let mut result = json!({"items":entries,"children":children});
+    let mut summary = names.join("、");
+    if !missing.is_empty() {
+        result["missing_ids"] = json!(missing);
+        result["recovery"] = json!(
+            "These IDs are absent at this revision. Use returned items or browse for current IDs. Do not repeat missing IDs."
+        );
+        if !summary.is_empty() {
+            summary.push_str(" · ");
+        }
+        summary.push_str(&format!("{} 个对象未找到", missing.len()));
+    }
+    Ok((result, summary))
 }
 
 fn text_metrics(scene: &Scene, id: &str) -> Option<Value> {
