@@ -227,3 +227,24 @@ fn reject_invalid(other: &mut Host, file: &std::path::Path, asset: &str) -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn delayed_actions_cannot_target_a_different_session_or_revision() -> Result<()> {
+    let dir = Temp::new();
+    let mut h = Host::open(&dir.0)?;
+    change(&mut h, Action::Artboard)?;
+    let old = h.snapshot()?.target();
+    change(&mut h, Action::AddText("later".into()))?;
+    assert!(h.dispatch(old.clone(), Command::Undo).is_err());
+    h.handle(Command::New { reuse: false })?;
+    change(&mut h, Action::Artboard)?;
+    assert!(h.dispatch(old.clone(), Command::Undo).is_err());
+    let path = dir.0.join("wrong.opendesign");
+    assert!(
+        h.dispatch(old, Command::Export(path.clone(), Format::Design))
+            .is_err()
+    );
+    assert!(!path.exists());
+    assert_eq!(h.snapshot()?.revision, 1);
+    Ok(())
+}

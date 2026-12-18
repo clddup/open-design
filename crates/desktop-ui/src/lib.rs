@@ -5,14 +5,22 @@ mod references;
 mod share;
 mod stage;
 use anyhow::Result;
-use application::{Action, Command, Format, Selection, Snapshot};
+use application::{Action, Command, Format, Host, Selection, Snapshot};
 use bridge::Bridge;
 use canvas::Canvas;
 use cpui::{App, Options, Ui};
 use stage::Stage;
 
 pub fn run() -> Result<()> {
-    let (bridge, state) = Bridge::start()?;
+    let app = workbench(Host::open(&storage::home()?)?)?;
+    let options = Options::new("OpenDesign")
+        .size(1420, 900)
+        .min_size(750, 500);
+    cpui::run(options, app).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+fn workbench(host: Host) -> Result<Workbench> {
+    let (bridge, state) = Bridge::start(host)?;
     let mut app = Workbench {
         bridge,
         state,
@@ -24,10 +32,7 @@ pub fn run() -> Result<()> {
         text: String::new(),
     };
     app.restore_view();
-    let options = Options::new("OpenDesign")
-        .size(1420, 900)
-        .min_size(750, 500);
-    cpui::run(options, app).map_err(|e| anyhow::anyhow!("{e}"))
+    Ok(app)
 }
 
 struct Workbench {
@@ -142,7 +147,7 @@ impl Workbench {
     }
 
     fn send(&mut self, ui: &Ui<'_>, cmd: Command) {
-        if let Err(e) = self.bridge.send(ui, cmd) {
+        if let Err(e) = self.bridge.send(ui, self.state.target(), cmd) {
             self.notice = e.to_string();
         }
     }

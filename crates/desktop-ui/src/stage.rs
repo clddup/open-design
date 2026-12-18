@@ -103,7 +103,7 @@ impl Workbench {
             self.canvas.view.x -= ui.input().scroll_x;
             self.canvas.view.y -= ui.input().scroll;
         }
-        if ui.input().cancel || ui.take_key(Key::Escape) && r.focused() {
+        if ui.input().cancel || r.focused() && ui.take_key(Key::Escape) {
             self.canvas.cancel();
             self.canvas.selected.clear();
         }

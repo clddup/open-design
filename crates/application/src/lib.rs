@@ -52,6 +52,23 @@ pub enum Format {
     Design,
 }
 
+#[derive(Clone)]
+pub struct Target {
+    conversation: String,
+    revision: u64,
+    preview: Option<u64>,
+}
+
+impl Snapshot {
+    pub fn target(&self) -> Target {
+        Target {
+            conversation: self.current.id.clone(),
+            revision: self.revision,
+            preview: self.preview,
+        }
+    }
+}
+
 pub struct Snapshot {
     pub attachments: Vec<storage::Attachment>,
     pub grants: Vec<Access>,
@@ -151,6 +168,29 @@ impl Host {
             can_undo: !e.undo.is_empty(),
             can_redo: !e.redo.is_empty(),
         })
+    }
+
+    /// Validate implicit targets again when dequeuing UI work, not only at click time.
+    pub fn dispatch(&mut self, target: Target, cmd: Command) -> Result<()> {
+        if matches!(
+            cmd,
+            Command::Undo
+                | Command::Redo
+                | Command::Export(..)
+                | Command::Restore(_)
+                | Command::Preview(_)
+                | Command::New { reuse: true }
+                | Command::Change(..)
+                | Command::Grant { .. }
+        ) {
+            ensure!(
+                target.conversation == self.current.id
+                    && target.revision == self.editor().doc.revision()
+                    && target.preview == self.preview.as_ref().map(|(r, _)| *r),
+                "会话或版本已经变化，请在当前画布重试"
+            );
+        }
+        self.handle(cmd)
     }
 
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
