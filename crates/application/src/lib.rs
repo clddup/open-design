@@ -13,6 +13,7 @@ use uuid::Uuid;
 mod agent;
 mod assets;
 mod export;
+mod history;
 mod package;
 pub use assets::Reference;
 mod share;
@@ -117,7 +118,7 @@ pub struct Snapshot {
     pub activity: Activity,
     pub conversations: Vec<Conversation>,
     pub current: Conversation,
-    pub messages: Vec<Message>,
+    pub messages: Arc<Vec<Arc<Message>>>,
     pub scene: Arc<Scene>,
     pub revision: u64,
     pub preview: Option<u64>,
@@ -136,6 +137,7 @@ struct Editor {
 }
 
 pub struct Host {
+    history: std::cell::RefCell<history::History>,
     thumbnails: std::cell::RefCell<HashMap<String, Arc<[u8]>>>,
     shares: Vec<share::Service>,
     jobs: agent::Jobs,
@@ -154,6 +156,7 @@ impl Host {
         let current = store.list()?.remove(0);
         let editor = Editor::load(&store, &current.design)?;
         Ok(Self {
+            history: Default::default(),
             thumbnails: Default::default(),
             shares: Vec::new(),
             jobs: agent::Jobs::new(&store.root)?,
@@ -200,14 +203,15 @@ impl Host {
             .find(|c| c.id == self.current.id)
             .context("会话不存在")?
             .clone();
-        let messages = self.store.messages(&current.id)?;
+        let mut history = self.history.borrow_mut();
+        history.refresh(&self.store, &current.id)?;
         let attachments = self.store.attachments(&current.id)?;
         Ok(Snapshot {
-            thumbnails: self.thumbnails(&attachments, &messages),
+            thumbnails: self.thumbnails(&attachments, &history.images),
             attachments,
             grants: self.grants(),
             activity: self.jobs.activity(&self.current.id),
-            messages,
+            messages: Arc::clone(&history.messages),
             current,
             conversations,
             scene: self

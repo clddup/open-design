@@ -142,7 +142,7 @@ fn failure_can_be_edited_without_an_automatic_retry() -> Result<()> {
 #[test]
 fn streamed_thinking_keeps_the_toggle_still_and_bounds_expanded_text() -> Result<()> {
     let (_dir, mut app) = example()?;
-    app.state.messages = vec![message("user", "设计登录页")];
+    app.state.messages = messages([message("user", "设计登录页")]);
     app.state.activity.progress.as_mut().unwrap().phase = Phase::Thinking;
     let mut target = Offscreen::new(1098., 720., 1.).unwrap();
     let mut ctx = Context::new(Theme {
@@ -194,7 +194,7 @@ fn toggle_y(ctx: &mut Context, target: &mut Offscreen, app: &mut Workbench, labe
 #[test]
 fn scrolling_expanded_summary_preserves_reading_position_as_text_arrives() -> Result<()> {
     let (_dir, mut app) = example()?;
-    app.state.messages.clear();
+    app.state.messages = Default::default();
     let activity = &mut app.state.activity;
     activity.summary = true;
     activity.progress.as_mut().unwrap().phase = Phase::Thinking;
@@ -272,6 +272,10 @@ fn fixture_model(app: &mut Workbench) {
     }];
 }
 
+fn messages(items: impl IntoIterator<Item = Message>) -> Arc<Vec<Arc<Message>>> {
+    Arc::new(items.into_iter().map(Arc::new).collect())
+}
+
 fn message(role: &str, body: &str) -> Message {
     Message {
         role: role.into(),
@@ -287,7 +291,7 @@ fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
     app.panels.right = 520.;
     let text = "我会在登录页右侧添加注册页，沿用原有的配色和排版。";
     let reply = format!("{text}\n\n");
-    app.state.messages = vec![
+    app.state.messages = messages([
         message("user", "再加一个注册页"),
         message("inspect", "登录页"),
         message("assistant", text),
@@ -296,7 +300,7 @@ fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
         message("browse", "画板"),
         message("assistant", "  \r\n  "),
         message("recovery", "从 v1 继续。模型达到输出上限。"),
-    ];
+    ]);
     let mut target = Offscreen::new(1420., 760., 1.).unwrap();
     let mut ctx = Context::new(Theme {
         motion: 0.,
@@ -337,12 +341,12 @@ fn failed_turn_with_edits_can_continue_from_the_committed_revision() -> Result<(
     fixture_model(&mut app);
     let mut edit = message("edit", "调整侧边栏");
     edit.revision = Some(app.state.revision);
-    app.state.messages = vec![
+    app.state.messages = messages([
         message("user", "让侧边栏更紧凑"),
         edit,
         message("inspect", "菜单"),
         message("failed", "已达本次设计调用上限（16 次），保留已提交内容"),
-    ];
+    ]);
     let (bridge, requests) = Bridge::recording();
     app.bridge = bridge;
     let mut target = Offscreen::new(750., 500., 1.).unwrap();

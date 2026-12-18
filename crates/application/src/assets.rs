@@ -86,19 +86,19 @@ impl Host {
     pub(super) fn thumbnails(
         &self,
         attachments: &[storage::Attachment],
-        messages: &[Message],
+        recent_images: &[String],
     ) -> HashMap<String, Arc<[u8]>> {
         let mut cache = self.thumbnails.borrow_mut();
         let mut visible = HashMap::new();
         let images = attachments
             .iter()
-            .chain(messages.iter().rev().flat_map(|m| &m.references))
-            .filter(|a| a.image);
-        for a in images {
-            if visible.len() >= 32 {
+            .filter(|a| a.image)
+            .map(|a| &a.digest)
+            .chain(recent_images);
+        for digest in images {
+            if visible.len() >= history::THUMBNAIL_LIMIT {
                 break;
             }
-            let digest = &a.digest;
             let bytes = cache.entry(digest.clone()).or_insert_with(|| {
                 match self
                     .store

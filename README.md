@@ -65,6 +65,8 @@ cargo run --release --locked -p desktop-ui --example stage_probe
 
 macOS 工作台、演示和探针共用[画布提交节奏与实测记录](docs/metal-pacing.md)。窗口被完全遮挡后暂停提交，恢复时只绘制最新状态；测量期间出现遮挡的结果仍然无效。
 
+长会话回归：`cargo test --locked -p application --test history -- --nocapture` 检查 1,000 条消息下的快照复用、跨连接追加和会话切换；`cargo test --locked -p desktop-ui --lib long_history -- --nocapture` 检查变高消息的按需排版、底部跟随、上翻定位和旧版本点击。切入会话时仍读取完整历史，随后仅增量读取新消息。测试输出为本机平均耗时，不代表 GPU 显示帧率或模型响应速度。
+
 - macOS：执行 `packaging/macos.sh`，在 `target/packaging` 下生成本机架构的临时签名 DMG，仅供本机测试，未公证。退出旧版本后替换应用即可升级；移除应用不会删除本地工作区。用 `python3 tests/desktop/finder.py target/packaging/OpenDesign-$(uname -m).dmg` 在临时副本和独立工作区测试冷启动、运行中打开和损坏文件隔离。
 - Windows x64：安装 Python 3 和 Inno Setup 6 后，在 PowerShell 执行 `./packaging/windows.ps1`。目标是当前用户安装，卸载保留工作区。尚需 Windows 实机验证。
 - 两平台脚本都从本机构建产物收集第三方声明。CI 不替代真实的窗口合成、输入法、跨屏、性能与产品验收。

@@ -31,7 +31,7 @@ fn settle(ctx: &mut Context, target: &mut Offscreen, app: &mut Workbench) {
 fn long_history_renders_only_near_the_viewport_and_keeps_its_anchor() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut app = workbench(Host::open(dir.path())?)?;
-    app.state.messages = (0..=1000).map(row).collect();
+    app.state.messages = messages((0..=1000).map(row));
     let mut target = Offscreen::new(750., 500., 1.).unwrap();
     let mut ctx = Context::new(Theme {
         motion: 0.,
@@ -66,7 +66,7 @@ fn long_history_renders_only_near_the_viewport_and_keeps_its_anchor() -> Result<
         !anchor.is_empty() && anchor.iter().all(|(v, _)| v != "1000"),
         "{anchor:?}"
     );
-    app.state.messages.push(row(1001));
+    Arc::make_mut(&mut app.state.messages).push(Arc::new(row(1001)));
     app.state.activity.partial = "刚到达的回复".repeat(30);
     settle(&mut ctx, &mut target, &mut app);
     assert_eq!(visible(&ctx), anchor);
@@ -80,14 +80,14 @@ fn long_history_follows_new_revisions_at_bottom_and_old_buttons_keep_their_revis
     let mut app = workbench(Host::open(dir.path())?)?;
     let (bridge, requests) = Bridge::recording();
     app.bridge = bridge;
-    app.state.messages = (1..=1000).map(row).collect();
+    app.state.messages = messages((1..=1000).map(row));
     let mut target = Offscreen::new(750., 500., 1.).unwrap();
     let mut ctx = Context::new(Theme {
         motion: 0.,
         ..Theme::dark()
     });
     settle(&mut ctx, &mut target, &mut app);
-    app.state.messages.extend((1001..=1010).map(row));
+    Arc::make_mut(&mut app.state.messages).extend((1001..=1010).map(row).map(Arc::new));
     settle(&mut ctx, &mut target, &mut app);
     stage::save_capture(&target, "long-bottom", &app)?;
     assert!(visible(&ctx).iter().any(|(v, _)| v == "1010"));

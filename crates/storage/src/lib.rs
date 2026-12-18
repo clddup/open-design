@@ -124,7 +124,7 @@ impl Store {
     }
 
     pub fn list(&self) -> Result<Vec<Conversation>> {
-        let mut stmt = self.db.prepare(
+        let mut stmt = self.db.prepare_cached(
             "SELECT id,title,design,pinned,
             CASE date(updated,'localtime') WHEN date('now','localtime') THEN '今天'
             WHEN date('now','localtime','-1 day') THEN '昨天' ELSE date(updated,'localtime') END,
@@ -159,11 +159,17 @@ impl Store {
     }
 
     pub fn messages(&self, id: &str) -> Result<Vec<Message>> {
-        let mut stmt = self.db.prepare(
-            "SELECT role,body,revision FROM messages WHERE conversation=? ORDER BY rowid",
+        Ok(self.messages_after(id, 0)?.1)
+    }
+
+    /// Messages are append-only. A cursor is local to an open workspace and conversation.
+    pub fn messages_after(&self, id: &str, mut cursor: i64) -> Result<(i64, Vec<Message>)> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT role,body,revision,rowid FROM messages
+             WHERE conversation=? AND rowid>? ORDER BY rowid",
         )?;
         let mut messages = Vec::new();
-        let mut rows = stmt.query([id])?;
+        let mut rows = stmt.query(params![id, cursor])?;
         let mut references = Vec::new();
         while let Some(row) = rows.next()? {
             let role: String = row.get(0)?;
@@ -172,6 +178,7 @@ impl Store {
                 references = serde_json::from_str(&body)?;
                 continue;
             }
+            cursor = row.get(3)?;
             messages.push(Message {
                 role,
                 body,
@@ -179,7 +186,7 @@ impl Store {
                 references: std::mem::take(&mut references),
             });
         }
-        Ok(messages)
+        Ok((cursor, messages))
     }
 
     pub fn message(&mut self, id: &str, role: &str, text: &str) -> Result<()> {

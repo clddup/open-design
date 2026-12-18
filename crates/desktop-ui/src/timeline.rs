@@ -3,6 +3,7 @@ use application::{Phase, Progress};
 use cpui::{Bitmap, IconName as Icon};
 use std::{
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::Duration,
 };
 use storage::Message;
@@ -67,7 +68,7 @@ impl Workbench {
     }
 }
 
-fn redundant(messages: &[Message], index: usize) -> bool {
+fn redundant(messages: &[Arc<Message>], index: usize) -> bool {
     let msg = &messages[index];
     (msg.role == "status" && index > 0 && messages[index - 1].role == "assistant")
         || (msg.role == "assistant" && msg.body.trim().is_empty())
@@ -316,7 +317,7 @@ impl Timeline {
         &mut self,
         ui: &mut Ui<'_>,
         index: usize,
-        messages: &'a [Message],
+        messages: &'a [Arc<Message>],
         last: bool,
         resume: &mut bool,
     ) -> Option<&'a Message> {
@@ -347,7 +348,7 @@ impl Timeline {
                 .icon(Icon::Edit)
                 .clicked()
             {
-                recover = Some(&messages[prompt]);
+                recover = Some(messages[prompt].as_ref());
             }
         });
         recover
