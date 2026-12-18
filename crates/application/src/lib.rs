@@ -16,7 +16,8 @@ mod package;
 pub use assets::Reference;
 mod share;
 pub use agent::{
-    Activity, Choice, Configuration, ModelKey, Phase, Progress, Request, Service, ServiceId, Tuning,
+    Activity, Choice, Configuration, ModelKey, Phase, Preferences, Progress, Request, Service,
+    ServiceId, Tuning,
 };
 pub use model_gateway::{Effort, Model, Provider};
 pub use share::Access;
@@ -43,6 +44,10 @@ pub enum Command {
         reply: std::sync::mpsc::Sender<Result<Vec<Model>>>,
     },
     Configure(Configuration),
+    Prefer {
+        choice: Choice,
+        select: bool,
+    },
     EnableService(ServiceId, bool),
     RemoveService(ServiceId),
     Reference(String, Reference),
@@ -146,7 +151,7 @@ impl Host {
         Ok(Self {
             thumbnails: Default::default(),
             shares: Vec::new(),
-            jobs: agent::Jobs::new()?,
+            jobs: agent::Jobs::new(&store.root)?,
             store,
             editors: HashMap::from([(current.design.clone(), editor)]),
             current,
@@ -247,6 +252,7 @@ impl Host {
                 self.jobs.discover(id, provider, endpoint, key, reply);
                 Ok(())
             }
+            Command::Prefer { choice, select } => self.jobs.prefer(choice, select),
             Command::Configure(config) => self.jobs.configure(config),
             Command::EnableService(id, enabled) => self.jobs.enable(id, enabled),
             Command::RemoveService(id) => self.jobs.remove(id),

@@ -1,13 +1,19 @@
 use super::*;
+use serde::{Deserialize, Serialize};
+mod profiles;
+mod vault;
+pub use profiles::Preferences;
+pub(super) use profiles::Profiles;
 
 pub type ServiceId = Uuid;
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Service {
     pub id: ServiceId,
     pub name: String,
     pub provider: Provider,
     pub endpoint: String,
+    #[serde(skip)]
     pub has_key: bool,
     pub enabled: bool,
     pub models: Arc<[Model]>,
@@ -22,19 +28,19 @@ pub struct Configuration {
     pub models: Vec<Model>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelKey {
     pub service: ServiceId,
     pub id: String,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tuning {
     pub window: Option<usize>,
     pub effort: Effort,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Choice {
     pub key: ModelKey,
     pub tuning: Tuning,
@@ -53,9 +59,12 @@ impl Activity {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Connection {
     pub info: Service,
-    gateway: Gateway,
+    pub(super) gateway: Option<Gateway>,
+    temporary: bool,
+    credential: Option<String>,
 }
 
 impl Connection {
@@ -74,7 +83,12 @@ impl Connection {
             enabled: true,
             models: gateway.models.clone(),
         };
-        Self { info, gateway }
+        Self {
+            info,
+            gateway: Some(gateway),
+            temporary: true,
+            credential: None,
+        }
     }
 
     fn resolve(&self, choice: &Choice) -> Result<Gateway> {
@@ -85,7 +99,8 @@ impl Connection {
             .iter()
             .find(|m| m.id == choice.key.id)
             .context("模型已移除，请重新选择")?;
-        let mut options = self.gateway.options();
+        let gateway = self.gateway.as_ref().context("请重新设置 API Key")?;
+        let mut options = gateway.options();
         options.window = choice
             .tuning
             .window
@@ -97,7 +112,7 @@ impl Connection {
         );
         options.max_output = options.max_output.min((options.window / 4).max(1024));
         options.effort = choice.tuning.effort;
-        self.gateway.clone().with_options(options)
+        gateway.clone().with_options(options)
     }
 }
 
@@ -123,46 +138,59 @@ impl Jobs {
         let previous = id
             .map(|id| self.index(id))
             .transpose()?
-            .map(|i| &self.services[i].gateway);
+            .and_then(|i| self.services[i].gateway.as_ref());
         Gateway::connect(provider.name(), endpoint, key, previous)
     }
 
     pub(crate) fn configure(&mut self, config: Configuration) -> Result<()> {
         let name = config.name.trim();
-        ensure!(
-            name.len() <= 160 && !name.chars().any(char::is_control),
-            "服务名称无效"
-        );
+        let index = config.id.map(|id| self.index(id)).transpose()?;
+        ensure!(index.is_some() || self.services.len() < 64, "模型服务过多");
         let gateway = self
-            .connect(config.id, config.provider, &config.endpoint, config.key)?
+            .connect(
+                config.id,
+                config.provider,
+                &config.endpoint,
+                config.key.clone(),
+            )?
             .enable(config.models)?;
         let mut connection = Connection::new(gateway, name.into());
-        if let Some(id) = config.id {
-            let index = self.index(id)?;
-            let old = &self.services[index].info;
-            if old.endpoint == connection.info.endpoint && old.provider == connection.info.provider
+        validate_name(&connection.info.name)?;
+        let previous = index.map(|i| &self.services[i]);
+        if let Some(old) = previous {
+            if old.info.endpoint == connection.info.endpoint
+                && old.info.provider == connection.info.provider
             {
-                connection.info.id = id;
+                connection.info.id = old.info.id;
             }
-            connection.info.enabled = old.enabled;
-            self.services[index] = connection;
-        } else {
-            ensure!(self.services.len() < 64, "模型服务过多");
-            self.services.push(connection);
+            connection.info.enabled = old.info.enabled;
         }
-        Ok(())
+        self.profiles.bind(&mut connection, previous, config.key)?;
+        let mut next = self.services.clone();
+        if let Some(i) = index {
+            next[i] = connection;
+        } else {
+            next.push(connection);
+        }
+        self.commit_services(next)
     }
 
     pub(crate) fn enable(&mut self, id: ServiceId, enabled: bool) -> Result<()> {
         let i = self.index(id)?;
-        self.services[i].info.enabled = enabled;
-        Ok(())
+        ensure!(
+            !enabled || self.services[i].gateway.is_some(),
+            "请重新设置 API Key"
+        );
+        let mut next = self.services.clone();
+        next[i].info.enabled = enabled;
+        self.commit_services(next)
     }
 
     pub(crate) fn remove(&mut self, id: ServiceId) -> Result<()> {
         let i = self.index(id)?;
-        self.services.remove(i);
-        Ok(())
+        let mut next = self.services.clone();
+        next.remove(i);
+        self.commit_services(next)
     }
 
     pub(crate) fn discover(
@@ -188,4 +216,12 @@ impl Jobs {
             let _ = reply.send(result);
         }));
     }
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    ensure!(
+        name.len() <= 160 && !name.chars().any(char::is_control),
+        "服务名称无效"
+    );
+    Ok(())
 }

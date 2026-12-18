@@ -135,9 +135,13 @@ mod tests {
             id: None,
             name: "Studio".into(),
             provider: application::Provider::Responses,
-            endpoint: "https://api.openai.com/v1".into(),
+            endpoint: "http://127.0.0.1:1234/v1".into(),
             models: vec!["design-large".into(), "design-small".into()],
-            key: "fixture".into(),
+            key: if cfg!(any(target_os = "macos", windows)) {
+                "fixture".into()
+            } else {
+                String::new()
+            },
         }))?;
         let mut app = workbench(host)?;
         app.panels.settings = Some(Settings::default());
@@ -145,6 +149,9 @@ mod tests {
         for label in ["添加服务", "编辑 Studio", "启用 Studio"] {
             assert!(labels.iter().any(|s| s == label), "{labels:?}");
         }
+        let id = app.state.activity.services.last().unwrap().id;
+        drop(app);
+        Host::open(dir.path())?.handle(Command::RemoveService(id))?;
         assert!(!labels.iter().any(|s| s.contains("fixture")));
         Ok(())
     }

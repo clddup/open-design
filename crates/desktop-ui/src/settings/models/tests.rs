@@ -5,6 +5,8 @@ use std::{
     net::TcpListener,
 };
 
+const HAS_VAULT: bool = cfg!(any(target_os = "macos", windows));
+
 fn enter(
     context: &mut Context,
     target: &mut Offscreen,
@@ -53,13 +55,15 @@ fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> 
         context.frame(&mut target, &mut app);
     }
     enter(&mut context, &mut target, &mut app, "API 地址", &endpoint);
-    enter(&mut context, &mut target, &mut app, "API Key", "fixture");
+    let key = if HAS_VAULT { "fixture" } else { "" };
+    enter(&mut context, &mut target, &mut app, "API Key", key);
     let form = &mut app.panels.settings.as_mut().unwrap().models;
     assert_eq!(form.endpoint, endpoint);
-    assert_eq!(form.key, "fixture");
+    assert_eq!(form.key, key);
     assert!(form.fetch_at.is_some());
     form.fetch_at = Some(Instant::now());
-    let provider = std::thread::spawn(move || respond(listener));
+    let first = listener.try_clone()?;
+    let provider = std::thread::spawn(move || respond(first));
     let start = Instant::now();
     while current(&app).models.is_empty() {
         context.frame(&mut target, &mut app);
@@ -82,7 +86,33 @@ fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> 
         std::thread::sleep(Duration::from_millis(10));
     }
     app.drain();
-    check_selection(&app);
+    drop(app);
+    check_reopened(dir.path(), listener)
+}
+
+fn check_reopened(root: &std::path::Path, listener: TcpListener) -> Result<()> {
+    let restored = workbench(Host::open(root)?)?;
+    check_selection(&restored);
+    let service = restored.state.activity.services.last().unwrap();
+    assert_eq!(service.has_key, HAS_VAULT);
+    assert!(service.enabled);
+    let id = service.id;
+    let endpoint = service.endpoint.clone();
+    drop(restored);
+    let mut host = Host::open(root)?;
+    let provider = std::thread::spawn(move || respond(listener));
+    let (reply, rx) = mpsc::channel();
+    host.handle(Command::Discover {
+        id: Some(id),
+        provider: Provider::OpenAi,
+        endpoint,
+        key: String::new(),
+        reply,
+    })?;
+    let models = rx.recv_timeout(Duration::from_secs(4));
+    host.handle(Command::RemoveService(id))?;
+    assert_eq!(models??.len(), 3);
+    provider.join().unwrap();
     Ok(())
 }
 
@@ -105,7 +135,7 @@ fn choose(context: &mut Context, target: &mut Offscreen, app: &mut Workbench) ->
     enter(context, target, app, "全选", "");
     stage::save_capture(target, "search-models", app)?;
     assert!(!current(app).models[0].1);
-    enter(context, target, app, "应用", "");
+    enter(context, target, app, "保存", "");
     Ok(())
 }
 
@@ -117,10 +147,11 @@ fn respond(listener: TcpListener) {
     let (mut socket, _) = listener.accept().unwrap();
     let mut lines = BufReader::new(&socket).lines().map(Result::unwrap);
     assert_eq!(lines.next().unwrap(), "GET /v1/models HTTP/1.1");
-    assert!(
+    assert_eq!(
         lines
             .take_while(|line| !line.is_empty())
-            .any(|line| line.to_lowercase() == "authorization: bearer fixture")
+            .any(|line| line.to_lowercase() == "authorization: bearer fixture"),
+        HAS_VAULT
     );
     let body = r#"{"data":[{"id":"one","context_length":65536},{"id":"two","context_window":1000000},{"id":"vision","context_length":200000}]}"#;
     write!(

@@ -40,6 +40,8 @@ fn composer_keeps_preferences_per_model() -> Result<()> {
 #[test]
 fn narrow_picker_groups_services_and_caps_window_at_reported_capacity() -> Result<()> {
     let mut desk = Desk::new(750., 500.)?;
+    let (bridge, _changes) = Bridge::recording();
+    desk.app.bridge = bridge;
     let services = &mut desk.app.state.activity.services;
     let mut extra = services[0].clone();
     extra.id = application::ServiceId::new_v4();
@@ -82,6 +84,8 @@ fn many_models_keep_search_and_arrow_does_not_switch_the_active_model() -> Resul
     for _ in 0..3 {
         desk.frame();
     }
+    let (bridge, _changes) = Bridge::recording();
+    desk.app.bridge = bridge;
     let service = &mut desk.app.state.activity.services[0];
     let mut models = service.models.to_vec();
     for n in 1..=10 {
@@ -148,6 +152,8 @@ fn assert_cascade(desk: &Desk, arrow: &str, width: f32) {
 fn hovering_another_service_keeps_both_levels_visible() -> Result<()> {
     let mut desk = Desk::new(1240., 800.)?;
     desk.app.panels.right = 480.;
+    let (bridge, _changes) = Bridge::recording();
+    desk.app.bridge = bridge;
     let services = &mut desk.app.state.activity.services;
     for (name, ids) in [
         (
@@ -218,5 +224,32 @@ fn minimum_panel_keeps_options_bound_to_the_hovered_model() -> Result<()> {
     desk.frame();
     desk.frame();
     assert!(!visible(&desk, "High") && !visible(&desk, "管理模型"));
+    Ok(())
+}
+
+#[test]
+fn reopened_workbench_restores_selection_and_tuning_for_each_model() -> Result<()> {
+    let mut desk = Desk::new(1060., 720.)?;
+    desk.click("切换模型");
+    desk.click("调整 design-vision");
+    desk.click("256K");
+    desk.click("High");
+    desk.click("调整 design-small");
+    desk.click("Medium");
+    desk.click("design-small");
+    drop(desk.app);
+    desk.app = workbench(Host::open(desk._root.path())?)?;
+    desk.context = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    for _ in 0..3 {
+        desk.frame();
+    }
+    desk.click("切换模型");
+    desk.click("调整 design-small");
+    assert_checked(&desk, &["design-small", "自动", "Medium"]);
+    desk.click("调整 design-vision");
+    assert_checked(&desk, &["design-small", "256K", "High"]);
     Ok(())
 }

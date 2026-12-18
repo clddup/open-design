@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_MODELS: usize = 2048;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Provider {
     #[default]
     OpenAi,
@@ -84,7 +84,7 @@ struct Page {
     last_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Model {
     pub id: String,
     pub window: Option<usize>,

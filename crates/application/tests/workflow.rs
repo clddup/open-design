@@ -250,7 +250,7 @@ fn delayed_actions_cannot_target_a_different_session_or_revision() -> Result<()>
 }
 
 #[test]
-fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> Result<()> {
+fn model_configuration_survives_restart_and_invalid_replacements_are_atomic() -> Result<()> {
     let dir = Temp::new();
     let mut host = Host::open(&dir.0)?;
     let configure = |endpoint: &str| {
@@ -264,6 +264,13 @@ fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> 
         })
     };
     host.handle(configure("http://127.0.0.1:8080/v1/messages"))?;
+    let id = host.snapshot()?.activity.services.last().unwrap().id;
+    drop(host);
+    let mut host = Host::open(&dir.0)?;
+    assert_eq!(
+        host.snapshot()?.activity.services.last().map(|s| s.id),
+        Some(id)
+    );
     for url in [
         "http://example.org",
         "https://example.org",

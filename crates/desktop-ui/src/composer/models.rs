@@ -27,6 +27,7 @@ pub(super) struct Picker {
     pending: Option<(ModelKey, Duration)>,
     tuning: HashMap<ModelKey, Tuning>,
     query: String,
+    changed: Option<ModelKey>,
 }
 
 impl Picker {
@@ -52,6 +53,12 @@ impl Picker {
     }
 
     pub(super) fn sync(&mut self, activity: &Activity) {
+        if self.active.is_none() && self.tuning.is_empty() {
+            self.active.clone_from(&activity.preferences.active);
+            for pref in &activity.preferences.tuning {
+                self.tuning.insert(pref.key.clone(), pref.tuning);
+            }
+        }
         if self.selected(activity).is_none() {
             self.active = activity.first_model().map(|c| c.key);
         }
@@ -169,10 +176,14 @@ impl Picker {
             && let Some((_, model)) = Self::resolve(activity, key)
         {
             let pref = self.tuning.entry(key.clone()).or_default();
+            let before = *pref;
             let opening = previous.as_ref() != Some(key);
             ui.key(key, |ui| {
                 submenu(ui, &arrow, secondary, pref, model, opening)
             });
+            if *pref != before {
+                self.changed = Some(key.clone());
+            }
         }
         manage
     }
@@ -256,6 +267,7 @@ impl Picker {
                 .response();
             if item.clicked() {
                 self.active = Some(key.clone());
+                self.changed = Some(key.clone());
                 ui.close_popover();
             } else if arrow.clicked() || (item.focused() && ui.take_key(Key::Right)) {
                 self.editing = Some(key.clone());
@@ -395,7 +407,19 @@ impl Workbench {
         let picker = &mut self.composer.picker;
         picker.sync(activity);
         let width = self.panels.right.min(ui.window_size().0 * 0.43);
-        if picker.show(ui, activity, width) {
+        let manage = picker.show(ui, activity, width);
+        if let Some(key) = picker.changed.take() {
+            let select = picker.active.as_ref() == Some(&key);
+            let tuning = picker.tuning.get(&key).copied().unwrap_or_default();
+            self.send(
+                ui,
+                Command::Prefer {
+                    choice: Choice { key, tuning },
+                    select,
+                },
+            );
+        }
+        if manage {
             self.open_settings(ui);
         }
         ui.spacer();

@@ -66,6 +66,7 @@ struct Run {
 
 pub(super) struct Jobs {
     services: Vec<Connection>,
+    profiles: Profiles,
     config_error: Option<String>,
     discovery: Option<JoinHandle<()>>,
     executable: PathBuf,
@@ -76,6 +77,7 @@ pub(super) struct Jobs {
 #[derive(Default)]
 pub struct Activity {
     pub services: Vec<Service>,
+    pub preferences: Arc<Preferences>,
     pub config_error: Option<String>,
     pub running: Vec<String>,
     pub current_run: Option<String>,
@@ -87,10 +89,10 @@ pub struct Activity {
 }
 
 impl Jobs {
-    pub(super) fn new() -> Result<Self> {
+    pub(super) fn new(root: &Path) -> Result<Self> {
         let executable = std::env::current_exe()?
             .with_file_name(format!("od-agent{}", std::env::consts::EXE_SUFFIX));
-        let (services, config_error) = if std::env::var_os("OD_API_URL").is_some() {
+        let (mut services, mut config_error) = if std::env::var_os("OD_API_URL").is_some() {
             match Gateway::from_env() {
                 Ok(g) => (vec![Connection::new(g, String::new())], None),
                 Err(e) => (Vec::new(), Some(format!("OD_API_URL · {e}"))),
@@ -98,7 +100,9 @@ impl Jobs {
         } else {
             (Vec::new(), None)
         };
+        let profiles = Profiles::open(root, &mut services, &mut config_error)?;
         Ok(Self {
+            profiles,
             services,
             config_error,
             discovery: None,
@@ -113,8 +117,22 @@ impl Jobs {
 
     pub(super) fn activity(&self, session: &str) -> Activity {
         let mut a = Activity {
-            config_error: self.config_error.clone(),
-            services: self.services.iter().map(|s| s.info.clone()).collect(),
+            config_error: self.config_error.clone().or_else(|| {
+                self.services
+                    .iter()
+                    .any(|s| s.gateway.is_none())
+                    .then(|| "部分服务无法读取 API Key，请重新授权或编辑服务".into())
+            }),
+            preferences: self.profiles.preferences.clone(),
+            services: self
+                .services
+                .iter()
+                .map(|s| {
+                    let mut info = s.info.clone();
+                    info.enabled &= s.gateway.is_some();
+                    info
+                })
+                .collect(),
             ..Default::default()
         };
         for (id, job) in &self.active {

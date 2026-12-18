@@ -192,10 +192,9 @@ impl Form {
             ui.spacer();
             let empty = !self.models.iter().any(|(_, checked)| *checked);
             if ui
-                .button("应用")
+                .button("保存")
                 .primary()
                 .w(86)
-                .tooltip("本次启动有效")
                 .disabled(self.endpoint.trim().is_empty() || empty || self.pending.is_some())
                 .clicked()
             {
