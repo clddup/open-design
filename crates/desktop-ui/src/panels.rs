@@ -113,6 +113,7 @@ impl Workbench {
                 ui.text_input(&mut self.panels.search)
                     .icon(Icon::Search)
                     .clearable()
+                    .aria_label("搜索会话")
                     .placeholder("搜索会话")
                     .unframed()
                     .w_fill();

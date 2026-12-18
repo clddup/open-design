@@ -100,13 +100,16 @@ pub(super) fn references(
 }
 
 impl Host {
-    pub(super) fn thumbnails(&self, messages: &[Message]) -> HashMap<String, Arc<[u8]>> {
+    pub(super) fn thumbnails(
+        &self,
+        attachments: &[storage::Attachment],
+        messages: &[Message],
+    ) -> HashMap<String, Arc<[u8]>> {
         let mut cache = self.thumbnails.borrow_mut();
         let mut visible = HashMap::new();
-        let images = messages
+        let images = attachments
             .iter()
-            .rev()
-            .flat_map(|m| &m.references)
+            .chain(messages.iter().rev().flat_map(|m| &m.references))
             .filter(|a| a.image);
         for a in images {
             if visible.len() >= 32 {

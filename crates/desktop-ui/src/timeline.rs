@@ -159,15 +159,18 @@ impl Timeline {
             });
     }
 
+    pub(super) fn thumbnail(&mut self, state: &Snapshot, digest: &str) -> Option<&Bitmap> {
+        if !self.images.contains_key(digest) {
+            let png = state.thumbnails.get(digest)?;
+            let bitmap = Bitmap::from_png(png).ok()?;
+            self.images.insert(digest.to_owned(), bitmap);
+        }
+        self.images.get(digest)
+    }
+
     fn images(&mut self, ui: &mut Ui<'_>, msg: &Message, state: &Snapshot) {
         for a in &msg.references {
-            if let Some(png) = state.thumbnails.get(&a.digest)
-                && !self.images.contains_key(&a.digest)
-                && let Ok(bitmap) = Bitmap::from_png(png)
-            {
-                self.images.insert(a.digest.clone(), bitmap);
-            }
-            if let Some(image) = self.images.get(&a.digest) {
+            if let Some(image) = self.thumbnail(state, &a.digest) {
                 let (w, h) = image.size();
                 let k = (130. / w as f32).min(84. / h as f32).min(1.);
                 ui.image(image)

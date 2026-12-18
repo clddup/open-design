@@ -2,6 +2,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 
+pub const MAX_ATTACHMENTS: usize = 6;
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Attachment {
     pub digest: String,
@@ -74,8 +76,8 @@ impl Store {
 
     pub fn attach(&self, conversation: &str, bytes: &[u8], name: &str, image: bool) -> Result<()> {
         ensure!(
-            self.attachments(conversation)?.len() < 6,
-            "每个会话最多引用 6 份附件"
+            self.attachments(conversation)?.len() < MAX_ATTACHMENTS,
+            "每个会话最多引用 {MAX_ATTACHMENTS} 份附件"
         );
         let id = self.save_asset(bytes)?;
         self.db.execute(

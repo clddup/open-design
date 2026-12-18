@@ -11,7 +11,7 @@ pub(super) struct Composer {
     picker: models::Picker,
     restrict: bool,
     focused: bool,
-    refocus: bool,
+    pub(super) refocus: bool,
 }
 
 impl Composer {
@@ -46,25 +46,31 @@ impl Workbench {
             ui.take_key(Key::Escape);
             self.send(ui, Command::Stop(id.clone()));
         }
-        self.attachment_list(ui);
-        let surface = ui.theme().background;
-        ui.column()
+        let hover = ui.files_hovering() && self.state.activity.current_run.is_none();
+        let theme = ui.theme();
+        let panel = ui
+            .column()
             .w_fill()
-            .bg(surface)
-            .bordered()
+            .bg(theme.background)
             .rounded(18)
             .shadow_sm()
             .p(10)
-            .gap(8)
-            .children(|ui| {
-                self.scope_controls(ui);
-                let (empty, shortcut) = self.prompt_input(ui);
-                ui.row().w_fill().gap(4).items_center().children(|ui| {
-                    self.references(ui);
-                    self.model_picker(ui);
-                    self.send_controls(ui, empty, shortcut);
-                });
+            .gap(8);
+        let panel = if hover {
+            panel.border(1, theme.accent).border_dashed()
+        } else {
+            panel.bordered()
+        };
+        panel.children(|ui| {
+            self.attachment_list(ui, hover);
+            self.scope_controls(ui);
+            let (empty, shortcut) = self.prompt_input(ui);
+            ui.row().w_fill().gap(4).items_center().children(|ui| {
+                self.references(ui);
+                self.model_picker(ui);
+                self.send_controls(ui, empty, shortcut);
             });
+        });
     }
 
     fn prompt_input(&mut self, ui: &mut Ui<'_>) -> (bool, bool) {
@@ -98,6 +104,9 @@ impl Workbench {
         self.composer.focused = input.focused();
         let shortcut = submit && input.focused();
         let empty = text.trim().is_empty();
+        if input.pasted() && !input.changed() {
+            self.paste_image(ui);
+        }
         (empty, shortcut)
     }
 

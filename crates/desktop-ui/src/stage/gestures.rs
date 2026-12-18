@@ -445,56 +445,6 @@ fn intervening_revision_cancels_a_held_gesture_and_ignores_late_results() -> Res
     Ok(())
 }
 
-#[test]
-fn composer_swaps_one_action_in_place_and_enter_never_stops() -> Result<()> {
-    let mut desk = Desk::new(750., 500.)?;
-    let send = desk.find("发送");
-    let (bridge, requests) = Bridge::recording();
-    desk.app.bridge = bridge;
-    desk.app.state.activity.current_run = Some("active".into());
-    desk.frame();
-    desk.frame();
-    assert_eq!(desk.find("停止生成"), send);
-    assert!(
-        !desk
-            .context
-            .accessibility()
-            .nodes
-            .iter()
-            .any(|(_, n)| matches!(n.label(), Some("发送" | "补充并继续")))
-    );
-    desk.click("设计需求");
-    desk.context.input.push_key(Key::Enter);
-    desk.frame();
-    assert!(requests.try_recv().is_err());
-    desk.click("停止生成");
-    assert!(matches!(requests.try_recv()?.1,Command::Stop(id) if id=="active"));
-    desk.click("设计需求");
-    desk.context.input.text.push_str("改成深色");
-    desk.frame();
-    desk.frame();
-    assert_eq!(desk.find("补充并继续"), send);
-    assert!(
-        !desk
-            .context
-            .accessibility()
-            .nodes
-            .iter()
-            .any(|(_, n)| n.label() == Some("停止生成"))
-    );
-    desk.context.input.push_key(Key::Escape);
-    desk.frame();
-    assert!(matches!(requests.try_recv()?.1,Command::Stop(id) if id=="active"));
-    desk.click("设计需求");
-    desk.context.input.push_key(Key::Enter);
-    desk.frame();
-    let (_, Command::Redirect(id, request), _) = requests.try_recv()? else {
-        panic!("missing redirect")
-    };
-    assert_eq!(id, "active");
-    assert_eq!(request.text, "改成深色");
-    assert!(requests.try_recv().is_err());
-    Ok(())
-}
+mod composer;
 mod models;
 mod navigation;

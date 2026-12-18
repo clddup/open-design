@@ -191,9 +191,10 @@ impl Host {
             .context("会话不存在")?
             .clone();
         let messages = self.store.messages(&current.id)?;
+        let attachments = self.store.attachments(&current.id)?;
         Ok(Snapshot {
-            thumbnails: self.thumbnails(&messages),
-            attachments: self.store.attachments(&current.id)?,
+            thumbnails: self.thumbnails(&attachments, &messages),
+            attachments,
             grants: self.grants(),
             activity: self.jobs.activity(&self.current.id),
             messages,

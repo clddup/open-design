@@ -1,5 +1,5 @@
 mod assets;
-pub use assets::{Attachment, digest};
+pub use assets::{Attachment, MAX_ATTACHMENTS, digest};
 mod snapshots;
 // Synchronous local storage. Only the host worker opens this connection.
 use anyhow::{Context, Result, ensure};
