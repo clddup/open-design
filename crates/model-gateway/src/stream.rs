@@ -3,6 +3,8 @@ use anyhow::{Context, Result, ensure};
 use design_api::WIRE_LIMIT;
 use serde_json::Value;
 
+const OUTPUT_LIMIT: &str = "模型达到输出上限，未提交本次未完成的操作";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Update<'a> {
     Connected,
@@ -69,10 +71,12 @@ impl Stream {
         if self.text.len() > previous.0 {
             update(Update::Text(&self.text[previous.0..]));
         }
-        if event["type"] == "response.function_call_arguments.delta" {
-            self.response_args += event["delta"].as_str().map_or(0, str::len);
+        if event["type"] == "response.function_call_arguments.delta"
+            && let Some(part) = event["delta"].as_str().filter(|part| !part.is_empty())
+        {
+            self.response_args += part.len();
             update(Update::Arguments(self.response_args));
-        } else if self.args.len() > previous.1 {
+        } else if self.args.len() > previous.1.max(self.response_args) {
             update(Update::Arguments(self.args.len()));
         }
     }
@@ -98,6 +102,7 @@ impl Stream {
             }
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
+            ensure!(reason != "length", OUTPUT_LIMIT);
             ensure!(
                 matches!(reason, "stop" | "tool_calls"),
                 "incomplete generation: {reason}"
@@ -116,6 +121,11 @@ impl Stream {
             Some("response.output_text.delta" | "response.refusal.delta") => {
                 self.text
                     .push_str(event["delta"].as_str().context("text delta")?);
+            }
+            Some("response.incomplete")
+                if event["response"]["incomplete_details"]["reason"] == "max_output_tokens" =>
+            {
+                anyhow::bail!(OUTPUT_LIMIT)
             }
             Some("response.failed" | "response.incomplete" | "error") => {
                 anyhow::bail!("模型未完成响应")
@@ -193,6 +203,7 @@ impl Stream {
                     .push_str(delta["partial_json"].as_str().context("argument delta")?);
             }
             Some("message_delta") => {
+                ensure!(delta["stop_reason"] != "max_tokens", OUTPUT_LIMIT);
                 ensure!(
                     matches!(
                         delta["stop_reason"].as_str(),
@@ -292,6 +303,82 @@ fn read_error(error: reqwest::Error, elapsed: std::time::Duration) -> anyhow::Er
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn responses_reports_argument_bytes_once_with_or_without_deltas() {
+        let completed = json!({"type":"response.completed","response":{
+            "status":"completed","output":[{"type":"function_call","name":"design","arguments":"{}"}]
+        }});
+        for parts in [vec!["{", "}"], vec!["{"], vec![]] {
+            let mut s = Stream::default();
+            let mut sizes = Vec::new();
+            let mut report = |update: Update<'_>| {
+                if let Update::Arguments(size) = update {
+                    sizes.push(size);
+                }
+            };
+            for part in &parts {
+                let event = json!({"type":"response.function_call_arguments.delta","delta":part});
+                s.consume(Provider::Responses, &event, &mut report).unwrap();
+            }
+            s.consume(Provider::Responses, &completed, report).unwrap();
+            assert_eq!(
+                sizes,
+                if parts.is_empty() {
+                    vec![2]
+                } else {
+                    vec![1, 2]
+                }
+            );
+            assert_eq!(s.finish().unwrap().arguments.as_deref(), Some("{}"));
+        }
+    }
+
+    #[test]
+    fn output_limit_keeps_streamed_text_but_rejects_complete_json() {
+        let cases = [
+            (
+                Provider::OpenAi,
+                vec![json!({"choices":[{"delta":{"content":"已读","tool_calls":[
+                    {"index":0,"function":{"name":"design","arguments":"{}"}}
+                ]},"finish_reason":"length"}]})],
+            ),
+            (
+                Provider::Responses,
+                vec![
+                    json!({"type":"response.output_text.delta","delta":"已读"}),
+                    json!({"type":"response.function_call_arguments.delta","delta":"{}"}),
+                    json!({"type":"response.incomplete","response":{
+                        "incomplete_details":{"reason":"max_output_tokens"}
+                    }}),
+                ],
+            ),
+            (
+                Provider::Anthropic,
+                vec![
+                    json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"已读"}}),
+                    json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"design"}}),
+                    json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
+                    json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
+                ],
+            ),
+        ];
+        for (provider, events) in cases {
+            let mut s = Stream::default();
+            let mut text = String::new();
+            let result = events.iter().try_for_each(|event| {
+                s.consume(provider, event, |update| {
+                    if let Update::Text(t) = update {
+                        text.push_str(t);
+                    }
+                })
+            });
+            assert_eq!(text, "已读");
+            assert!(result.unwrap_err().to_string().contains("输出上限"));
+            assert!(s.finish().is_err());
+        }
+    }
+
     #[test]
     fn truncated_tool_never_executes() {
         let mut s = Stream::default();
