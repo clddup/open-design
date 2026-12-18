@@ -24,12 +24,7 @@ fn host_fetches_and_deduplicates_models_without_overwriting_the_active_service()
             .map(Result::unwrap)
             .take_while(|s| !s.is_empty())
             .collect::<Vec<_>>();
-        assert_eq!(headers[0], "GET /proxy/v1/models HTTP/1.1");
-        assert!(
-            headers
-                .iter()
-                .any(|s| s.to_lowercase() == "authorization: bearer fixture")
-        );
+        check_catalog_headers(&headers);
         let body = r#"{"data":[{"id":"two","context_length":1000000},{"id":"one"},{"id":"one"}]}"#;
         write!(
             stream,
@@ -55,4 +50,19 @@ fn host_fetches_and_deduplicates_models_without_overwriting_the_active_service()
     assert_eq!(models[1].window, Some(1000000));
     provider.join().unwrap();
     assert_eq!(host.snapshot().unwrap().activity.services, previous);
+}
+
+fn check_catalog_headers(headers: &[String]) {
+    assert_eq!(headers[0], "GET /proxy/v1/models HTTP/1.1");
+    assert!(
+        headers
+            .iter()
+            .any(|s| s.to_lowercase() == "authorization: bearer fixture")
+    );
+    assert!(headers.iter().all(|s| {
+        !matches!(
+            s.split(':').next().unwrap().to_ascii_lowercase().as_str(),
+            "x-app" | "user-agent" | "originator"
+        )
+    }));
 }

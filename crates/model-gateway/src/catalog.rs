@@ -171,7 +171,6 @@ impl Gateway {
             "API Key 格式无效"
         );
         let client = Client::builder()
-            .user_agent(concat!("OpenDesign/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(READ_TIMEOUT)

@@ -14,6 +14,31 @@ use std::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
+// API-key inference only. Model discovery does not borrow a CLI identity.
+fn inference_headers(
+    provider: Provider,
+    request: reqwest::RequestBuilder,
+) -> reqwest::RequestBuilder {
+    match provider {
+        Provider::Anthropic => request
+            .header("User-Agent", "claude-cli/2.1.322 (external, sdk-cli)")
+            .header("X-App", "cli"),
+        Provider::OpenAi | Provider::Responses => request.header("User-Agent", codex_agent()),
+    }
+}
+
+fn codex_agent() -> String {
+    use std::env::consts::{ARCH, OS};
+    let system = match OS {
+        "macos" => "Mac OS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    };
+    let arch = if ARCH == "aarch64" { "arm64" } else { ARCH };
+    format!("codex-app-server/0.169.0 ({system}; {arch})")
+}
+
 #[derive(Clone)]
 pub(super) struct Http {
     pub gateway: Gateway,
@@ -38,7 +63,10 @@ impl Http {
         };
         let gateway = &self.gateway;
         let url = gateway.base.join(gateway.provider.path())?;
-        let mut request = gateway.authorize(gateway.client.post(url));
+        let mut request = inference_headers(
+            gateway.provider,
+            gateway.authorize(gateway.client.post(url)),
+        );
         // Keep Rig's feature flags, never copy its destination or credentials.
         if gateway.provider == Provider::Anthropic
             && let Some(beta) = parts.headers.get("anthropic-beta")

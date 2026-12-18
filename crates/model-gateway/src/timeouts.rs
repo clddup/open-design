@@ -315,10 +315,21 @@ async fn protocol_headers_and_automatic_output_are_sent_on_wire() -> Result<()> 
         if provider == Provider::OpenAi {
             assert_eq!(f.request["stream_options"]["include_usage"], true);
         }
-        assert!(has(concat!(
-            "user-agent: opendesign/",
-            env!("CARGO_PKG_VERSION")
-        )));
+        let ua: Vec<_> = f
+            .headers
+            .iter()
+            .filter_map(|s| s.strip_prefix("user-agent: "))
+            .collect();
+        assert_eq!(ua.len(), 1);
+        assert!(!ua[0].contains("opendesign"));
+        if anthropic {
+            assert_eq!(ua[0], "claude-cli/2.1.322 (external, sdk-cli)");
+        } else {
+            assert!(ua[0].starts_with("codex-app-server/0.169.0 ("));
+            assert!(ua[0].ends_with(')'));
+        }
+        assert_eq!(has("x-app: cli"), anthropic);
+        assert!(!f.headers.iter().any(|h| h.starts_with("originator:")));
         f.reader.abort();
     }
     Ok(())
