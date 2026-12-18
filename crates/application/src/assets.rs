@@ -1,7 +1,7 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Read};
+use std::io::Read;
 
 pub enum Reference {
     File(PathBuf),
@@ -9,7 +9,7 @@ pub enum Reference {
     Remove(String),
 }
 
-fn local(path: &Path, max: u64) -> Result<Vec<u8>> {
+pub(super) fn local(path: &Path, max: u64) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     let info = file.metadata()?;
     ensure!(info.is_file() && info.len() <= max, "附件过大或类型错误");
@@ -97,22 +97,4 @@ pub(super) fn references(
         }
     }
     Ok(refs)
-}
-
-pub(super) fn package(doc: &Document, store: &Store) -> Result<Vec<u8>> {
-    let mut assets = BTreeMap::new();
-    let mut size = 0;
-    for n in doc.nodes().values() {
-        if let Content::Image { asset, .. } = &n.content
-            && !assets.contains_key(asset)
-        {
-            let data = store.asset(asset)?;
-            size += data.len();
-            ensure!(size <= 128 * 1024 * 1024, "资源包过大");
-            assets.insert(asset, STANDARD.encode(data));
-        }
-    }
-    Ok(serde_json::to_vec(
-        &json!({"format":"opendesign","version":1,"nodes":doc.nodes(),"assets":assets}),
-    )?)
 }

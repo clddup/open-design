@@ -90,6 +90,12 @@ impl Workbench {
                     self.panels.search.clear();
                     self.send(ui, Command::New { reuse: false });
                 }
+                if ui.button("打开作品…").ghost().small().w_fill().clicked() {
+                    ui.show_file_dialog(
+                        "import",
+                        FileDialog::open_file().filter("OpenDesign", &["opendesign"]),
+                    );
+                }
                 ui.text_input(&mut self.panels.search)
                     .placeholder("搜索会话")
                     .w_fill();

@@ -4,7 +4,23 @@ use cpui::{FileDialog, FileDialogOutcome};
 
 impl Workbench {
     pub(super) fn files(&mut self, ui: &mut Ui<'_>) {
+        match ui.file_dialog_outcome("import") {
+            Some(FileDialogOutcome::Chosen([path])) => self.send(ui, Command::Import(path.clone())),
+            Some(FileDialogOutcome::Unavailable) => self.notice = "文件对话框不可用".into(),
+            _ => {}
+        }
         let session = self.state.current.id.clone();
+        if let Some(path) = ui.dropped_files().iter().find(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("opendesign"))
+        }) {
+            if ui.dropped_files().len() == 1 {
+                self.send(ui, Command::Import(path.clone()));
+            } else {
+                self.notice = "请单独拖入一份作品，以免混合其他会话的资料".into();
+            }
+            return;
+        }
         for path in ui.dropped_files().iter().take(6) {
             self.send(
                 ui,

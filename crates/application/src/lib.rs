@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod agent;
 mod assets;
+mod package;
 pub use assets::Reference;
 mod share;
 pub use agent::{Activity, Request};
@@ -41,6 +42,7 @@ pub enum Command {
     Preview(Option<u64>),
     Restore(u64),
     Export(PathBuf, Format),
+    Import(PathBuf),
 }
 
 #[derive(Clone, Copy)]
@@ -213,6 +215,7 @@ impl Host {
                 self.edit(base, edit, "恢复历史版本")
             }
             Command::Export(path, format) => self.export(path, format),
+            Command::Import(path) => self.import(&path),
         }
     }
 
@@ -223,12 +226,16 @@ impl Host {
         let (extension, bytes) = match format {
             Format::Png => ("png", e.scene.png(8192)?),
             Format::Svg => ("svg", e.scene.svg()),
-            Format::Design => ("opendesign", assets::package(&e.doc, &self.store)?),
+            Format::Design => ("opendesign", package::encode(&e.doc, &self.store)?),
         };
         use std::io::Write;
-        let mut out = std::fs::File::create_new(path.with_extension(extension))?;
+        let destination = path.with_extension(extension);
+        let folder = destination.parent().context("无效导出路径")?;
+        let mut out = tempfile::NamedTempFile::new_in(folder)?;
         out.write_all(&bytes)?;
-        out.sync_all()?;
+        out.as_file().sync_all()?;
+        out.persist_noclobber(destination)
+            .context("无法保存，请检查文件是否已经存在")?;
         Ok(())
     }
 

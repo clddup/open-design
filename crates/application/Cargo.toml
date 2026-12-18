@@ -16,3 +16,4 @@ storage.workspace = true
 design-api.workspace = true
 model-gateway.workspace = true
 base64.workspace = true
+tempfile = "=3.27.0"

@@ -159,3 +159,71 @@ fn recovery_can_read_either_side_of_a_checkpoint() -> Result<()> {
     assert!(store.load(&board.current.design, 67).is_err());
     Ok(())
 }
+
+#[test]
+fn portable_design_is_independent_and_rejects_invalid_files_atomically() -> Result<()> {
+    let source = Temp::new();
+    let mut h = Host::open(&source.0)?;
+    change(&mut h, Action::Artboard)?;
+    change(&mut h, Action::AddText("原生设计".into()))?;
+    let s = h.snapshot()?;
+    h.handle(Command::Reference(
+        s.current.id,
+        application::Reference::Clipboard(s.scene.png(200)?),
+    ))?;
+    let asset = h.snapshot()?.attachments[0].digest.clone();
+    change(&mut h, Action::Image(asset.clone()))?;
+    let file = source.0.join("example.opendesign");
+    h.handle(Command::Export(file.clone(), Format::Design))?;
+    assert!(
+        h.handle(Command::Export(file.clone(), Format::Design))
+            .is_err()
+    );
+    let pixels = h.snapshot()?.scene.png(960)?;
+    drop(h);
+
+    let dest = Temp::new();
+    let mut other = Host::open(&dest.0)?;
+    reject_invalid(&mut other, &file, &asset)?;
+    other.handle(Command::Import(file))?;
+    drop(source);
+    let imported = other.snapshot()?;
+    assert!(imported.attachments.is_empty() && imported.grants.is_empty());
+    assert_eq!(imported.messages.len(), 1);
+    assert_eq!(imported.scene.png(960)?, pixels);
+    change(&mut other, Action::AddText("独立编辑".into()))?;
+    other.handle(Command::Undo)?;
+    drop(other);
+    assert_eq!(Host::open(&dest.0)?.snapshot()?.scene.png(960)?, pixels);
+    Ok(())
+}
+
+fn reject_invalid(other: &mut Host, file: &std::path::Path, asset: &str) -> Result<()> {
+    let original = other.snapshot()?.current.id;
+    let valid: serde_json::Value = serde_json::from_slice(&fs::read(file)?)?;
+    let invalid = file.with_file_name("bad.opendesign");
+    for (keys, value) in [
+        (vec!["version"], serde_json::json!(2)),
+        (vec!["assets", asset], serde_json::json!("QUJD")),
+        (vec!["assets"], serde_json::json!({})),
+        (vec!["conversation"], serde_json::json!("private")),
+        (
+            vec!["nodes", "bad"],
+            valid["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap()
+                .clone(),
+        ),
+    ] {
+        let mut data = valid.clone();
+        *keys.into_iter().fold(&mut data, |v, k| &mut v[k]) = value;
+        fs::write(&invalid, serde_json::to_vec(&data)?)?;
+        assert!(other.handle(Command::Import(invalid.clone())).is_err());
+        assert_eq!(other.snapshot()?.current.id, original);
+        assert_eq!(other.snapshot()?.conversations.len(), 1);
+    }
+    Ok(())
+}
