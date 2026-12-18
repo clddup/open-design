@@ -38,7 +38,7 @@ impl Workbench {
                     return;
                 }
                 ui.column().w_fill().gap(8).pb(8).children(|ui| {
-                    if msg.role == "user" {
+                    if matches!(msg.role.as_str(), "user" | "resume") {
                         feed.user(ui, msg, state, width);
                     } else if msg.role == "capture" {
                         feed.capture(ui, index, msg, state);

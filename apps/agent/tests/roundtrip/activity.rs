@@ -71,7 +71,12 @@ fn live_activity_precedes_commit_and_reopens_in_order() {
         let (stream, _) = author_request(&listener);
         serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
         let (stream, ctx) = author_request(&listener);
-        assert_eq!(ctx["conversation"].as_array().unwrap().len(), 2);
+        let history = ctx["conversation"].as_array().unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[1]["body"], "先调整配色。");
+        assert_eq!(history[2]["role"], "edit");
+        assert_eq!(history[2]["revision"], 1);
+        assert_eq!(history[2]["body"], "画板配色");
         assert!(!ctx.to_string().contains("private thought"));
         serve(stream, vec![answer("完成")]);
     });

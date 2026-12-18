@@ -5,7 +5,7 @@ fn truncated(mut event: Value) -> Value {
     event
 }
 
-fn no_request(listener: TcpListener) {
+pub(super) fn no_request(listener: TcpListener) {
     listener.set_nonblocking(true).unwrap();
     assert_eq!(
         listener.accept().unwrap_err().kind(),
@@ -26,7 +26,10 @@ fn truncated_edit_resumes_from_committed_canvas_without_replaying_arguments() {
         let (stream, resumed) = author_request(&listener);
         assert_eq!(resumed["revision"], 1);
         assert_eq!(resumed["last_tool_result"], before["last_tool_result"]);
-        assert_eq!(resumed["conversation"][1]["body"], "正在调色。");
+        assert_eq!(resumed["conversation"][1]["role"], "edit");
+        assert_eq!(resumed["conversation"][1]["revision"], 1);
+        assert_eq!(resumed["conversation"][2]["body"], "正在调色。");
+        assert_eq!(resumed["conversation"].as_array().unwrap().len(), 3);
         assert!(!resumed.to_string().contains("#ddee00"));
         serve(stream, vec![edit("#654321")]);
         let (stream, context) = author_request(&listener);

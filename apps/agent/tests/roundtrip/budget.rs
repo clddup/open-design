@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn resume_keeps_the_actual_request_after_compaction_and_more_than_one_pause() {
+    let options = model_gateway::ModelOptions {
+        window: 65536,
+        max_turns: 1,
+        ..Default::default()
+    };
+    let (mut host, listener, path) = configured_fixture("openai", "chat/completions", options);
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![answer("收到")]);
+        let (stream, _) = author_request(&listener);
+        let mut change = edit("#778899");
+        change["choices"][0]["delta"]["content"] = json!("正在调整。".repeat(12000));
+        serve(stream, vec![change]);
+        let (stream, first) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
+        let (stream, second) = author_request(&listener);
+        serve(stream, vec![answer("已调整。")]);
+        (first, second, listener)
+    });
+    until(&mut host, |h| !h.running());
+    let text = "只改侧栏的颜色";
+    host.handle(Command::Send(request(&host, text))).unwrap();
+    for _ in 0..2 {
+        until(&mut host, |h| !h.running());
+        assert_eq!(
+            host.snapshot().unwrap().messages.last().unwrap().role,
+            "paused"
+        );
+        host.handle(Command::Resume(request(&host, "继续")))
+            .unwrap();
+    }
+    until(&mut host, |h| !h.running());
+    let (first, second, listener) = provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().revision, 1);
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    recovery::no_request(listener);
+    for ctx in [first, second] {
+        assert_eq!(ctx["compacted"]["history"], true);
+        assert_eq!(ctx["conversation"][1]["body"], text);
+        assert_eq!(ctx["resuming"], true);
+        assert_eq!(ctx["prior_edits"][0]["revision"], 1);
+        assert_eq!(ctx["run_progress"]["recent_commits"], json!([]));
+    }
+}
+
+#[test]
 fn design_can_finish_after_sixteen_turns_and_keeps_commit_receipts_after_inspection() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {
@@ -25,6 +73,9 @@ fn design_can_finish_after_sixteen_turns_and_keeps_commit_receipts_after_inspect
         assert_eq!(progress["recent_commits"][3]["committed"], 4);
         assert_eq!(progress["repeated_read"], true);
         assert_eq!(ctx["last_tool_result"]["items"][0]["source"]["id"], "card");
+        let reads = ctx["recent_reads"].as_array().unwrap();
+        assert_eq!(reads.len(), 1);
+        assert!(reads[0].get("next_offset").is_some());
         serve(stream, vec![answer("配色已调整。")]);
     });
     until(&mut host, |h| !h.running());
@@ -78,6 +129,9 @@ fn last_allowed_edit_is_not_lost_or_followed_by_an_extra_model_call() {
         for round in 1..=16 {
             let (stream, context) = author_request(&listener);
             assert_eq!(context["revision"], round - 1);
+            let history = context["conversation"].as_array().unwrap();
+            assert_eq!(history.len(), 1 + (round - 1).min(6) as usize);
+            assert_eq!(context["resuming"], false);
             serve(stream, vec![edit(&format!("#1234{round:02x}"))]);
         }
         listener

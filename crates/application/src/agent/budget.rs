@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 const INITIAL: usize = 16;
 const AFTER_EDIT: usize = 6;
+pub(super) const RECENT_COMMITS: usize = 6;
 
 #[derive(PartialEq)]
 pub(super) enum Read {
@@ -78,7 +79,7 @@ impl Budget {
         let result = &context["last_tool_result"];
         if result["committed"].as_u64() == Some(revision) {
             self.limit = self.limit.max(self.used + AFTER_EDIT).min(self.ceiling);
-            if self.commits.len() == 6 {
+            if self.commits.len() == RECENT_COMMITS {
                 self.commits.pop_front();
             }
             let mut summary = result.clone();

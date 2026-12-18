@@ -3,17 +3,38 @@ use std::collections::VecDeque;
 
 const READ_BUDGET: usize = 32 * 1024;
 
-pub(super) fn prior_edits(history: &[Message]) -> Vec<Value> {
-    let mut edits: Vec<_> = history
+pub(super) fn conversation(history: &[Message]) -> Result<(Vec<&Message>, Vec<Value>, bool)> {
+    let request = history
+        .iter()
+        .rposition(|m| m.role == "user")
+        .context("缺少用户请求")?;
+    let start = history[request..]
+        .iter()
+        .rposition(|m| m.role == "resume")
+        .unwrap_or(0)
+        + request;
+    let mut edits: Vec<_> = history[..start]
         .iter()
         .rev()
-        .skip_while(|m| m.role != "user")
         .filter(|m| m.role == "edit" && m.revision.is_some())
         .take(4)
         .map(|m| json!({"revision":m.revision,"label":m.body}))
         .collect();
     edits.reverse();
-    edits
+    let mut messages = Vec::new();
+    let mut remaining = budget::RECENT_COMMITS;
+    for (index, message) in history.iter().enumerate().rev() {
+        match message.role.as_str() {
+            "user" | "assistant" => messages.push(message),
+            "edit" if index > request && remaining > 0 && message.revision.is_some() => {
+                messages.push(message);
+                remaining -= 1;
+            }
+            _ => {}
+        }
+    }
+    messages.reverse();
+    Ok((messages, edits, start > request))
 }
 
 const LIMIT: usize = 120;
@@ -100,6 +121,7 @@ impl ReadHistory {
         if size + 2 > READ_BUDGET {
             return Ok(());
         }
+        self.entries.retain(|(_, value)| value != &result);
         let mut used = 2 + self.entries.iter().map(|(n, _)| n).sum::<usize>();
         while used + size > READ_BUDGET {
             let (removed, _) = self.entries.pop_front().context("missing read history")?;
@@ -109,8 +131,12 @@ impl ReadHistory {
         Ok(())
     }
 
-    pub fn results(&self) -> Vec<&Value> {
-        self.entries.iter().map(|(_, value)| value).collect()
+    pub fn previous(&self, current: &Value) -> Vec<&Value> {
+        self.entries
+            .iter()
+            .map(|(_, value)| value)
+            .filter(|value| *value != current)
+            .collect()
     }
 }
 
@@ -261,5 +287,7 @@ fn history_evicts_whole_reads_and_skips_oversized_entries() {
         .unwrap();
     history.remember(latest.clone()).unwrap();
     history.remember(json!("a".repeat(READ_BUDGET))).unwrap();
-    assert_eq!(history.results(), [&latest]);
+    history.remember(latest.clone()).unwrap();
+    assert_eq!(history.previous(&Value::Null), [&latest]);
+    assert!(history.previous(&latest).is_empty());
 }

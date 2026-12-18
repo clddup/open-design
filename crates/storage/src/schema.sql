@@ -16,8 +16,9 @@ CREATE TABLE IF NOT EXISTS messages(
     role TEXT NOT NULL, body TEXT NOT NULL, revision INTEGER
 );
 CREATE INDEX IF NOT EXISTS message_history ON messages(conversation);
-CREATE INDEX IF NOT EXISTS message_turn ON messages(conversation)
-    WHERE role IN ('user','status','stopped','paused','failed');
+DROP INDEX IF EXISTS message_turn;
+CREATE INDEX IF NOT EXISTS message_turn_v2 ON messages(conversation)
+    WHERE role IN ('user','resume','status','stopped','paused','failed');
 CREATE TABLE IF NOT EXISTS edits(
     design TEXT NOT NULL REFERENCES designs(id), revision INTEGER NOT NULL, body TEXT NOT NULL,
     task TEXT NOT NULL, PRIMARY KEY(design,revision)

@@ -84,12 +84,20 @@ impl Store {
     /// the last sent set, never the files being composed for the next turn.
     pub fn submit(&mut self, id: &str, text: &str, use_draft: bool) -> Result<Vec<Attachment>> {
         let tx = self.db.transaction()?;
-        let draft = if use_draft {
-            Self::files(&tx, id, false)?
+        let (role, draft) = if use_draft {
+            ("user", Self::files(&tx, id, false)?)
         } else {
-            Vec::new()
+            ensure!(
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation=? AND role='user')",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )?,
+                "没有可继续的用户请求"
+            );
+            ("resume", Vec::new())
         };
-        Self::insert_message(&tx, id, "user", text, &draft)?;
+        Self::insert_message(&tx, id, role, text, &draft)?;
         let references = if draft.is_empty() {
             Self::files(&tx, id, true)?
         } else {
@@ -154,6 +162,25 @@ mod tests {
             name: name.into(),
             image: true,
         })
+    }
+
+    #[test]
+    fn continuation_is_not_a_new_brief_even_with_identical_text() -> Result<()> {
+        let mut s = workspace()?;
+        let id = s.create(None)?;
+        assert!(s.submit(&id, "继续", false).is_err());
+        assert!(s.messages(&id)?.is_empty());
+        s.submit(&id, "继续", true)?;
+        s.message(&id, "paused", "paused")?;
+        s.submit(&id, "继续", false)?;
+        s.db.execute_batch(include_str!("schema.sql"))?;
+        assert_eq!(s.list()?[0].last_turn, Some(LastTurn::Unfinished));
+        s.message(&id, "status", "done")?;
+        assert_eq!(s.list()?[0].last_turn, None);
+        let messages = s.messages(&id)?;
+        assert_eq!(messages[0].role, "user");
+        assert_eq!(messages[2].role, "resume");
+        Ok(())
     }
 
     #[test]
