@@ -132,6 +132,7 @@ impl Process {
                 Update::Text(text) => Event::Text(false, text.into()),
                 Update::Summary(text) => Event::Text(true, text.into()),
                 Update::Connected => Event::Progress(Phase::Connected),
+                Update::ThinkingText(text) => Event::Thinking(text.into()),
                 Update::Thinking => Event::Progress(Phase::Thinking),
                 Update::Arguments(size) => Event::Progress(Phase::ReceivingTool(size)),
             };

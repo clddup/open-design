@@ -40,6 +40,7 @@ enum Step {
 enum Event {
     Observe(Step, oneshot::Sender<Result<Observation>>),
     Text(bool, String),
+    Thinking(String),
     Progress(Phase),
     Stop(Result<(), String>),
 }
@@ -50,6 +51,7 @@ struct Run {
     region: Option<[f32; 4]>,
     restrict: bool,
     partial: String,
+    thinking: String,
     summary: bool,
     progress: Progress,
     reviewing: Option<u64>,
@@ -75,6 +77,7 @@ pub struct Activity {
     pub running: Vec<String>,
     pub current_run: Option<String>,
     pub partial: String,
+    pub thinking: String,
     pub summary: bool,
     pub progress: Option<Progress>,
     pub reviewing: Option<u64>,
@@ -142,6 +145,7 @@ impl Jobs {
             if job.conversation.id == session {
                 a.current_run = Some(id.clone());
                 a.partial = job.partial.clone();
+                a.thinking = job.thinking.clone();
                 a.summary = job.summary;
                 a.progress = Some(job.progress.clone());
                 a.reviewing = job.reviewing;
@@ -224,6 +228,7 @@ impl Host {
             region: r.region,
             restrict: r.restrict,
             partial: String::new(),
+            thinking: String::new(),
             summary: false,
             progress: Progress::new(&process.model),
             reviewing: None,
@@ -290,6 +295,7 @@ impl Run {
             *changed = true;
             match event {
                 Event::Text(summary, delta) => self.append(store, summary, &delta)?,
+                Event::Thinking(text) => self.think(&text),
                 Event::Progress(phase) => self.progress.update(phase),
                 Event::Stop(status) => {
                     self.flush(store)?;
@@ -324,6 +330,7 @@ impl Run {
         task: &str,
     ) -> Result<Observation> {
         self.reviewing = None;
+        self.thinking.clear();
         self.progress.update(Phase::Preparing);
         let activity = step.activity();
         let is_read = matches!(

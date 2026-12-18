@@ -10,6 +10,7 @@ use storage::Message;
 #[derive(Default)]
 pub(super) struct Timeline {
     expanded: HashSet<usize>,
+    show_thinking: bool,
     images: HashMap<String, Bitmap>,
 }
 
@@ -39,7 +40,7 @@ impl Workbench {
                     let last = index + 1 == state.messages.len()
                         && state.activity.current_run.is_none()
                         && state.preview.is_none();
-                    if feed.failure(ui, msg, last) {
+                    if feed.failure(ui, index, msg, last) {
                         recover = state.messages[..index]
                             .iter()
                             .rev()
@@ -66,22 +67,76 @@ impl Workbench {
 impl Timeline {
     fn active(&mut self, ui: &mut Ui<'_>, state: &Snapshot) {
         let activity = &state.activity;
-        if !activity.partial.is_empty() {
-            if activity.summary {
-                self.detail(
-                    ui,
-                    state.messages.len(),
-                    Icon::FileText,
-                    "思考摘要",
-                    &activity.partial,
-                );
-            } else {
-                reply(ui, &activity.partial);
-            }
+        let thinking = activity
+            .progress
+            .as_ref()
+            .is_some_and(|p| p.phase == Phase::Thinking);
+        let preview = if activity.summary {
+            &activity.partial
+        } else {
+            &activity.thinking
+        };
+        if preview.is_empty() {
+            self.show_thinking = false;
+        } else if !thinking {
+            self.thinking_preview(ui, preview, false);
+        }
+        if !activity.summary && !activity.partial.is_empty() {
+            reply(ui, &activity.partial);
         }
         if let Some(p) = &activity.progress {
-            live(ui, p, activity.reviewing);
+            live(ui, p, activity.reviewing, !preview.is_empty());
         }
+        if thinking && !preview.is_empty() {
+            self.thinking_preview(ui, preview, true);
+        }
+    }
+
+    fn thinking_preview(&mut self, ui: &mut Ui<'_>, text: &str, active: bool) {
+        let start = text.char_indices().rev().nth(95).map_or(0, |(i, _)| i);
+        let theme = ui.theme();
+        let caption = if self.show_thinking {
+            "收起"
+        } else if active {
+            "展开"
+        } else {
+            "思考过程"
+        };
+        let icon = if self.show_thinking {
+            Icon::ChevronUp
+        } else {
+            Icon::ChevronDown
+        };
+        ui.column().w_fill().px(14).gap(3).children(|ui| {
+            if self.show_thinking || active {
+                let clipped;
+                let latest = if !self.show_thinking && start > 0 {
+                    clipped = format!("…{}", &text[start..]);
+                    &clipped
+                } else {
+                    text
+                };
+                ui.text(latest)
+                    .line_height(18)
+                    .text_size(12)
+                    .muted()
+                    .selectable();
+            }
+            if !active || start > 0 || self.show_thinking {
+                ui.with_theme(
+                    cpui::Theme {
+                        foreground: theme.muted_foreground,
+                        ..theme
+                    },
+                    |ui| {
+                        if ui.button(caption).icon_end(icon).small().ghost().clicked() {
+                            self.show_thinking = !self.show_thinking;
+                            ui.request_repaint();
+                        }
+                    },
+                );
+            }
+        });
     }
 
     fn user(&mut self, ui: &mut Ui<'_>, msg: &Message, state: &Snapshot, width: f32) {
@@ -148,7 +203,7 @@ impl Timeline {
             "inspect" => self.detail(ui, index, Icon::Search, "已检查设计对象", text),
             "browse" => self.detail(ui, index, Icon::Layers, "已读取画布结构", text),
             "summary" => self.detail(ui, index, Icon::FileText, "思考摘要", text),
-            "retry" => self.detail(ui, index, Icon::RotateCcw, "操作未通过，已反馈给模型", text),
+            "retry" => self.detail(ui, index, Icon::RotateCcw, "已请求修正参数", text),
             "stopped" => note(ui, Icon::Stop, text),
             "status" => note(ui, Icon::Check, text),
             _ => reply(ui, text),
@@ -188,15 +243,18 @@ impl Timeline {
         }
     }
 
-    fn failure(&mut self, ui: &mut Ui<'_>, msg: &Message, last: bool) -> bool {
+    fn failure(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message, last: bool) -> bool {
+        if !last {
+            self.detail(ui, index, Icon::Alert, "上次请求失败", &msg.body);
+            return false;
+        }
         let danger = ui.theme().danger;
         ui.row().w_fill().items_center().gap(6).children(|ui| {
             ui.icon(Icon::Alert).size(14).text_color(danger);
             ui.text("任务失败").text_color(danger).font_semibold();
         });
         ui.text(&msg.body).text_sm().selectable();
-        last && ui
-            .button("重新编辑")
+        ui.button("重新编辑")
             .small()
             .outline()
             .icon(Icon::Edit)
@@ -206,7 +264,7 @@ impl Timeline {
 
 fn reply(ui: &mut Ui<'_>, body: &str) {
     ui.column().w_fill().py(4).children(|ui| {
-        ui.text(body).selectable();
+        ui.text(body).text_size(13).line_height(21).selectable();
     });
 }
 
@@ -218,7 +276,7 @@ fn note(ui: &mut Ui<'_>, icon: Icon, text: &str) {
     });
 }
 
-fn live(ui: &mut Ui<'_>, p: &Progress, review: Option<u64>) {
+fn live(ui: &mut Ui<'_>, p: &Progress, review: Option<u64>, has_preview: bool) {
     let elapsed = p.started.elapsed().as_secs();
     let idle = p.last_event.elapsed().as_secs();
     let action = if let Some(rev) = review {
@@ -228,7 +286,8 @@ fn live(ui: &mut Ui<'_>, p: &Progress, review: Option<u64>) {
             Phase::Preparing => "整理设计上下文".into(),
             Phase::Waiting => "等待模型响应".into(),
             Phase::Connected => "已连接，等待输出".into(),
-            Phase::Thinking => "思考中".into(),
+            Phase::Thinking if has_preview => "正在思考".into(),
+            Phase::Thinking => "等待模型输出".into(),
             Phase::Replying => "正在回复".into(),
             Phase::ReceivingTool(n) => format!("接收设计操作 · {:.1} KB", n as f32 / 1024.),
             Phase::Validating => "检查设计操作".into(),

@@ -136,3 +136,29 @@ fn failure_can_be_edited_without_an_automatic_retry() -> Result<()> {
     assert_eq!(request.conversation, id);
     Ok(())
 }
+
+#[test]
+fn thinking_preview_is_live_and_can_expand_without_hiding_the_reply() -> Result<()> {
+    let (_dir, mut app) = example()?;
+    let a = &mut app.state.activity;
+    a.progress.as_mut().unwrap().phase = Phase::Thinking;
+    a.thinking = "先检查页面的留白和信息层级。把净销售额作为第一视觉层，趋势图放在数字下方，图例与渠道分布对齐。再检查窄屏布局，确认统计卡片的最小宽度和文字可读性。检查按钮的对齐和颜色对比度，避免右侧的提示与图形重叠。".into();
+    let mut target = Offscreen::new(1420., 900., 1.).unwrap();
+    let mut ctx = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    for _ in 0..4 {
+        ctx.frame(&mut target, &mut app);
+    }
+    stage::save_capture(&target, "thinking", &app)?;
+    click(&mut ctx, &mut target, &mut app, "展开");
+    assert!(app.panels.timeline.show_thinking);
+    app.state.activity.progress.as_mut().unwrap().phase = Phase::Replying;
+    app.state.activity.partial = "正在调整统计卡片。".into();
+    ctx.frame(&mut target, &mut app);
+    click(&mut ctx, &mut target, &mut app, "收起");
+    assert!(!app.panels.timeline.show_thinking);
+    assert_eq!(app.state.activity.partial, "正在调整统计卡片。");
+    Ok(())
+}

@@ -38,6 +38,7 @@ fn live_activity_precedes_commit_and_reopens_in_order() {
         );
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["conversation"].as_array().unwrap().len(), 2);
+        assert!(!ctx.to_string().contains("private thought"));
         serve(stream, vec![answer("完成")]);
     });
     for phase in [Phase::Thinking, Phase::Replying, Phase::ReceivingTool(10)] {
@@ -46,6 +47,7 @@ fn live_activity_precedes_commit_and_reopens_in_order() {
         });
         let s = host.snapshot().unwrap();
         assert_eq!(s.revision, 0);
+        assert_eq!(s.activity.thinking, "private thought");
         assert_eq!(
             s.activity.partial,
             if phase == Phase::Thinking {

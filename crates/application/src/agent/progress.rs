@@ -39,6 +39,17 @@ impl Progress {
 }
 
 impl Run {
+    // Provider previews are transient. Only explicit summaries and assistant replies enter history.
+    pub(super) fn think(&mut self, text: &str) {
+        self.progress.update(Phase::Thinking);
+        self.thinking.push_str(text);
+        let extra = self.thinking.len().saturating_sub(8192);
+        if extra > 0 {
+            self.thinking
+                .drain(..self.thinking.ceil_char_boundary(extra));
+        }
+    }
+
     pub(super) fn retry(&mut self, store: &mut Store, error: anyhow::Error) -> Result<Value> {
         let why = error.to_string();
         let (key, feedback) = if let Some(e) = error.downcast_ref::<design_core::AppearanceRange>()

@@ -9,6 +9,7 @@ const OUTPUT_LIMIT: &str = "模型达到输出上限，未提交本次未完成�
 pub enum Update<'a> {
     Connected,
     Thinking,
+    ThinkingText(&'a str),
     Summary(&'a str),
     Text(&'a str),
     Arguments(usize),
@@ -22,6 +23,31 @@ struct Stream {
     complete: bool,
     block: Option<u64>,
     response_args: usize,
+}
+
+fn report_thinking(event: &Value, update: &mut impl FnMut(Update<'_>)) {
+    let delta = &event["choices"][0]["delta"];
+    if event["type"] == "response.reasoning_summary_text.delta" {
+        if let Some(summary) = event["delta"].as_str().filter(|s| !s.is_empty()) {
+            update(Update::Summary(summary));
+        }
+        return;
+    }
+    let text =
+        if event["type"] == "content_block_delta" && event["delta"]["type"] == "thinking_delta" {
+            event["delta"]["thinking"].as_str()
+        } else {
+            ["reasoning_content", "reasoning"]
+                .iter()
+                .filter_map(|key| delta[*key].as_str())
+                .find(|s| !s.is_empty())
+        };
+    if let Some(text) = text.filter(|s| !s.is_empty()) {
+        update(Update::ThinkingText(text));
+    } else if event["type"] == "response.output_item.added" && event["item"]["type"] == "reasoning"
+    {
+        update(Update::Thinking);
+    }
 }
 
 impl Stream {
@@ -55,19 +81,7 @@ impl Stream {
         previous: (usize, usize),
         mut update: impl FnMut(Update<'_>),
     ) {
-        let delta = &event["choices"][0]["delta"];
-        if delta["reasoning_content"].is_string()
-            || delta["reasoning"].is_string()
-            || event["delta"]["type"] == "thinking_delta"
-            || event["item"]["type"] == "reasoning"
-        {
-            update(Update::Thinking);
-        }
-        if event["type"] == "response.reasoning_summary_text.delta"
-            && let Some(summary) = event["delta"].as_str()
-        {
-            update(Update::Summary(summary));
-        }
+        report_thinking(event, &mut update);
         if self.text.len() > previous.0 {
             update(Update::Text(&self.text[previous.0..]));
         }
@@ -303,6 +317,28 @@ fn read_error(error: reqwest::Error, elapsed: std::time::Duration) -> anyhow::Er
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn thinking_preview_excludes_empty_markers_and_opaque_data() {
+        let mut parts = Vec::new();
+        for event in [
+            json!({"choices":[{"delta":{"reasoning":"","reasoning_content":""}}]}),
+            json!({"choices":[{"delta":{"reasoning":"a","reasoning_content":"a"}}]}),
+            json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"b"}}),
+            json!({"type":"content_block_delta","delta":{"type":"signature_delta","signature":"opaque"}}),
+            json!({"type":"content_block_start","content_block":{"type":"redacted_thinking","data":"opaque"}}),
+            json!({"type":"response.output_item.added","item":{"type":"reasoning","encrypted_content":"opaque"}}),
+            json!({"type":"response.reasoning_summary_text.delta","delta":"c"}),
+        ] {
+            report_thinking(&event, &mut |update| match update {
+                Update::ThinkingText(t) => parts.push(format!("preview:{t}")),
+                Update::Summary(t) => parts.push(format!("summary:{t}")),
+                Update::Thinking => parts.push("marker".into()),
+                _ => panic!("unrelated event"),
+            });
+        }
+        assert_eq!(parts, ["preview:a", "preview:b", "marker", "summary:c"]);
+    }
 
     #[test]
     fn responses_reports_argument_bytes_once_with_or_without_deltas() {
