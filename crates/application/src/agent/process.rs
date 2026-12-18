@@ -162,7 +162,7 @@ impl Process {
         };
         self.send(Event::Progress(Phase::Waiting))?;
         let answer = self.gateway.generate(request, self.updates()).await?;
-        if answer.arguments.is_some() {
+        if answer.call.is_some() {
             self.send(Event::Progress(Phase::Validating))?;
         }
         Ok(answer)

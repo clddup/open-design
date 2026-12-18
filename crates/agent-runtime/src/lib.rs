@@ -1,6 +1,6 @@
 //! One independent worker per user request. Network, credentials, and persistence stay in the host.
 use anyhow::{Result, ensure};
-use design_api::{Answer, Domain, Input, RunStart, Tool, ToolReceipt, WIRE_LIMIT, Worker};
+use design_api::{Answer, Domain, RunStart, TOOLS, Tool, ToolReceipt, WIRE_LIMIT, Worker};
 use rig_agent::run::{
     AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError, TurnPolicy,
 };
@@ -40,16 +40,15 @@ fn model_turn(turn: usize, answer: Answer) -> Result<ModelTurn> {
     if !answer.text.trim().is_empty() {
         choice.push(AssistantContent::text(answer.text));
     }
-    if let Some(args) = answer.arguments {
-        // Only the validated design call crosses the process boundary, not provider identifiers.
-        let function = ToolFunction::new(ToolName::new("design")?, serde_json::from_str(&args)?);
+    if let Some(call) = answer.call {
+        let function = ToolFunction::new(ToolName::new(call.name)?, call.arguments.into());
         choice.push(AssistantContent::ToolCall(ToolCall::from_wire(
             format!("design-{turn}"),
             function,
         )));
     }
     ensure!(!choice.is_empty(), "empty response");
-    let policy = TurnPolicy::new(["design".to_owned()].into(), None, None)?;
+    let policy = TurnPolicy::new(TOOLS.iter().map(|s| s.name.clone()).collect(), None, None)?;
     Ok(ModelTurn::new(
         AssistantMessage::default(),
         choice,
@@ -59,19 +58,15 @@ fn model_turn(turn: usize, answer: Answer) -> Result<ModelTurn> {
     ))
 }
 
-fn execute(args: serde_json::Value, guidance: &mut &'static str) -> Worker {
-    match serde_json::from_value::<Input>(args) {
-        Ok(input) => {
-            if let Tool::Guidance { domain } = &input.operation {
+fn execute(name: &str, args: serde_json::Value, guidance: &mut &'static str) -> Worker {
+    match Tool::parse(name, args) {
+        Ok(operation) => {
+            if let Tool::Guidance { domain } = &operation {
                 *guidance = knowledge(*domain);
             }
-            Worker::Execute {
-                operation: input.operation,
-            }
+            Worker::Execute { operation }
         }
-        Err(error) => Worker::Retry {
-            problem: error.to_string(),
-        },
+        Err(problem) => Worker::Retry { problem },
     }
 }
 
@@ -99,8 +94,8 @@ pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
                 let Some(PendingToolCall::Execute(call)) = calls.pop() else {
                     anyhow::bail!("unexpected operation");
                 };
-                ensure!(call.name().as_str() == "design", "unknown operation");
-                send(&mut writer, execute(call.arguments(), &mut guidance))?;
+                let event = execute(call.name().as_str(), call.arguments(), &mut guidance);
+                send(&mut writer, event)?;
                 let ToolReceipt { result } = receive(&mut reader)?;
                 let answer = if result.get("failed").is_some() {
                     ToolResult::failed(

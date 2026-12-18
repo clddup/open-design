@@ -51,10 +51,10 @@ fn serve(mut stream: TcpStream, events: Vec<Value>) {
 }
 
 fn edit(color: &str) -> Value {
-    let operation = json!({"action":"edit","label":"画板配色",
-        "changes":{"remove":[],"put":[{"id":"card","name":"Morrow","x":0,"y":0,"width":256,"height":256,
+    let args = json!({"label":"画板配色",
+        "changes":{"put":[{"id":"card","name":"Morrow","x":0,"y":0,"width":256,"height":256,
         "z":0,"fill":color,"content":{"kind":"artboard"}}]}});
-    tool(operation)
+    tool("edit", args)
 }
 
 fn create() -> (Host, TcpListener, PathBuf) {
@@ -179,16 +179,28 @@ fn stop_revokes_in_flight_response() {
     fs::remove_dir_all(path).unwrap();
 }
 
-fn tool(operation: Value) -> Value {
-    let args = json!({"operation":operation}).to_string();
-    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":args}}]},"finish_reason":"tool_calls"}]})
+fn tool(name: &str, args: Value) -> Value {
+    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]})
+}
+
+fn edit_schema(body: &Value) -> &Value {
+    let edit = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["function"]["name"] == "edit")
+        .unwrap();
+    &edit["function"]["parameters"]
 }
 
 fn linked_edit() -> Value {
     let sample: Value =
         serde_json::from_str(include_str!("../../../tests/fixtures/reusable.json")).unwrap();
     let nodes: Vec<_> = sample["nodes"].as_object().unwrap().values().collect();
-    tool(json!({"action":"edit","label":"建立组件","changes":{"put":nodes,"remove":[]}}))
+    tool(
+        "edit",
+        json!({"label":"建立组件","changes":{"put":nodes,"remove":[]}}),
+    )
 }
 
 fn check_inspected_label(context: &Value) {
@@ -217,7 +229,7 @@ fn agent_inspects_exact_resolved_instance_and_authored_source() {
             let context = chat_context(&body);
             let event = match round {
                 0 => {
-                    let schema = body["tools"][0]["function"]["parameters"].to_string();
+                    let schema = edit_schema(&body).to_string();
                     for field in ["stack", "component", "overrides", "color_from", "text_from"] {
                         assert!(schema.contains(field));
                     }
@@ -230,7 +242,7 @@ fn agent_inspects_exact_resolved_instance_and_authored_source() {
                         .find(|n| n["id"] == "primary/label")
                         .unwrap();
                     assert_eq!(label["local_xywh"][2], 292.);
-                    tool(json!({"action":"inspect","ids":["primary","primary/label"]}))
+                    tool("inspect", json!({"ids":["primary","primary/label"]}))
                 }
                 _ => {
                     check_inspected_label(&context);
@@ -260,7 +272,7 @@ fn critique(listener: &TcpListener) -> TcpStream {
     serve(stream, vec![edit("#ffff00")]);
     let (stream, _) = listener.accept().unwrap();
     receive(&stream);
-    let mut request = tool(json!({"action":"review","ids":["card"]}));
+    let mut request = tool("review", json!({"ids":["card"]}));
     request["choices"][0]["delta"]["content"] = json!("作者自评：非常好");
     serve(stream, vec![request]);
     let (stream, _) = listener.accept().unwrap();
@@ -463,3 +475,5 @@ mod activity;
 mod responses;
 #[path = "roundtrip/services.rs"]
 mod services;
+#[path = "roundtrip/tools.rs"]
+mod tools;

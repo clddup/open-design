@@ -125,10 +125,44 @@ async fn provider_parameters_are_sent_on_wire() -> Result<()> {
 }
 
 #[tokio::test]
+async fn each_provider_advertises_the_exact_callable_schemas() -> Result<()> {
+    for provider in [Provider::OpenAi, Provider::Responses, Provider::Anthropic] {
+        let f = connected(provider).await?;
+        let wire = f.request["tools"].as_array().unwrap();
+        assert_eq!(wire.len(), TOOLS.len());
+        for spec in TOOLS.iter() {
+            let def = wire
+                .iter()
+                .map(|item| item.get("function").unwrap_or(item))
+                .find(|item| item["name"] == spec.name)
+                .unwrap();
+            let schema = def.get("parameters").unwrap_or(&def["input_schema"]);
+            assert!(
+                schema == &spec.parameters,
+                "schema drift: {provider:?} {}",
+                spec.name
+            );
+            assert_eq!(def["description"], spec.description);
+        }
+        f.reader.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_function_is_not_dispatched_as_an_edit() -> Result<()> {
+    let f = connected(Provider::OpenAi).await?;
+    let call = json!({"index":0,"function":{"name":"unknown","arguments":"{}"}});
+    let event = json!({"choices":[{"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
+    assert!(f.finish(vec![event]).await?.0.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn truncated_or_mismatched_chat_tool_never_executes() -> Result<()> {
     for reason in [Value::Null, json!("stop")] {
         let f = connected(Provider::OpenAi).await?;
-        let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":"{}"}}]},"finish_reason":reason}]});
+        let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"edit","arguments":"{}"}}]},"finish_reason":reason}]});
         assert!(f.finish(vec![event]).await?.0.is_err(), "{reason}");
     }
     Ok(())
@@ -137,7 +171,7 @@ async fn truncated_or_mismatched_chat_tool_never_executes() -> Result<()> {
 #[tokio::test]
 async fn responses_reports_argument_bytes_once_with_or_without_deltas() -> Result<()> {
     let completed = json!({"type":"response.completed","response":{"status":"completed",
-        "output":[{"type":"function_call","name":"design","arguments":"{}","status":"completed"}]}});
+        "output":[{"type":"function_call","name":"edit","arguments":"{}","status":"completed"}]}});
     for parts in [vec!["{", "}"], vec!["{"], vec![]] {
         let mut events: Vec<_> = parts
             .iter()
@@ -145,7 +179,7 @@ async fn responses_reports_argument_bytes_once_with_or_without_deltas() -> Resul
             .collect();
         events.push(completed.clone());
         let (res, updates) = connected(Provider::Responses).await?.finish(events).await?;
-        assert_eq!(res?.arguments.as_deref(), Some("{}"));
+        assert_eq!(Value::Object(res?.call.unwrap().arguments), json!({}));
         let expected = if parts.is_empty() {
             vec!["Arguments(2)"]
         } else {
@@ -158,11 +192,10 @@ async fn responses_reports_argument_bytes_once_with_or_without_deltas() -> Resul
 
 #[tokio::test]
 async fn responses_requires_one_complete_call() -> Result<()> {
-    let call =
-        json!({"type":"function_call","name":"design","arguments":"{}","status":"completed"});
+    let call = json!({"type":"function_call","name":"edit","arguments":"{}","status":"completed"});
     for output in [
         json!([call, call]),
-        json!([{"type":"function_call","name":"design","arguments":"{}","status":"incomplete"}]),
+        json!([{"type":"function_call","name":"edit","arguments":"{}","status":"incomplete"}]),
     ] {
         let frame =
             json!({"type":"response.completed","response":{"status":"completed","output":output}});
@@ -183,7 +216,7 @@ async fn responses_requires_one_complete_call() -> Result<()> {
 async fn anthropic_tool_requires_matching_index() -> Result<()> {
     for index in [0, 1] {
         let events = vec![
-            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"design"}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"edit"}}),
             json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
             json!({"type":"content_block_stop","index":1}),
             json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
@@ -201,7 +234,7 @@ async fn output_limit_preserves_reply_but_rejects_mutation() -> Result<()> {
         (
             Provider::OpenAi,
             vec![json!({"choices":[{"delta":{"content":"已读","tool_calls":[
-                    {"index":0,"function":{"name":"design","arguments":"{}"}}
+                    {"index":0,"function":{"name":"edit","arguments":"{}"}}
                 ]},"finish_reason":"length"}]})],
         ),
         (
@@ -218,7 +251,7 @@ async fn output_limit_preserves_reply_but_rejects_mutation() -> Result<()> {
             Provider::Anthropic,
             vec![
                 json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"已读"}}),
-                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"design"}}),
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"edit"}}),
                 json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
                 json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
             ],

@@ -36,7 +36,7 @@ struct Observation {
 enum Step {
     Start,
     Execute(Tool),
-    Retry(String),
+    Retry(design_api::InputError),
     Reviewed(review::Ticket, Result<String>),
 }
 enum Event {
@@ -392,7 +392,7 @@ impl Run {
             }
             Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
             Step::Start => Ok(Value::Null),
-            Step::Retry(problem) => anyhow::bail!("invalid input: {problem}"),
+            Step::Retry(problem) => return Err(problem.into()),
             Step::Execute(Tool::Guidance { .. }) => Ok(json!("guidance loaded")),
             Step::Execute(Tool::Browse { offset }) => {
                 ensure!(offset <= e.doc.nodes().len(), "invalid browse offset");
@@ -406,6 +406,9 @@ impl Run {
                 Ok(data)
             }
             Step::Execute(Tool::Edit { label, changes }) => {
+                let label = label.unwrap_or_else(|| {
+                    format!("编辑了 {} 个对象", changes.put.len() + changes.remove.len())
+                });
                 ensure!(
                     !label.trim().is_empty() && label.len() <= 512,
                     "invalid edit label"

@@ -30,8 +30,8 @@ impl Gateway {
             self.models.iter().any(|m| m.id == prompt.model),
             "未配置的模型"
         );
-        let schema = tools.then(tool_schema);
-        let (text, compressed) = self.options.context(prompt, schema.as_ref())?;
+        let specs = tools.then(|| TOOLS.as_slice());
+        let (text, compressed) = self.options.context(prompt, specs)?;
         let mut parts = vec![UserContent::text(text)];
         for image in prompt.images {
             parts.push(UserContent::Image(Image {
@@ -46,13 +46,14 @@ impl Gateway {
         if self.provider == Provider::Anthropic {
             req.max_tokens = Some(self.options.max_output as u64);
         }
-        if let Some(schema) = schema {
-            let tool = ToolDefinition::new(
-                ToolName::new("design")?,
-                "Inspect, review, learn a design method, or edit the current work.",
-                schema,
-            );
-            req = req.tool(tool);
+        if let Some(specs) = specs {
+            for spec in specs {
+                req = req.tool(ToolDefinition::new(
+                    ToolName::new(spec.name.clone())?,
+                    &spec.description,
+                    spec.parameters.clone(),
+                ));
+            }
             if self.provider == Provider::Anthropic {
                 extra["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});
             } else {
@@ -192,13 +193,17 @@ impl Progress {
             "模型未完成操作"
         );
         let mut calls = response.tool_calls();
-        let arguments = if let Some(call) = calls.next() {
+        let call = if let Some(call) = calls.next() {
             ensure!(
-                calls.next().is_none() && call.function.name.as_str() == "design",
+                calls.next().is_none()
+                    && TOOLS.iter().any(|s| s.name == call.function.name.as_str()),
                 "未知操作或并行操作"
             );
             ensure!(reason == Some(FinishReason::ToolCalls), "模型未完成操作");
-            Some(serde_json::to_string(&call.function.arguments)?)
+            Some(Call {
+                name: call.function.name.as_str().into(),
+                arguments: call.function.arguments.clone(),
+            })
         } else {
             ensure!(
                 reason == Some(FinishReason::Stop) && self.bytes == 0,
@@ -211,10 +216,7 @@ impl Progress {
         if !tail.is_empty() {
             update(Update::Text(tail.into()));
         }
-        ensure!(
-            !text.trim().is_empty() || arguments.is_some(),
-            "模型返回空响应"
-        );
-        Ok(Answer { text, arguments })
+        ensure!(!text.trim().is_empty() || call.is_some(), "模型返回空响应");
+        Ok(Answer { text, call })
     }
 }

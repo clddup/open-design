@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use design_api::{Answer, tool_schema};
+use design_api::{Answer, Call, TOOLS};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -73,9 +73,7 @@ impl Gateway {
     pub async fn review(&self, prompt: Prompt<'_>) -> Result<String> {
         let answer = self.request(prompt, false, |_| {}).await?;
         ensure!(
-            answer.arguments.is_none()
-                && !answer.text.trim().is_empty()
-                && answer.text.len() <= 16384,
+            answer.call.is_none() && !answer.text.trim().is_empty() && answer.text.len() <= 16384,
             "无效的视觉复核结果"
         );
         Ok(answer.text)

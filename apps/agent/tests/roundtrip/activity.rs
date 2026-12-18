@@ -15,7 +15,7 @@ fn send_fragments(listener: &TcpListener, next: mpsc::Receiver<()>) {
     let chunks = [
         json!({"delta":{"reasoning_content":"private thought"}}),
         json!({"delta":{"content":"先调整配色。"}}),
-        json!({"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":a}}]}}),
+        json!({"delta":{"tool_calls":[{"index":0,"function":{"name":"edit","arguments":a}}]}}),
         json!({"delta":{"tool_calls":[{"index":0,"function":{"arguments":b}}]},"finish_reason":"tool_calls"}),
     ];
     for chunk in chunks {
@@ -32,10 +32,7 @@ fn live_activity_precedes_commit_and_reopens_in_order() {
     let provider = thread::spawn(move || {
         send_fragments(&listener, rx);
         let (stream, _) = author_request(&listener);
-        serve(
-            stream,
-            vec![tool(json!({"action":"inspect","ids":["card"]}))],
-        );
+        serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["conversation"].as_array().unwrap().len(), 2);
         assert!(!ctx.to_string().contains("private thought"));
@@ -122,18 +119,18 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
     let provider = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let body = receive(&stream);
-        check_design_limits(&body["tools"][0]["function"]["parameters"]);
+        check_design_limits(edit_schema(&body));
         let mut bad = edit("#123456");
         let args = &mut bad["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"];
         let mut input: Value = serde_json::from_str(args.as_str().unwrap()).unwrap();
-        input["operation"]["changes"]["put"][0]["appearance"] = json!({"blur":180});
+        input["changes"]["put"][0]["appearance"] = json!({"blur":180});
         *args = json!(input.to_string());
         serve(stream, vec![bad]);
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 0);
         let issue = &ctx["last_tool_result"];
         assert_eq!(issue["code"], "out_of_range");
-        assert_eq!(issue["path"], "operation.changes.put[0].appearance.blur");
+        assert_eq!(issue["path"], "edit.changes.put[0].appearance.blur");
         assert_eq!(issue["actual"].as_f64(), Some(180.));
         assert_eq!(issue["expected"]["maximum"].as_f64(), Some(128.));
         serve(stream, vec![edit("#123456")]);
@@ -149,13 +146,7 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
 }
 
 fn check_design_limits(params: &Value) {
-    let choices = params["properties"]["operation"]["oneOf"]
-        .as_array()
-        .unwrap();
-    let node = choices
-        .iter()
-        .find_map(|variant| variant.pointer("/properties/changes/properties/put/items/properties"))
-        .unwrap();
+    let node = &params["properties"]["changes"]["properties"]["put"]["items"]["properties"];
     let appearance = &node["appearance"]["properties"];
     let variants = node["content"]["oneOf"].as_array().unwrap();
     let text = variants
@@ -177,7 +168,8 @@ fn check_design_limits(params: &Value) {
 
 fn gradient_edit(last_offset: f32) -> Value {
     tool(
-        json!({"action":"edit","label":"柔光","changes":{"remove":[],"put":[{
+        "edit",
+        json!({"label":"柔光","changes":{"remove":[],"put":[{
             "id":"glow","name":"Glow","x":0,"y":0,"width":256,"height":128,"z":0,
             "fill":"#7866ff66","content":{"kind":"artboard"},
             "appearance":{"gradient":{"kind":"radial","center":[0.5,0.5],"radii":[0.5,0.5],
@@ -192,14 +184,8 @@ fn gradient_stop_feedback_and_schema_reach_the_model() {
     let provider = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let body = receive(&stream);
-        let schema = &body["tools"][0]["function"]["parameters"];
-        let variants = schema["properties"]["operation"]["oneOf"]
-            .as_array()
-            .unwrap();
-        let node = variants
-            .iter()
-            .find_map(|v| v.pointer("/properties/changes/properties/put/items/properties"))
-            .unwrap();
+        let schema = edit_schema(&body);
+        let node = &schema["properties"]["changes"]["properties"]["put"]["items"]["properties"];
         check_gradient_schema(&node["appearance"]["properties"]["gradient"]);
         serve(stream, vec![gradient_edit(0.25)]);
         let (stream, ctx) = author_request(&listener);
@@ -208,7 +194,7 @@ fn gradient_stop_feedback_and_schema_reach_the_model() {
         assert_eq!(issue["code"], "invalid_gradient");
         assert_eq!(
             issue["path"],
-            "operation.changes.put[0].appearance.gradient.stops[1].offset"
+            "edit.changes.put[0].appearance.gradient.stops[1].offset"
         );
         assert_eq!(issue["actual"], 0.25);
         assert!(issue["recovery"].as_str().unwrap().contains("0.5"));

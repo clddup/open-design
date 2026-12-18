@@ -7,12 +7,9 @@ fn inspected_nodes_survive_follow_up_reads_but_not_a_new_revision() {
         let (stream, _) = author_request(&listener);
         serve(stream, vec![edit("#e8d4be")]);
         let (stream, _) = author_request(&listener);
-        serve(
-            stream,
-            vec![tool(json!({"action":"inspect","ids":["card"]}))],
-        );
+        serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
         let (stream, inspected) = author_request(&listener);
-        serve(stream, vec![tool(json!({"action":"browse","offset":0}))]);
+        serve(stream, vec![tool("browse", json!({"offset":0}))]);
         let (stream, browsed) = author_request(&listener);
         serve(stream, vec![edit("#af6e3b")]);
         let (stream, changed) = author_request(&listener);
@@ -44,7 +41,10 @@ fn label(width: f64, new_board: bool) -> Value {
             "fill":"#ffffff","z":0,"content":{"kind":"artboard"}}),
         );
     }
-    tool(json!({"action":"edit","label":"修改标题","changes":{"put":nodes,"remove":[]}}))
+    tool(
+        "edit",
+        json!({"label":"修改标题","changes":{"put":nodes,"remove":[]}}),
+    )
 }
 
 #[test]
@@ -62,10 +62,7 @@ fn real_measurements_guide_an_edit_then_clear_on_the_next_revision() {
                 .unwrap()
                 > 48.
         );
-        serve(
-            stream,
-            vec![tool(json!({"action":"inspect","ids":["label"]}))],
-        );
+        serve(stream, vec![tool("inspect", json!({"ids":["label"]}))]);
         let (stream, read) = author_request(&listener);
         assert_eq!(
             &read["last_tool_result"]["items"][0]["text_metrics"],

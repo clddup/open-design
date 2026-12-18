@@ -8,12 +8,18 @@ fn responses_stream_includes_real_image_and_commits_only_the_final_call() {
         let body = receive(&stream);
         assert!(body.get("messages").is_none());
         assert_eq!(body["store"], false);
-        assert_eq!(body["tools"][0]["name"], "design");
+        assert!(
+            body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "edit")
+        );
         assert_eq!(body["input"][0]["content"][0]["type"], "input_text");
         let args = edit("#fefefe")["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
             .clone();
         let call =
-            json!({"type":"function_call","arguments":args,"name":"design","status":"completed"});
+            json!({"type":"function_call","arguments":args,"name":"edit","status":"completed"});
         serve(
             stream,
             vec![

@@ -120,10 +120,26 @@ pub struct Node {
 #[derive(Clone, Default, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {
+    /// Complete nodes for new or changed IDs only.
+    #[serde(default)]
     pub put: Vec<Node>,
     /// Include descendants explicitly when removing containers.
+    #[serde(default)]
     pub remove: Vec<String>,
 }
+
+pub const MAX_BATCH: usize = 20_000;
+
+#[derive(Debug)]
+pub struct BatchSizeError(pub usize);
+
+impl std::fmt::Display for BatchSizeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "编辑批次包含 {} 个对象，需要 1–{MAX_BATCH} 个", self.0)
+    }
+}
+
+impl std::error::Error for BatchSizeError {}
 
 #[derive(Default, Debug, Serialize)]
 pub struct Document {
@@ -234,10 +250,8 @@ impl Document {
             "conflict: current revision {}",
             self.revision
         );
-        ensure!(
-            (1..=20000).contains(&(edit.put.len() + edit.remove.len())),
-            "invalid batch size"
-        );
+        let count = edit.put.len() + edit.remove.len();
+        ensure!((1..=MAX_BATCH).contains(&count), BatchSizeError(count));
         let mut overlay = BTreeMap::new();
         let mut undo = Edit::default();
         for id in &edit.remove {

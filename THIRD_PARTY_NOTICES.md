@@ -22,6 +22,7 @@
 | reqwest | 0.12.28 | MIT / Apache-2.0 |
 | tokio | 1.54.1 | MIT |
 | schemars | 1.2.3 | MIT |
+| [serde_path_to_error](https://github.com/dtolnay/path-to-error) | 0.1.20 | MIT / Apache-2.0 |
 | serde、serde_json | 1.0.228、1.0.150 | MIT / Apache-2.0 |
 | uuid、sha2 | 1.29.2、0.11.2 | MIT / Apache-2.0 |
 | base64、tempfile、anyhow | 0.22.1、3.27.0、1.0.104 | MIT / Apache-2.0 |

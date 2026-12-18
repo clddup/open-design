@@ -8,7 +8,7 @@ fn last_allowed_edit_is_not_lost_or_followed_by_an_extra_model_call() {
             let (stream, context) = author_request(&listener);
             assert_eq!(context["revision"], 0);
             let event = if round < 16 {
-                tool(json!({"action":"browse","offset":0}))
+                tool("browse", json!({"offset":0}))
             } else {
                 edit("#abcdef")
             };

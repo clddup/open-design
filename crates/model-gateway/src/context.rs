@@ -11,13 +11,17 @@ impl ModelOptions {
     pub(super) fn context(
         &self,
         prompt: &Prompt<'_>,
-        schema: Option<&Value>,
+        schema: Option<&[design_api::ToolSpec]>,
     ) -> Result<(String, bool)> {
         let fixed = self.max_output
             + 512
             + 2048 * prompt.images.len()
             + tokens(prompt.instructions)
-            + schema.map_or(0, |v| tokens(&v.to_string()));
+            + schema
+                .map(serde_json::to_string)
+                .transpose()?
+                .as_deref()
+                .map_or(0, tokens);
         let available = self.window.saturating_sub(fixed);
         let raw = serde_json::to_string(prompt.context)?;
         if tokens(&raw) <= available {

@@ -54,39 +54,13 @@ impl Run {
 
     pub(super) fn retry(&mut self, store: &mut Store, error: anyhow::Error) -> Result<Value> {
         let why = error.to_string();
-        let (key, feedback) = if let Some(e) = error.downcast_ref::<design_core::NodeRangeError>() {
-            let path = format!("operation.changes.put[{}].{}", e.index, e.field);
-            let recovery = format!(
-                "Nothing committed. Resubmit the batch with {path} between {} and {} inclusive.",
-                e.min, e.max
-            );
-            (
-                format!("out_of_range:{path}"),
-                json!({
-                    "failed":why, "message":why, "code":"out_of_range","path":path,
-                    "expected":{"minimum":e.min,"maximum":e.max},"actual":e.value,"recovery":recovery
-                }),
-            )
-        } else if let Some(e) = error.downcast_ref::<design_core::GradientError>() {
-            let path = format!("operation.changes.put[{}].appearance.{}", e.index, e.field);
-            (
-                format!("invalid_gradient:{path}"),
-                json!({
-                    "failed":why, "message":why, "code":"invalid_gradient","path":path,
-                    "expected":e.expected,"actual":e.actual,
-                    "recovery":format!("Nothing committed. Correct {path}: {}. Resubmit the batch.", e.expected)
-                }),
-            )
-        } else {
-            (
-                why.clone(),
-                json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."}),
-            )
-        };
-        ensure!(
-            self.last_error.as_ref() != Some(&key),
-            "重复操作失败：{why}"
-        );
+        let (key, feedback) = diagnostic(&error, &why);
+        if self.last_error.as_ref() == Some(&key) {
+            if let Some(path) = feedback["path"].as_str() {
+                anyhow::bail!("模型连续两次提交的参数有误（{path}）。本次操作未写入画布。");
+            }
+            anyhow::bail!("重复操作失败：{why}");
+        }
         store.message(&self.conversation.id, "retry", &why)?;
         self.last_error = Some(key);
         Ok(feedback)
@@ -146,4 +120,69 @@ pub(super) fn object_name(doc: &Document, id: &str) -> String {
         .map(|node| node.name.clone())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| id.to_owned())
+}
+
+fn diagnostic(error: &anyhow::Error, why: &str) -> (String, Value) {
+    if let Some(e) = error.downcast_ref::<design_api::InputError>() {
+        issue(
+            why,
+            "invalid_arguments",
+            &e.path,
+            json!(e.expected),
+            json!(e.actual),
+            &format!("Correct {why}. Use the named function's direct arguments."),
+        )
+    } else if let Some(e) = error.downcast_ref::<design_core::BatchSizeError>() {
+        issue(
+            why,
+            "invalid_batch_size",
+            "edit.changes",
+            json!({"minimum":1,"maximum":design_core::MAX_BATCH}),
+            json!(e.0),
+            "Send complete nodes in put or existing IDs in remove. Split oversized batches.",
+        )
+    } else if let Some(e) = error.downcast_ref::<design_core::NodeRangeError>() {
+        let path = format!("edit.changes.put[{}].{}", e.index, e.field);
+        issue(
+            why,
+            "out_of_range",
+            &path,
+            json!({"minimum":e.min,"maximum":e.max}),
+            json!(e.value),
+            &format!("Set {path} between {} and {} inclusive.", e.min, e.max),
+        )
+    } else if let Some(e) = error.downcast_ref::<design_core::GradientError>() {
+        let path = format!("edit.changes.put[{}].appearance.{}", e.index, e.field);
+        issue(
+            why,
+            "invalid_gradient",
+            &path,
+            json!(e.expected),
+            e.actual.clone(),
+            &format!("Correct {path}: {}.", e.expected),
+        )
+    } else {
+        (
+            why.to_owned(),
+            json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."}),
+        )
+    }
+}
+
+fn issue(
+    why: &str,
+    code: &str,
+    path: &str,
+    expected: Value,
+    actual: Value,
+    recovery: &str,
+) -> (String, Value) {
+    (
+        format!("{code}:{path}"),
+        json!({
+            "failed":why,"message":why,"code":code,"path":path,
+            "expected":expected,"actual":actual,
+            "recovery":format!("Nothing committed. {recovery} Resubmit the corrected call.")
+        }),
+    )
 }

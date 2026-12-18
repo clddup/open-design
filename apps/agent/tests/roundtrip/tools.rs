@@ -1,0 +1,180 @@
+use super::*;
+
+fn signup() -> Value {
+    json!({"id":"signup","name":"注册页","x":280,"y":0,"width":256,"height":256,
+        "z":0,"fill":"#101827","content":{"kind":"artboard"}})
+}
+
+fn form() -> Value {
+    json!({"id":"form","parent":"signup","name":"注册表单","x":100,"y":12,
+        "width":144,"height":232,"z":1,"fill":"#FFFFFF44","content":{"kind":"frame"}})
+}
+
+#[test]
+fn direct_changes_append_a_board_and_edit_without_empty_lists() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#112233")]);
+        let (stream, ctx) = author_request(&listener);
+        let original = &ctx["nodes"][0];
+        let add = json!({"changes":{"put":[signup()]},"label":"新增注册页"});
+        serve(stream, vec![tool("edit", add)]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 2);
+        assert_eq!(ctx["artboards"].as_array().unwrap().len(), 2);
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"put":[form()]}}))],
+        );
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 3);
+        assert_eq!(ctx["nodes"][1]["parent"], "signup");
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"remove":["form"]}}))],
+        );
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 4);
+        assert_eq!(ctx["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(&ctx["nodes"][0], original);
+        serve(stream, vec![answer("已修改")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.revision, 4);
+    assert!(
+        state
+            .messages
+            .iter()
+            .all(|m| m.role != "retry" && m.role != "failed")
+    );
+    host.handle(Command::Undo).unwrap();
+    assert!(host.snapshot().unwrap().scene.empty());
+    host.handle(Command::Redo).unwrap();
+    drop(host);
+    assert_eq!(Host::open(&path).unwrap().snapshot().unwrap().revision, 6);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn invalid_batches_return_paths_and_never_partially_write() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("edit", json!({"changes":{}}))]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 0);
+        assert_eq!(ctx["last_tool_result"]["code"], "invalid_batch_size");
+        let mut bad = form();
+        bad["width"] = json!("144px");
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"put":[signup(),bad]}}))],
+        );
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 0);
+        assert_eq!(ctx["total_nodes"], 0);
+        let issue = &ctx["last_tool_result"];
+        assert_eq!(issue["code"], "invalid_arguments");
+        assert_eq!(issue["path"], "edit.changes.put[1].width");
+        assert_eq!(issue["expected"], "number");
+        assert_eq!(issue["actual"], "string");
+        assert!(issue["recovery"].as_str().unwrap().contains("put[1].width"));
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"put":[signup(),form()]}}))],
+        );
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 1);
+        assert_eq!(ctx["total_nodes"], 2);
+        serve(stream, vec![answer("已补上表单")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    assert_eq!(Host::open(&path).unwrap().snapshot().unwrap().revision, 1);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn repeated_unknown_field_stops_without_writing_or_requesting_another_turn() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"put":[signup()]}}))],
+        );
+        for _ in 0..2 {
+            let (stream, ctx) = author_request(&listener);
+            assert_eq!(ctx["revision"], 1);
+            let args = json!({"changes":{"put":[form()]},"operation":{}});
+            serve(stream, vec![tool("edit", args)]);
+        }
+        listener
+    });
+    until(&mut host, |h| !h.running());
+    let listener = provider.join().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.revision, 1);
+    assert_eq!(
+        state.messages.iter().filter(|m| m.role == "retry").count(),
+        1
+    );
+    let last = state.messages.last().unwrap();
+    assert_eq!(last.role, "failed");
+    assert!(last.body.contains("edit.operation"));
+    listener.set_nonblocking(false).unwrap();
+    continue_after_failure(&mut host, listener);
+    host.handle(Command::Undo).unwrap();
+    assert!(!host.snapshot().unwrap().scene.empty());
+    drop(host);
+    assert_eq!(Host::open(&path).unwrap().snapshot().unwrap().revision, 3);
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn continue_after_failure(host: &mut Host, listener: TcpListener) {
+    let state = host.snapshot().unwrap();
+    host.handle(Command::Send(Request {
+        conversation: state.current.id,
+        scope: Selection {
+            design: state.current.design,
+            base: 1,
+            ids: vec![],
+        },
+        restrict: false,
+        region: None,
+        text: "接着补完注册表单".into(),
+        model: state.activity.first_model().unwrap(),
+    }))
+    .unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 1);
+        assert_eq!(ctx["nodes"][0]["id"], "signup");
+        assert_eq!(ctx["conversation"][1]["body"], "接着补完注册表单");
+        assert!(ctx["last_tool_result"].is_null());
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"put":[form()]}}))],
+        );
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 2);
+        assert_eq!(ctx["artboards"].as_array().unwrap().len(), 1);
+        assert_eq!(ctx["nodes"][0]["parent"], "signup");
+        serve(stream, vec![answer("已补上表单")]);
+    });
+    until(host, |h| !h.running());
+    provider.join().unwrap();
+    assert_eq!(
+        host.snapshot().unwrap().messages.last().unwrap().role,
+        "status"
+    );
+}
