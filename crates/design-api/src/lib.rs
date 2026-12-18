@@ -16,7 +16,7 @@ pub enum Domain {
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
 #[serde(deny_unknown_fields, tag = "action", rename_all = "snake_case")]
 pub enum Tool {
-    /// Read 1-64 IDs with their authored source, rendered layout and child IDs. Virtual IDs have no source.
+    /// Read 1-64 IDs with their authored source, rendered layout, visible text metrics and child IDs. Virtual IDs have no source.
     Inspect { ids: Vec<String> },
     /// Browse a page of up to 64 nodes by stable ID order. Use next_offset to continue.
     Browse { offset: usize },

@@ -28,8 +28,9 @@ impl ReadHistory {
     }
 }
 
-pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<(Value, String)> {
+pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
     ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
+    let doc = &e.doc;
     let mut entries = Vec::new();
     let mut names = Vec::new();
     for id in ids {
@@ -39,10 +40,11 @@ pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<(Value, String)>
         } else {
             visible.name.as_str()
         });
-        entries.push(json!({
-            "source":doc.nodes().get(id),
-            "rendered":visible,
-        }));
+        let mut item = json!({"source":doc.nodes().get(id),"rendered":visible});
+        if let Some(metrics) = e.scene.text_metrics(id) {
+            item["text_metrics"] = text_metrics(metrics);
+        }
+        entries.push(item);
     }
     let children: Vec<_> = doc
         .rendered(None)
@@ -54,6 +56,33 @@ pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<(Value, String)>
         json!({"items":entries,"children":children}),
         names.join("、"),
     ))
+}
+
+fn text_metrics(m: &graphics::TextMetrics) -> Value {
+    let [_, _, _, h] = m.ink_xywh;
+    json!({
+        "lines":m.lines,
+        "unwrapped_width":m.unwrapped_width.ceil(),
+        "required_height_at_current_width":m.paragraph_height.max(h).ceil(),
+        "ink_xywh":m.ink_xywh,
+        "paint_offset":m.paint_offset,
+        "clipped_by":m.clipped_by,
+        "overflow":m.overflow
+    })
+}
+
+pub(super) fn text_issues(scene: &Scene) -> Value {
+    scene
+        .text_overflow()
+        .iter()
+        .take(16)
+        .filter_map(|id| {
+            scene
+                .text_metrics(id)
+                .map(|m| (id.clone(), text_metrics(m)))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {

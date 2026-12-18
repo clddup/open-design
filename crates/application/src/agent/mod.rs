@@ -401,6 +401,7 @@ impl Run {
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
             "recent_reads":self.reads.results(),
+            "text_issues":inspect::text_issues(&e.scene),
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation {
             context,
@@ -431,7 +432,7 @@ impl Run {
                 Ok(json!({"items":nodes,"next_offset":(next<e.doc.nodes().len()).then_some(next)}))
             }
             Step::Execute(Tool::Inspect { ids }) => {
-                let (data, names) = inspect::inspect(&e.doc, &ids)?;
+                let (data, names) = inspect::inspect(e, &ids)?;
                 store.message(&self.conversation.id, "inspect", &names)?;
                 Ok(data)
             }

@@ -191,6 +191,22 @@ fn linked_edit() -> Value {
     tool(json!({"action":"edit","label":"建立组件","changes":{"put":nodes,"remove":[]}}))
 }
 
+fn check_inspected_label(context: &Value) {
+    let items = &context["last_tool_result"]["items"];
+    assert_eq!(items[0]["source"]["width"], 160.);
+    assert_eq!(items[0]["rendered"]["width"], 340.);
+    assert!(items[1]["source"].is_null());
+    assert_eq!(items[1]["rendered"]["content"]["text"], "立即开始");
+    assert_eq!(items[1]["text_metrics"]["lines"], 1);
+    assert!(
+        items[1]["text_metrics"]["unwrapped_width"]
+            .as_f64()
+            .unwrap()
+            > 0.
+    );
+    assert!(items[0].get("text_metrics").is_none());
+}
+
 #[test]
 fn agent_inspects_exact_resolved_instance_and_authored_source() {
     let (mut host, listener, path) = create();
@@ -217,11 +233,7 @@ fn agent_inspects_exact_resolved_instance_and_authored_source() {
                     tool(json!({"action":"inspect","ids":["primary","primary/label"]}))
                 }
                 _ => {
-                    let items = &context["last_tool_result"]["items"];
-                    assert_eq!(items[0]["source"]["width"], 160.);
-                    assert_eq!(items[0]["rendered"]["width"], 340.);
-                    assert!(items[1]["source"].is_null());
-                    assert_eq!(items[1]["rendered"]["content"]["text"], "立即开始");
+                    check_inspected_label(&context);
                     json!({"choices":[{"delta":{"content":"已检查组件。"},"finish_reason":"stop"}]})
                 }
             };
