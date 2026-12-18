@@ -47,3 +47,13 @@ cargo run --release --locked -p desktop-ui --example stage_probe
 - 两平台脚本都从本机构建产物收集第三方声明。CI 不替代真实的窗口合成、输入法、跨屏、性能与产品验收。
 
 当前阶段：已用独立进程和本机模拟模型测试生成、停止、按版本复核与只读交付。工作台框架待双平台验证。真实模型的四类作品质量和编程 Agent 的还原度尚未验收。见 [ADR-0001](docs/adr/0001-native-design-host.md)。
+
+### 真实模型验收（可选，可能计费）
+
+默认测试不会调用线上模型。设置上文的模型环境变量后，每次只运行指定用例（`web`、`mobile`、`logo` 或 `poster`）。使用列表第一个模型，向该服务发送测试需求、设计结构和预览。海报还需要 `OD_POSTER_IMAGE` 指定一张允许外发的图片。
+
+```sh
+OD_LIVE_DESIGN=1 cargo test --locked -p od-agent --test live_design -- --ignored --exact web --nocapture
+```
+
+每个用例在 `target/acceptance` 的新目录中保存测试工作区、初版与修改版 PNG、SVG 和可编辑作品。检查单一画板、分类对象、文字溢出、最终版本复核记录、选区修改、撤销重做、重启和重新导入。目录含会话内容，不要提交或直接分享。通过只证明这些检查成立；还要对照[四类作品质量标准](docs/product-and-architecture.md)人工评审两版成品，不能把存在复核记录当成视觉合格。
