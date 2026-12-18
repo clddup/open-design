@@ -263,9 +263,10 @@ impl Timeline {
 }
 
 fn reply(ui: &mut Ui<'_>, body: &str) {
-    ui.column().w_fill().py(4).children(|ui| {
+    let body = body.trim_end().trim_start_matches(['\r', '\n']);
+    if !body.is_empty() {
         ui.text(body).text_size(13).line_height(21).selectable();
-    });
+    }
 }
 
 fn note(ui: &mut Ui<'_>, icon: Icon, text: &str) {

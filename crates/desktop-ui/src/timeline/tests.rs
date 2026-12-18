@@ -175,3 +175,56 @@ fn fixture_model(app: &mut Workbench) {
         models: vec!["design-vision".into()].into(),
     }];
 }
+
+fn message(role: &str, body: &str) -> Message {
+    Message {
+        role: role.into(),
+        body: body.into(),
+        revision: None,
+        references: vec![],
+    }
+}
+
+#[test]
+fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
+    let (_dir, mut app) = example()?;
+    app.panels.right = 520.;
+    let text = "我会在登录页右侧添加注册页，沿用原有的配色和排版。";
+    let reply = format!("{text}\n\n");
+    app.state.messages = vec![
+        message("user", "再加一个注册页"),
+        message("inspect", "登录页"),
+        message("assistant", text),
+        message("retry", "缺少必填字段"),
+        message("assistant", &reply),
+        message("browse", "画板"),
+        message("assistant", "  \r\n  "),
+        message("retry", "无效参数"),
+    ];
+    let mut target = Offscreen::new(1420., 760., 1.).unwrap();
+    let mut ctx = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    for _ in 0..4 {
+        ctx.frame(&mut target, &mut app);
+    }
+    stage::save_capture(&target, "timeline-spacing", &app)?;
+    let rows = ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .filter(|(_, n)| {
+            matches!(
+                n.label(),
+                Some("已检查设计对象" | "已请求修正参数" | "已读取画布结构")
+            )
+        })
+        .map(|(_, n)| n.bounds().unwrap().y0)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[1] - rows[0], rows[2] - rows[1], "{rows:?}");
+    assert!(rows[3] - rows[2] <= 34., "{rows:?}");
+    assert_eq!(app.state.messages[4].body, reply);
+    Ok(())
+}
