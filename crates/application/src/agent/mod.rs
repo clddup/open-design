@@ -70,6 +70,7 @@ struct Run {
     reviewing: Option<u64>,
     reviews: HashMap<review::Key, Value>,
     reads: inspect::ReadHistory,
+    rework: inspect::Rework,
     last_error: Option<String>,
     worker: JoinHandle<()>,
     events: Receiver<Event>,
@@ -218,11 +219,9 @@ impl Host {
             self.stop(id)?;
         }
         let references = self.store.submit(&self.current.id, &r.text, use_draft)?;
-        let jobs = &mut self.jobs;
         let (sender, events) = mpsc::channel();
-        let id = Uuid::new_v4().to_string();
         let process = process::Process {
-            path: jobs.executable.clone(),
+            path: self.jobs.executable.clone(),
             prompt: r.text,
             model: r.model.key.id,
             gateway,
@@ -242,11 +241,12 @@ impl Host {
             reviewing: None,
             reviews: HashMap::new(),
             reads: Default::default(),
+            rework: Default::default(),
             last_error: None,
-            worker: jobs.runtime.spawn(process.run()),
+            worker: self.jobs.runtime.spawn(process.run()),
             events,
         };
-        jobs.active.insert(id, job);
+        self.jobs.active.insert(Uuid::new_v4().to_string(), job);
         Ok(())
     }
 
@@ -417,6 +417,7 @@ impl Run {
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":messages,"resuming":resuming,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "region_objects":region_objects,"resolved_geometry":inspect::geometry(&e.doc,&self.selected),
+            "run_progress":{"reworked_ids":self.rework.ids(self.base)},
             "recent_reads":self.reads.previous(result),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,"text_contrast":contrast,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
@@ -492,7 +493,7 @@ impl Run {
             (&label, task),
             selected,
         )?;
-        let receipt = inspect::receipt(e, &label, &changes, &inverse);
+        let receipt = inspect::receipt(e, &label, &changes, &inverse, &mut self.rework);
         e.record(task, inverse);
         Ok(receipt)
     }

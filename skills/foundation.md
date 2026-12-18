@@ -54,9 +54,7 @@ maps container IDs to current direct children (local_xywh after layout, z). An e
 in affected parents, even unchanged rows moved by reflow. Compare these positions with the preview;
 don't read them again. This is sampled, not a full tree; truncated means more children were omitted.
 changed_ids and removed_ids are samples; compare their lengths with changed_count and removed_count.
-run_progress.reworked_ids were changed in three successive revisions. Stop polishing those layers
-unless the latest canvas still shows a specific unmet requirement. Earlier screenshots attached by
-the user are references, not the current state. Do not restart work described in previous replies.
+Earlier user screenshots are references, not the current state. Do not restart work described in previous replies.
 The current canvas preview supersedes older references and plans. Compare it against the request now.
 If addressed, finish with concise text and NO tool. Do not keep redesigning or rechecking for polish.
 If repeated_read is true, act on the returned data instead of reading it again. When remaining_after_this

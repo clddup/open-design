@@ -302,6 +302,55 @@ fn missing_inspect_ids_do_not_discard_valid_reads_or_abort_follow_up_edits() {
 }
 
 #[test]
+fn repeated_sidebar_work_outside_the_receipt_sample_is_visible_after_inspection() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#ffffff")]);
+        for round in 0..3 {
+            let mut rows = (0..16)
+                .map(|i| {
+                    json!({"id":format!("item-{round}-{i}"),"name":"Item","parent":"card",
+                    "x":10,"y":i*5+round*80,"width":100,"height":3,"z":i,
+                    "fill":"#234567","content":{"kind":"rectangle"}})
+                })
+                .collect::<Vec<_>>();
+            rows.push(
+                json!({"id":"nav","name":"Sidebar","parent":"card","x":120,"y":0,
+                "width":110+round,"height":240,"z":32,"fill":"#112233","content":{"kind":"frame"}}),
+            );
+            let (stream, _) = author_request(&listener);
+            serve(stream, vec![tool("edit", json!({"changes":{"put":rows}}))]);
+        }
+        let (stream, edited) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["nav"]}))]);
+        let (stream, _) = listener.accept().unwrap();
+        let request = receive(&stream);
+        serve(stream, vec![answer("侧栏已调整。")]);
+        (edited, request)
+    });
+    until(&mut host, |h| !h.running());
+    let (edited, request) = provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().revision, 4);
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    let checked = chat_context(&request);
+    for ctx in [edited, checked] {
+        assert_eq!(ctx["run_progress"]["reworked_ids"], json!(["nav"]));
+        let commits = ctx["run_progress"]["recent_commits"].as_array().unwrap();
+        for receipt in &commits[1..] {
+            assert_eq!(receipt["changed_count"], 17);
+            assert_eq!(receipt["changed_ids"].as_array().unwrap().len(), 16);
+        }
+    }
+    assert!(
+        request["messages"][0]
+            .to_string()
+            .contains("three consecutive revisions")
+    );
+}
+
+#[test]
 fn sidebar_edits_report_current_layout_and_rewrites_without_another_inspection() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {

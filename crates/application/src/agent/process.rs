@@ -191,9 +191,18 @@ impl Process {
     }
 
     async fn request(&self, obs: &super::Observation, instructions: &str) -> Result<Answer> {
+        let focused = obs.context["run_progress"]["reworked_ids"]
+            .as_array()
+            .filter(|ids| !ids.is_empty())
+            .map(|_| {
+                format!(
+                    "{instructions}\n{}",
+                    include_str!("../../../../skills/rework.md")
+                )
+            });
         let request = Prompt {
             model: &self.model,
-            instructions,
+            instructions: focused.as_deref().unwrap_or(instructions),
             context: &obs.context,
             images: &obs.images,
         };

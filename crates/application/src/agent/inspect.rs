@@ -269,22 +269,76 @@ fn affected_layout(doc: &Document, changed: &[&str], removed: &[String], inverse
     children(doc, changed.iter().copied().chain(current).chain(previous)).1
 }
 
+const SAMPLE: usize = 16;
+
+// Track only the last batch, before sampling. Reading the same revision does
+// not reset the streak, but an intervening commit by another writer does.
+#[derive(Default)]
+pub(super) struct Rework {
+    revision: u64,
+    streaks: BTreeMap<String, u8>,
+}
+
+impl Rework {
+    fn record(&mut self, revision: u64, changed: &[&str]) {
+        let consecutive = self.revision.checked_add(1) == Some(revision);
+        self.streaks = changed
+            .iter()
+            .map(|&id| {
+                let prior = if consecutive {
+                    self.streaks.get(id).copied().unwrap_or(0)
+                } else {
+                    0
+                };
+                (id.to_owned(), prior.saturating_add(1))
+            })
+            .collect();
+        self.revision = revision;
+    }
+
+    pub fn ids(&self, revision: u64) -> Vec<&str> {
+        if self.revision != revision {
+            return vec![];
+        }
+        self.streaks
+            .iter()
+            .filter(|(_, count)| **count >= 3)
+            .map(|(id, _)| id.as_str())
+            .take(SAMPLE)
+            .collect()
+    }
+}
+
+#[test]
+fn rework_ignores_reads_but_never_spans_another_writers_revision() {
+    let mut rework = Rework::default();
+    for rev in [1, 2, 3, 5, 6] {
+        rework.record(rev, &["title", &format!("row-{rev}")]);
+        assert_eq!(
+            rework.ids(rev),
+            if rev == 3 { vec!["title"] } else { vec![] }
+        );
+        assert!(rework.ids(rev + 1).is_empty());
+    }
+}
+
 // Measure the committed projection, not the requested geometry. A replacement
 // batch may include identical containers, which are not new edits.
-pub(super) fn receipt(e: &Editor, label: &str, edit: &Edit, inverse: &Edit) -> Value {
-    const SAMPLE: usize = 16;
+pub(super) fn receipt(
+    e: &Editor,
+    label: &str,
+    edit: &Edit,
+    inverse: &Edit,
+    rework: &mut Rework,
+) -> Value {
     let updated = inverse.put.iter().filter_map(|old| {
         let current = e.doc.nodes().get(&old.id)?;
         (current != old).then_some(&old.id)
     });
-    let mut changed_ids = Vec::new();
-    let mut count = 0;
-    for id in updated.chain(&inverse.remove) {
-        count += 1;
-        if changed_ids.len() < SAMPLE {
-            changed_ids.push(id.as_str());
-        }
-    }
+    let mut changed_ids: Vec<_> = updated.chain(&inverse.remove).map(String::as_str).collect();
+    rework.record(e.doc.revision(), &changed_ids);
+    let count = changed_ids.len();
+    changed_ids.truncate(SAMPLE);
     let layout: Vec<_> = changed_ids
         .iter()
         .filter_map(|id| {
