@@ -17,16 +17,38 @@ impl Bridge {
         let worker = std::thread::Builder::new()
             .name("design-host".into())
             .spawn(move || {
-                for (cmd, waker) in commands {
-                    let silent = matches!(cmd, Command::View(..));
-                    let result = host.handle(cmd);
-                    if silent && result.is_ok() {
-                        continue;
-                    }
+                let mut wake: Option<cpui::Waker> = None;
+                loop {
+                    let result = if host.running() {
+                        match commands.recv_timeout(std::time::Duration::from_millis(30)) {
+                            Ok((cmd, waker)) => {
+                                wake = Some(waker);
+                                host.handle(cmd)
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => match host.poll() {
+                                Ok(false) => continue,
+                                status => status.map(|_| ()),
+                            },
+                            Err(_) => break,
+                        }
+                    } else {
+                        let Ok((cmd, waker)) = commands.recv() else {
+                            break;
+                        };
+                        wake = Some(waker);
+                        let silent = matches!(cmd, Command::View(..));
+                        let result = host.handle(cmd);
+                        if silent && result.is_ok() {
+                            continue;
+                        }
+                        result
+                    };
                     if events.send(result.and_then(|_| host.snapshot())).is_err() {
                         break;
                     }
-                    waker.wake();
+                    if let Some(w) = &wake {
+                        w.wake();
+                    }
                 }
             })?;
         Ok((

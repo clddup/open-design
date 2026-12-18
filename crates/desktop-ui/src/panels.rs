@@ -134,7 +134,12 @@ impl Workbench {
                 group = day;
             }
             ui.key(&c.id, |ui| {
-                let button = ui.button(&c.title).w_fill();
+                let title = if self.state.activity.running.contains(&c.id) {
+                    format!("生成中 · {}", c.title)
+                } else {
+                    c.title.clone()
+                };
+                let button = ui.button(title).w_fill();
                 let hit = if c.id == self.state.current.id {
                     button.clicked()
                 } else {
@@ -159,8 +164,10 @@ impl Workbench {
             ui.scroll().fill().stick_to_end().gap(10).children(|ui| {
                 if self.state.messages.is_empty() {
                     ui.text("从一个想法开始").font_semibold();
-                    ui.text("在画布上创建画板，或切换到已有作品继续编辑。")
-                        .muted();
+                    ui.text(
+                        "描述你要解决的问题和希望的风格，也可以选中画布上的对象直接告诉我怎么改。",
+                    )
+                    .muted();
                 }
                 let mut preview = None;
                 for msg in &self.state.messages {
@@ -174,8 +181,29 @@ impl Workbench {
                             preview = Some(r);
                         }
                     } else {
-                        ui.text(&msg.body).selectable();
+                        match msg.role.as_str() {
+                            "user" => {
+                                ui.column()
+                                    .w_fill()
+                                    .bg_muted()
+                                    .p(10)
+                                    .rounded(8)
+                                    .children(|ui| {
+                                        ui.text(&msg.body).selectable();
+                                    });
+                            }
+                            "status" => {
+                                ui.text(&msg.body).muted().text_sm();
+                            }
+                            _ => {
+                                ui.text(&msg.body).selectable();
+                            }
+                        }
                     }
+                }
+                if self.state.activity.running.contains(&self.state.current.id) {
+                    ui.text(&self.state.activity.partial).selectable();
+                    ui.text("正在生成…").muted().text_sm();
                 }
                 if let Some(r) = preview {
                     self.send(ui, Command::Preview(Some(r)));
@@ -184,6 +212,7 @@ impl Workbench {
             if !self.state.scene.empty() && self.state.preview.is_none() {
                 self.inspector(ui);
             }
+            self.compose(ui);
         });
     }
 

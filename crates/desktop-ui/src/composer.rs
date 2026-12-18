@@ -1,0 +1,74 @@
+use super::*;
+use application::Request;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct Composer {
+    drafts: HashMap<String, String>,
+    model: usize,
+    restrict: bool,
+}
+
+impl Workbench {
+    pub(super) fn compose(&mut self, ui: &mut Ui<'_>) {
+        let session = self.state.current.id.clone();
+        let activity = &self.state.activity;
+        let running = activity.running.contains(&session);
+        let ready = !activity.models.is_empty();
+        ui.separator();
+        if let Some(model) = activity.models.get(self.composer.model) {
+            if ui
+                .button(model)
+                .small()
+                .ghost()
+                .tooltip(&activity.service)
+                .clicked()
+            {
+                self.composer.model = (self.composer.model + 1) % activity.models.len();
+            }
+            ui.text(format!(
+                "将向 {} 发送会话、设计结构、选区和预览",
+                activity.service
+            ))
+            .muted()
+            .text_sm();
+        } else {
+            ui.text("未连接模型").font_medium();
+            ui.text(&activity.service).muted().text_sm();
+        }
+        if !self.canvas.selected.is_empty() {
+            ui.checkbox(&mut self.composer.restrict, "仅修改选区及其子对象");
+        } else {
+            self.composer.restrict = false;
+        }
+        let text = self.composer.drafts.entry(session.clone()).or_default();
+        ui.text_input(text)
+            .w_fill()
+            .multiline(3)
+            .placeholder("描述想要的设计，或指出需要调整的地方…");
+        if running {
+            if ui.button("停止生成").w_fill().clicked() {
+                self.send(ui, Command::Stop(session));
+            }
+        } else if ui
+            .button("发送")
+            .primary()
+            .w_fill()
+            .disabled(!ready || text.trim().is_empty() || self.state.preview.is_some())
+            .clicked()
+        {
+            let request = Request {
+                conversation: session,
+                model: activity.models[self.composer.model].clone(),
+                text: std::mem::take(text),
+                restrict: self.composer.restrict,
+                scope: Selection {
+                    design: self.state.current.design.clone(),
+                    base: self.state.revision,
+                    ids: self.canvas.selected.clone(),
+                },
+            };
+            self.send(ui, Command::Send(request));
+        }
+    }
+}

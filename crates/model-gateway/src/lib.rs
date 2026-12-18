@@ -1,0 +1,127 @@
+use anyhow::{Context, Result, ensure};
+use design_api::{Answer, tool_schema};
+use reqwest::{Client, Url};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+mod stream;
+
+#[derive(Clone)]
+pub struct Gateway {
+    provider: Provider,
+    endpoint: Url,
+    key: String,
+    client: Client,
+    pub models: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Provider {
+    OpenAi,
+    Anthropic,
+}
+
+pub struct Prompt<'a> {
+    pub model: &'a str,
+    pub instructions: &'a str,
+    pub context: &'a Value,
+    pub preview: Option<&'a str>,
+}
+
+impl Gateway {
+    pub fn from_env() -> Result<Self> {
+        let env = |key| std::env::var(key).unwrap_or_default();
+        Self::new(
+            &env("OD_PROVIDER"),
+            &env("OD_API_URL"),
+            env("OD_API_KEY"),
+            &env("OD_MODEL"),
+        )
+    }
+
+    pub fn new(name: &str, url: &str, key: String, models: &str) -> Result<Self> {
+        let provider = match name {
+            "openai" | "" => Provider::OpenAi,
+            "anthropic" => Provider::Anthropic,
+            _ => anyhow::bail!("未知服务 OD_PROVIDER"),
+        };
+        let models: Vec<_> = models
+            .split(',')
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
+            .collect();
+        ensure!(!models.is_empty(), "请指定 OD_MODEL");
+        let endpoint = Url::parse(url).context("请配置完整的 OD_API_URL")?;
+        let local = matches!(
+            endpoint.host_str(),
+            Some("127.0.0.1" | "[::1]" | "localhost")
+        );
+        ensure!(
+            endpoint.scheme() == "https" || (endpoint.scheme() == "http" && local),
+            "仅支持 HTTPS 或本机模型"
+        );
+        ensure!(
+            endpoint.username().is_empty()
+                && endpoint.password().is_none()
+                && endpoint.query().is_none()
+                && endpoint.fragment().is_none(),
+            "地址不可包含凭据或查询参数"
+        );
+        ensure!(local || !key.is_empty(), "请配置 OD_API_KEY");
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(180))
+            .build()?;
+        Ok(Self {
+            provider,
+            endpoint,
+            key,
+            client,
+            models,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        self.endpoint.origin().ascii_serialization()
+    }
+
+    pub async fn generate(&self, prompt: Prompt<'_>, on_text: impl FnMut(&str)) -> Result<Answer> {
+        ensure!(
+            self.models.iter().any(|m| m == prompt.model),
+            "未配置的模型"
+        );
+        let mut request = self.client.post(self.endpoint.clone());
+        let mut content =
+            vec![json!({"type":"text","text":serde_json::to_string(prompt.context)?})];
+        let schema = tool_schema();
+        let description = "Inspect, learn a design method, or edit the current work.";
+        let body = match self.provider {
+            Provider::OpenAi => {
+                if !self.key.is_empty() {
+                    request = request.bearer_auth(&self.key);
+                }
+                if let Some(png) = prompt.preview {
+                    content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}));
+                }
+                json!({"model":prompt.model,"stream":true,"parallel_tool_calls":false,
+                    "messages":[{"role":"system","content":prompt.instructions},{"role":"user","content":content}],
+                    "tools":[{"type":"function","function":{"name":"design","description":description,"parameters":schema}}]})
+            }
+            Provider::Anthropic => {
+                request = request
+                    .header("x-api-key", &self.key)
+                    .header("anthropic-version", "2023-06-01");
+                if let Some(png) = prompt.preview {
+                    content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}));
+                }
+                json!({"model":prompt.model,"stream":true,"max_tokens":16000,
+                    "system":prompt.instructions,"messages":[{"role":"user","content":content}],
+                    "tool_choice":{"type":"auto","disable_parallel_tool_use":true},
+                    "tools":[{"name":"design","description":description,"input_schema":schema}]})
+            }
+        };
+        let response = request.json(&body).send().await?.error_for_status()?;
+        stream::read(response, self.provider, on_text).await
+    }
+}

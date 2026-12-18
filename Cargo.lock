@@ -133,6 +133,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "design-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -194,9 +204,11 @@ name = "application"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "design-api",
  "design-core",
  "graphics",
- "reqwest",
+ "model-gateway",
  "serde",
  "serde_json",
  "storage",
@@ -757,6 +769,17 @@ name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+
+[[package]]
+name = "design-api"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "design-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "design-core"
@@ -1652,6 +1675,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "model-gateway"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "design-api",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2045,10 +2080,12 @@ dependencies = [
 name = "od-agent"
 version = "0.1.0"
 dependencies = [
+ "agent-runtime",
  "anyhow",
- "design-core",
- "schemars",
+ "application",
+ "model-gateway",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

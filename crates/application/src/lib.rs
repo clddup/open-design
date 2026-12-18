@@ -10,10 +10,14 @@ use std::{
 use storage::{Conversation, Message, Store};
 use uuid::Uuid;
 
+mod agent;
+pub use agent::{Activity, Request};
 mod editing;
 pub use editing::{Action, Selection};
 
 pub enum Command {
+    Send(Request),
+    Stop(String),
     New { reuse: bool },
     Switch(String),
     Properties(Conversation),
@@ -34,6 +38,7 @@ pub enum Format {
 }
 
 pub struct Snapshot {
+    pub activity: Activity,
     pub conversations: Vec<Conversation>,
     pub current: Conversation,
     pub messages: Vec<Message>,
@@ -45,6 +50,7 @@ pub struct Snapshot {
 }
 
 struct Editor {
+    last_task: Option<String>,
     doc: Document,
     scene: Arc<Scene>,
     undo: Vec<Edit>,
@@ -52,6 +58,7 @@ struct Editor {
 }
 
 pub struct Host {
+    jobs: agent::Jobs,
     store: Store,
     current: Conversation,
     editors: HashMap<String, Editor>,
@@ -67,6 +74,7 @@ impl Host {
         let current = store.list()?.remove(0);
         let editor = Editor::load(&store, &current.design)?;
         Ok(Self {
+            jobs: agent::Jobs::new()?,
             store,
             editors: HashMap::from([(current.design.clone(), editor)]),
             current,
@@ -109,6 +117,7 @@ impl Host {
             .context("会话不存在")?
             .clone();
         Ok(Snapshot {
+            activity: self.jobs.activity(&self.current.id),
             messages: self.store.messages(&current.id)?,
             current,
             conversations,
@@ -125,6 +134,8 @@ impl Host {
 
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::Send(request) => self.start(request),
+            Command::Stop(session) => self.stop(&session),
             Command::New { reuse } => {
                 let id = self.store.create(reuse.then_some(&self.current.design))?;
                 self.switch(&id)
@@ -202,9 +213,9 @@ impl Host {
             .editors
             .get_mut(&self.current.design)
             .context("作品不可用")?;
-        let inverse = e.submit(&mut self.store, &self.current, base, &edit, label)?;
-        e.undo.push(inverse);
-        e.redo.clear();
+        let task = Uuid::new_v4().to_string();
+        let inverse = e.submit(&mut self.store, &self.current, base, &edit, label, &task)?;
+        e.record(&task, inverse);
         Ok(())
     }
 
@@ -224,7 +235,9 @@ impl Host {
             e.doc.revision(),
             &change,
             label,
+            &Uuid::new_v4().to_string(),
         )?;
+        e.last_task = None;
         if undo {
             e.undo.pop();
             e.redo.push(inverse);
@@ -237,12 +250,48 @@ impl Host {
 }
 
 impl Editor {
+    // Merge adjacent edits only. An intervening human or another task is an undo boundary.
+    fn record(&mut self, task: &str, mut inverse: Edit) {
+        self.redo.clear();
+        if self.last_task.as_deref() == Some(task)
+            && let Some(previous) = self.undo.pop()
+        {
+            let mut state = std::collections::BTreeMap::new();
+            for edit in [inverse, previous] {
+                for n in edit.put {
+                    state.insert(n.id.clone(), Some(n));
+                }
+                for id in edit.remove {
+                    state.insert(id, None);
+                }
+            }
+            inverse = Edit::default();
+            for (id, node) in state {
+                if node.as_ref() == self.doc.nodes().get(&id) {
+                    continue;
+                }
+                if let Some(n) = node {
+                    inverse.put.push(n);
+                } else {
+                    inverse.remove.push(id);
+                }
+            }
+        }
+        if inverse.put.is_empty() && inverse.remove.is_empty() {
+            self.last_task = None;
+        } else {
+            self.last_task = Some(task.to_string());
+            self.undo.push(inverse);
+        }
+    }
+
     fn load(store: &Store, id: &str) -> Result<Self> {
         let doc = store.load(id, store.revision(id)?)?;
         let scene = Arc::new(Scene::new(&doc)?);
         Ok(Self {
             doc,
             scene,
+            last_task: None,
             undo: vec![],
             redo: vec![],
         })
@@ -255,6 +304,7 @@ impl Editor {
         base: u64,
         edit: &Edit,
         label: &str,
+        task: &str,
     ) -> Result<Edit> {
         for n in &edit.put {
             if let Content::Path { d } = &n.content {
@@ -264,7 +314,7 @@ impl Editor {
         }
         let (inverse, scene) = self.doc.commit(base, edit, |doc| {
             let scene = Scene::new(doc)?;
-            store.append(session, base, edit, label, &Uuid::new_v4().to_string())?;
+            store.append(session, base, edit, label, task)?;
             Ok(scene)
         })?;
         self.scene = Arc::new(scene);

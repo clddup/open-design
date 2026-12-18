@@ -1,4 +1,5 @@
 mod bridge;
+mod composer;
 mod panels;
 mod stage;
 use anyhow::Result;
@@ -17,6 +18,7 @@ pub fn run() -> Result<()> {
         canvas: Canvas::default(),
         notice: String::new(),
         panels: Panels::new(),
+        composer: composer::Composer::default(),
         text: String::new(),
     };
     app.restore_view();
@@ -33,6 +35,7 @@ struct Workbench {
     canvas: Canvas,
     notice: String,
     panels: Panels,
+    composer: composer::Composer,
     text: String,
 }
 

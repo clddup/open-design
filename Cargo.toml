@@ -8,6 +8,9 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+design-api = { path = "crates/design-api" }
+agent-runtime = { path = "crates/agent-runtime" }
+model-gateway = { path = "crates/model-gateway" }
 cpui = "=0.4.0"
 desktop-ui = { path = "crates/desktop-ui" }
 canvas = { path = "crates/canvas" }
