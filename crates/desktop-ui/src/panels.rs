@@ -255,11 +255,9 @@ impl Workbench {
     pub(super) fn details(&mut self, ui: &mut Ui<'_>, width: f32) {
         ui.column().w(width).h_fill().p(14).gap(12).children(|ui| {
             self.session_header(ui);
-            ui.scroll()
-                .fill()
-                .stick_to_end()
-                .gap(8)
-                .children(|ui| self.timeline(ui, width - 28.));
+            ui.key(("timeline", self.state.current.id.clone()), |ui| {
+                self.timeline(ui, width - 28.)
+            });
             if self.state.preview.is_none() {
                 ui.key("text-tools", |ui| self.text_tools(ui));
             }

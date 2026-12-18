@@ -24,32 +24,37 @@ impl Workbench {
         let state = &self.state;
         feed.images
             .retain(|id, _| state.thumbnails.contains_key(id));
-        for (index, msg) in state.messages.iter().enumerate() {
-            if msg.role == "status" && index > 0 && state.messages[index - 1].role == "assistant" {
-                continue;
-            }
-            ui.key((&state.current.id, index), |ui| {
-                if msg.role == "user" {
-                    feed.user(ui, msg, state, width);
-                } else if msg.role == "capture" {
-                    feed.capture(ui, index, msg, state);
-                } else if matches!(msg.role.as_str(), "failed" | "paused") {
-                    let last = index + 1 == state.messages.len()
-                        && state.activity.current_run.is_none()
-                        && state.preview.is_none();
-                    if msg.role == "paused" {
-                        resume |= feed.paused(ui, index, msg, last);
-                    } else {
-                        recover = feed.failure(ui, index, &state.messages, last, &mut resume);
-                    }
-                } else if feed.item(ui, index, msg) {
-                    preview = msg.revision;
+        let count = state.messages.len();
+        ui.list(count + 1)
+            .estimated_row_height(44)
+            .stick_to_end()
+            .fill()
+            .show(|ui, index| {
+                let Some(msg) = state.messages.get(index) else {
+                    return feed.active_row(ui, state);
+                };
+                if redundant(&state.messages, index) {
+                    return;
                 }
+                ui.column().w_fill().gap(8).pb(8).children(|ui| {
+                    if msg.role == "user" {
+                        feed.user(ui, msg, state, width);
+                    } else if msg.role == "capture" {
+                        feed.capture(ui, index, msg, state);
+                    } else if matches!(msg.role.as_str(), "failed" | "paused") {
+                        let last = index + 1 == count
+                            && state.activity.current_run.is_none()
+                            && state.preview.is_none();
+                        if msg.role == "paused" {
+                            resume |= feed.paused(ui, index, msg, last);
+                        } else {
+                            recover = feed.failure(ui, index, &state.messages, last, &mut resume);
+                        }
+                    } else if feed.item(ui, index, msg) {
+                        preview = msg.revision;
+                    }
+                });
             });
-        }
-        ui.key((&state.current.id, state.messages.len()), |ui| {
-            feed.active(ui, state)
-        });
         if let Some(m) = recover {
             self.composer.recover(&state.current.id, &m.body);
             ui.request_repaint();
@@ -62,7 +67,20 @@ impl Workbench {
     }
 }
 
+fn redundant(messages: &[Message], index: usize) -> bool {
+    let msg = &messages[index];
+    (msg.role == "status" && index > 0 && messages[index - 1].role == "assistant")
+        || (msg.role == "assistant" && msg.body.trim().is_empty())
+}
+
 impl Timeline {
+    fn active_row(&mut self, ui: &mut Ui<'_>, state: &Snapshot) {
+        ui.column()
+            .w_fill()
+            .gap(8)
+            .children(|ui| self.active(ui, state));
+    }
+
     fn capture(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message, state: &Snapshot) {
         if self.toggle(ui, index, Icon::Image, "已截取设计预览") {
             ui.column().w_fill().px(16).gap(5).children(|ui| {

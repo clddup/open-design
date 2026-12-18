@@ -2,6 +2,8 @@ use super::*;
 use cpui::{Context, Offscreen, Theme};
 use std::time::Instant;
 
+mod history;
+
 fn example() -> Result<(tempfile::TempDir, Workbench)> {
     let dir = tempfile::tempdir()?;
     let mut host = Host::open(dir.path())?;
