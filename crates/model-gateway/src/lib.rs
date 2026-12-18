@@ -51,7 +51,18 @@ impl Gateway {
             .filter(|m| !m.is_empty())
             .map(str::to_owned)
             .collect();
-        ensure!(!models.is_empty(), "请指定 OD_MODEL");
+        ensure!(!models.is_empty(), "请设置模型名称");
+        ensure!(
+            models.len() <= 32
+                && models
+                    .iter()
+                    .all(|m| m.len() <= 256 && !m.contains(char::is_control)),
+            "模型列表无效"
+        );
+        ensure!(
+            url.len() <= 2048 && !url.contains(char::is_whitespace),
+            "模型地址无效"
+        );
         let endpoint = Url::parse(url).context("请配置完整的 OD_API_URL")?;
         let local = matches!(
             endpoint.host_str(),
@@ -68,7 +79,11 @@ impl Gateway {
                 && endpoint.fragment().is_none(),
             "地址不可包含凭据或查询参数"
         );
-        ensure!(local || !key.is_empty(), "请配置 OD_API_KEY");
+        ensure!(local || !key.is_empty(), "请填写 API Key");
+        ensure!(
+            key.len() <= 8192 && key.bytes().all(|c| c.is_ascii_graphic()),
+            "API Key 格式无效"
+        );
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(180))

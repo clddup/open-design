@@ -21,6 +21,12 @@ mod editing;
 pub use editing::{Action, Selection};
 
 pub enum Command {
+    Configure {
+        provider: String,
+        endpoint: String,
+        models: String,
+        key: String,
+    },
     Reference(String, Reference),
     Grant {
         design: String,
@@ -195,6 +201,18 @@ impl Host {
 
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::Configure {
+                provider,
+                endpoint,
+                models,
+                key,
+            } => {
+                ensure!(!self.running(), "请等待任务结束再切换服务");
+                self.jobs.set_gateway(model_gateway::Gateway::new(
+                    &provider, &endpoint, key, &models,
+                )?);
+                Ok(())
+            }
             Command::Reference(id, r) => self.reference(&id, r),
             Command::Grant {
                 design,

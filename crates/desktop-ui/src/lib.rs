@@ -2,6 +2,7 @@ mod bridge;
 mod composer;
 mod panels;
 mod references;
+mod settings;
 mod share;
 mod stage;
 use anyhow::Result;
@@ -48,6 +49,8 @@ struct Workbench {
 
 #[derive(Default)]
 struct Panels {
+    settings: Option<settings::Settings>,
+    history_only: bool,
     mcp: bool,
     client: String,
     board_only: bool,
@@ -61,6 +64,15 @@ struct Panels {
 }
 
 impl Panels {
+    fn narrow(&self, width: f32) -> bool {
+        width < self.left + self.right.min(width * 0.43) + 400.
+    }
+
+    fn show_details(&mut self) {
+        self.history_only = false;
+        self.hide_right = false;
+    }
+
     fn new() -> Self {
         Self {
             left: 240.,
@@ -78,14 +90,16 @@ impl App for Workbench {
         ui.separator();
         let (w, _) = ui.window_size();
         let right_width = self.panels.right.min(w * 0.43);
-        let left_visible = !self.panels.hide_left && w >= self.panels.left + right_width + 400.;
+        let narrow = self.panels.narrow(w);
+        self.panels.history_only &= narrow;
+        let left_visible = self.panels.history_only || (!self.panels.hide_left && !narrow);
         ui.row().fill().items_stretch().children(|ui| {
             if left_visible {
                 self.sidebar(ui);
                 split(ui, &mut self.panels.left, false);
             }
             self.stage(ui);
-            if !self.panels.hide_right {
+            if !self.panels.hide_right && !self.panels.history_only {
                 split(ui, &mut self.panels.right, true);
                 self.details(ui, right_width);
             }
@@ -133,6 +147,9 @@ impl Workbench {
                     let first = self.state.scene.empty() && !state.scene.empty();
                     self.state = state;
                     if switched || preview {
+                        if switched {
+                            self.panels.history_only = false;
+                        }
                         self.restore_view();
                         self.panels.rename = None;
                         self.text.clear();

@@ -67,6 +67,10 @@ pub struct Activity {
 }
 
 impl Jobs {
+    pub(super) fn set_gateway(&mut self, gateway: Gateway) {
+        self.gateway = Ok(gateway);
+    }
+
     pub(super) fn new() -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let executable = std::env::current_exe()?

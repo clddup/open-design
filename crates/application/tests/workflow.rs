@@ -248,3 +248,33 @@ fn delayed_actions_cannot_target_a_different_session_or_revision() -> Result<()>
     assert_eq!(h.snapshot()?.revision, 1);
     Ok(())
 }
+
+#[test]
+fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    let configure = |endpoint: &str| Command::Configure {
+        provider: "anthropic".into(),
+        endpoint: endpoint.into(),
+        key: String::new(),
+        models: "local-one, local-two".into(),
+    };
+    host.handle(configure("http://127.0.0.1:8080/v1/messages"))?;
+    for url in [
+        "http://example.org",
+        "https://example.org",
+        "http://localhost/?token=x",
+    ] {
+        assert!(host.handle(configure(url)).is_err());
+    }
+    let view = host.snapshot()?;
+    assert_eq!(view.activity.service, "http://127.0.0.1:8080");
+    assert_eq!(view.activity.models, ["local-one", "local-two"]);
+    assert!(view.messages.is_empty());
+    assert!(
+        !fs::read(dir.0.join("workspace.sqlite"))?
+            .windows(9)
+            .any(|b| b == b"local-one")
+    );
+    Ok(())
+}

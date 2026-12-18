@@ -9,6 +9,12 @@ pub(super) struct Composer {
     restrict: bool,
 }
 
+impl Composer {
+    pub(super) fn reset_model(&mut self) {
+        self.model = 0;
+    }
+}
+
 impl Workbench {
     pub(super) fn compose(&mut self, ui: &mut Ui<'_>) {
         self.references(ui);
@@ -17,16 +23,26 @@ impl Workbench {
         let running = activity.running.contains(&session);
         let ready = !activity.models.is_empty();
         ui.separator();
-        if let Some(model) = activity.models.get(self.composer.model) {
-            if ui
-                .button(model)
-                .small()
-                .ghost()
-                .tooltip(&activity.service)
-                .clicked()
-            {
-                self.composer.model = (self.composer.model + 1) % activity.models.len();
+        ui.row().w_fill().items_center().children(|ui| {
+            if let Some(model) = activity.models.get(self.composer.model) {
+                if ui
+                    .button(model)
+                    .small()
+                    .ghost()
+                    .tooltip(&activity.service)
+                    .clicked()
+                {
+                    self.composer.model = (self.composer.model + 1) % activity.models.len();
+                }
+            } else {
+                ui.text("未配置模型").font_medium();
             }
+            ui.spacer();
+            if ui.button("模型设置").small().outline().clicked() {
+                self.panels.settings = Some(Default::default());
+            }
+        });
+        if ready {
             ui.text(format!(
                 "将向 {} 发送会话、设计结构、选区和预览",
                 activity.service
@@ -34,7 +50,6 @@ impl Workbench {
             .muted()
             .text_sm();
         } else {
-            ui.text("未连接模型").font_medium();
             ui.text(&activity.service).muted().text_sm();
         }
         if !self.canvas.selected.is_empty() {

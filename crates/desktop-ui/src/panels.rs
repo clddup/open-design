@@ -16,7 +16,11 @@ impl Workbench {
                     .tooltip("显示或隐藏会话历史")
                     .clicked()
                 {
-                    self.panels.hide_left = !self.panels.hide_left;
+                    if self.panels.narrow(ui.window_size().0) {
+                        self.panels.history_only = !self.panels.history_only;
+                    } else {
+                        self.panels.hide_left = !self.panels.hide_left;
+                    }
                 }
                 ui.text("OpenDesign").font_bold();
                 ui.text("/").muted();
@@ -36,12 +40,20 @@ impl Workbench {
                         .muted();
                     if ui.button("MCP").outline().small().clicked() {
                         self.panels.mcp = !self.panels.mcp;
-                        self.panels.hide_right = false;
+                        self.panels.settings = None;
+                        self.panels.show_details();
                     }
                     self.exports(ui);
                 }
                 if ui.button("会话").outline().small().clicked() {
-                    self.panels.hide_right = !self.panels.hide_right;
+                    if self.panels.history_only || self.panels.mcp || self.panels.settings.is_some()
+                    {
+                        self.panels.settings = None;
+                        self.panels.mcp = false;
+                        self.panels.show_details();
+                    } else {
+                        self.panels.hide_right = !self.panels.hide_right;
+                    }
                 }
             });
     }
@@ -170,6 +182,10 @@ impl Workbench {
 
     pub(super) fn details(&mut self, ui: &mut Ui<'_>, width: f32) {
         ui.column().w(width).h_fill().p(14).gap(12).children(|ui| {
+            if self.panels.settings.is_some() {
+                self.settings(ui);
+                return;
+            }
             if self.panels.mcp {
                 self.sharing(ui);
                 return;
