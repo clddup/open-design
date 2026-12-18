@@ -272,3 +272,36 @@ fn verify_resolved(client: &mut Client, args: &Value) {
         assert_eq!(client.call("get_nodes", selected.clone())["isError"], true);
     }
 }
+
+#[test]
+fn app_toggle_follows_only_the_active_design_until_disabled() {
+    let dir = std::env::temp_dir().join(format!("od-active-{}", Uuid::new_v4()));
+    let mut host = Host::open(&dir).unwrap();
+    host.handle(Command::Mcp(true)).unwrap();
+    host.handle(Command::Mcp(true)).unwrap();
+    let mut snapshot = host.snapshot().unwrap();
+    assert_eq!(snapshot.grants.len(), 1);
+    let first = snapshot.current.design;
+    let connection = snapshot.grants.remove(0);
+    let mut client = Client::new(&connection.configuration().unwrap());
+    change(&mut host, vec![], Action::Artboard);
+    assert_eq!(
+        client.call("list_designs", json!({}))["structuredContent"]["designs"][0]["design_id"],
+        first
+    );
+    host.handle(Command::New { reuse: false }).unwrap();
+    let second = host.snapshot().unwrap().current.design;
+    assert_ne!(second, first);
+    assert_eq!(
+        client.call("list_designs", json!({}))["structuredContent"]["designs"][0]["design_id"],
+        second
+    );
+    assert_eq!(
+        client.call("get_design", json!({"design_id":first}))["isError"],
+        true
+    );
+    host.handle(Command::Mcp(false)).unwrap();
+    assert_eq!(client.call("list_designs", json!({}))["isError"], true);
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}

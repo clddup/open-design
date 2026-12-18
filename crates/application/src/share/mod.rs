@@ -9,6 +9,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
+    sync::watch,
     task::JoinHandle,
 };
 mod query;
@@ -21,6 +22,7 @@ pub struct Access {
     pub design: String,
     pub board: Option<String>,
     pub port: u16,
+    pub follows_active: bool,
     capability: String,
     last: Arc<AtomicU64>,
 }
@@ -59,6 +61,7 @@ struct Scope {
 pub(super) struct Service {
     access: Access,
     worker: JoinHandle<()>,
+    scope: watch::Sender<Arc<Scope>>,
 }
 
 impl Drop for Service {
@@ -117,12 +120,57 @@ impl Host {
         let doc = &self.editor().doc;
         ensure!(!doc.nodes().is_empty(), "请先创建设计");
         let label = self.grant_label(board.as_deref())?;
-        let scope = Scope {
+        self.listen(design, client, board, label, false)
+    }
+
+    pub(super) fn set_mcp(&mut self, enabled: bool) -> Result<()> {
+        let current = self.shares.iter().find(|s| s.access.follows_active);
+        if let Some(current) = current {
+            if enabled && !current.worker.is_finished() {
+                return Ok(());
+            }
+            self.revoke(current.access.id.clone())?;
+        }
+        if enabled {
+            self.listen(
+                self.current.design.clone(),
+                "MCP".into(),
+                None,
+                "当前作品".into(),
+                true,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn follow_design(&mut self, revision: u64) {
+        for service in &mut self.shares {
+            if service.access.follows_active && service.access.design != self.current.design {
+                service.access.design.clone_from(&self.current.design);
+                service.scope.send_replace(Arc::new(Scope {
+                    root: self.store.root.clone(),
+                    design: self.current.design.clone(),
+                    board: None,
+                    start: revision,
+                }));
+            }
+        }
+    }
+
+    fn listen(
+        &mut self,
+        design: String,
+        client: String,
+        board: Option<String>,
+        label: String,
+        follows_active: bool,
+    ) -> Result<()> {
+        let (scope, receiver) = watch::channel(Arc::new(Scope {
             root: self.store.root.clone(),
             design: design.clone(),
             board: board.clone(),
-            start: doc.revision(),
-        };
+            start: self.editor().doc.revision(),
+        }));
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(true)?;
         let access = Access {
@@ -131,14 +179,19 @@ impl Host {
             label,
             design,
             board,
+            follows_active,
             port: listener.local_addr()?.port(),
             capability: Uuid::new_v4().to_string(),
             last: Arc::new(AtomicU64::new(0)),
         };
         let _guard = self.jobs.runtime.enter();
         let listener = TcpListener::from_std(listener)?;
-        let worker = tokio::spawn(serve(listener, Arc::new(scope), access.clone()));
-        self.shares.push(Service { access, worker });
+        let worker = tokio::spawn(serve(listener, receiver, access.clone()));
+        self.shares.push(Service {
+            access,
+            worker,
+            scope,
+        });
         Ok(())
     }
 
@@ -159,7 +212,7 @@ impl Host {
     }
 }
 
-async fn serve(listener: TcpListener, scope: Arc<Scope>, access: Access) {
+async fn serve(listener: TcpListener, mut scope: watch::Receiver<Arc<Scope>>, access: Access) {
     loop {
         let (stream, _) = match listener.accept().await {
             Ok(pair) => pair,
@@ -168,11 +221,15 @@ async fn serve(listener: TcpListener, scope: Arc<Scope>, access: Access) {
                 break;
             }
         };
-        let result = tokio::time::timeout(
-            Duration::from_secs(12),
-            handle(stream, scope.clone(), &access),
-        )
-        .await;
+        let active = scope.borrow_and_update().clone();
+        let result = tokio::select! {
+            biased;
+            changed=scope.changed()=> {
+                if changed.is_err(){ break; }
+                continue;
+            }
+            result=tokio::time::timeout(Duration::from_secs(12),handle(stream,active,&access))=>result
+        };
         match result {
             Ok(Ok(())) => {}
             Ok(Err(error)) => eprintln!("MCP read failed: {error}"),

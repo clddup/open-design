@@ -41,6 +41,7 @@ pub enum Command {
         board: Option<String>,
     },
     Revoke(String),
+    Mcp(bool),
     Send(Request),
     Redirect(String, Request),
     Stop(String),
@@ -154,6 +155,7 @@ impl Host {
         }
         self.store.activate(id)?;
         self.current = c;
+        self.follow_design(revision);
         self.preview = None;
         Ok(())
     }
@@ -231,6 +233,7 @@ impl Host {
                 board,
             } => self.grant(design, client, board),
             Command::Revoke(id) => self.revoke(id),
+            Command::Mcp(enabled) => self.set_mcp(enabled),
             Command::Send(request) => self.start(request, None),
             Command::Redirect(id, request) => self.start(request, Some(&id)),
             Command::Stop(id) => self.stop(&id),
