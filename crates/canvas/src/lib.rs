@@ -6,6 +6,8 @@ pub struct Canvas {
     pub view: View,
     pub selected: Vec<String>,
     pub hand: bool,
+    pub pointing: bool,
+    pub region: Option<[Point; 2]>,
     gesture: Option<Gesture>,
 }
 
@@ -22,12 +24,19 @@ enum Kind {
     Pan,
     Move,
     Marquee,
+    Region,
 }
 
 impl Canvas {
     pub fn begin(&mut self, scene: &Scene, at: Point, extend: bool, can_edit: bool) {
         let world = self.view.world(at);
-        let kind = if self.hand {
+        if !self.hand {
+            self.region = None;
+        }
+        let kind = if self.pointing {
+            self.selected.clear();
+            Kind::Region
+        } else if self.hand {
             Kind::Pan
         } else if let Some(id) = scene.hit(world) {
             let selected = self.selected.iter().any(|v| v == id);
@@ -54,9 +63,18 @@ impl Canvas {
         });
     }
 
-    pub fn drag(&mut self, at: Point) {
+    pub fn drag(&mut self, scene: &Scene, at: Point) {
         if let Some(g) = self.gesture.as_mut() {
             g.offset = (at.0 - g.start.0, at.1 - g.start.1);
+            if g.kind == Kind::Move
+                && self.selected.len() == 1
+                && g.offset.0.hypot(g.offset.1) >= 3.
+            {
+                let z = self.view.zoom;
+                let (dx, dy) =
+                    scene.snap(&self.selected[0], (g.offset.0 / z, g.offset.1 / z), 4. / z);
+                g.offset = (dx * z, dy * z);
+            }
             if g.kind == Kind::Pan {
                 self.view.x = g.origin.0 + g.offset.0;
                 self.view.y = g.origin.1 + g.offset.1;
@@ -75,9 +93,11 @@ impl Canvas {
     }
 
     pub fn marquee(&self) -> Option<[Point; 2]> {
-        let g = self.gesture.as_ref()?;
-        if g.kind != Kind::Marquee {
-            return None;
+        let Some(g) = self.gesture.as_ref() else {
+            return self.region;
+        };
+        if !matches!(g.kind, Kind::Marquee | Kind::Region) {
+            return self.region;
         }
         Some([
             self.view.world(g.start),
@@ -88,7 +108,21 @@ impl Canvas {
 
     pub fn finish(&mut self, scene: &Scene) -> Option<Point> {
         let delta = self.delta();
-        if let Some(range) = self.marquee() {
+        if self
+            .gesture
+            .as_ref()
+            .is_some_and(|g| g.kind == Kind::Region)
+        {
+            self.region = self.marquee().filter(|[(x, y), (u, v)]| {
+                (x - u).abs() * self.view.zoom >= 3. && (y - v).abs() * self.view.zoom >= 3.
+            });
+            self.pointing = false;
+        } else if self
+            .gesture
+            .as_ref()
+            .is_some_and(|g| g.kind == Kind::Marquee)
+            && let Some(range) = self.marquee()
+        {
             for id in scene.inside(range) {
                 if !self.selected.contains(id) {
                     self.selected.push(id.clone());
@@ -101,7 +135,15 @@ impl Canvas {
 
     pub fn cancel(&mut self) {
         self.gesture = None;
+        self.pointing = false;
+        self.region = None;
     }
+
+    pub fn region_xywh(&self) -> Option<[f32; 4]> {
+        self.region
+            .map(|[(x, y), (u, v)]| [x.min(u), y.min(v), (x - u).abs(), (y - v).abs()])
+    }
+
     pub fn dragging(&self) -> bool {
         self.gesture.is_some()
     }
@@ -118,9 +160,27 @@ mod tests {
         assert_eq!(state.view.world(anchor), anchor);
         let scene = Scene::new(&design_core::Document::default()).unwrap();
         state.begin(&scene, anchor, false, true);
-        state.drag((105., 120.));
+        state.drag(&scene, (105., 120.));
         assert_eq!(state.marquee().unwrap()[1], (100.5, 105.5));
         state.cancel();
         assert_eq!(state.finish(&scene), None);
+    }
+
+    #[test]
+    fn pointing_keeps_empty_space_as_context_not_a_write_selection() {
+        let scene = Scene::new(&design_core::Document::default()).unwrap();
+        let mut state = Canvas {
+            pointing: true,
+            selected: vec!["prior".into()],
+            ..Default::default()
+        };
+        state.view.zoom_at((0., 0.), 2.);
+        state.begin(&scene, (110., 200.), false, true);
+        state.drag(&scene, (10., 40.));
+        assert_eq!(state.finish(&scene), None);
+        assert!(state.selected.is_empty());
+        assert_eq!(state.region_xywh(), Some([5., 20., 50., 80.]));
+        state.cancel();
+        assert!(state.region.is_none());
     }
 }

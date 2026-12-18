@@ -61,6 +61,7 @@ struct Panels {
     search: String,
     archived: bool,
     rename: Option<String>,
+    edit_text: Option<String>,
 }
 
 impl Panels {
@@ -153,6 +154,7 @@ impl Workbench {
                         self.restore_view();
                         self.panels.rename = None;
                         self.text.clear();
+                        self.panels.edit_text = None;
                     }
                     if first || self.state.preview.is_some() {
                         self.fit();

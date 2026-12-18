@@ -114,7 +114,7 @@ impl Workbench {
                     .begin(scene, at, ui.input().shift, self.state.preview.is_none());
             }
             if self.canvas.dragging() {
-                self.canvas.drag(at);
+                self.canvas.drag(scene, at);
             }
         }
         if r.released()
@@ -122,18 +122,34 @@ impl Workbench {
         {
             self.change(ui, Action::Move(x, y));
         }
+        if r.double_clicked()
+            && !self.canvas.hand
+            && self.state.preview.is_none()
+            && let [id] = self.canvas.selected.as_slice()
+            && let Some(value) = self.state.scene.text(id)
+        {
+            self.text = value.to_owned();
+            self.panels.edit_text = Some(id.clone());
+            self.panels.show_details();
+            self.panels.mcp = false;
+            self.panels.settings = None;
+        }
         if r.focused() && self.state.preview.is_none() {
-            if ui.take_key(Key::Undo) {
-                self.send(ui, Command::Undo);
-            }
-            if ui.take_key(Key::Redo) {
-                self.send(ui, Command::Redo);
-            }
-            if !self.canvas.selected.is_empty()
-                && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
-            {
-                self.change(ui, Action::Delete);
-            }
+            self.shortcuts(ui);
+        }
+    }
+
+    fn shortcuts(&mut self, ui: &mut Ui<'_>) {
+        if ui.take_key(Key::Undo) {
+            self.send(ui, Command::Undo);
+        }
+        if ui.take_key(Key::Redo) {
+            self.send(ui, Command::Redo);
+        }
+        if !self.canvas.selected.is_empty()
+            && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
+        {
+            self.change(ui, Action::Delete);
         }
     }
 
@@ -145,15 +161,8 @@ impl Workbench {
             .px(10)
             .gap(5)
             .children(|ui| {
-                if ui
-                    .button(if self.canvas.hand { "抓手" } else { "选择" })
-                    .ghost()
-                    .small()
-                    .clicked()
-                {
-                    self.canvas.hand = !self.canvas.hand;
-                }
                 let editable = self.state.preview.is_none();
+                self.pointer_controls(ui, editable);
                 if ui
                     .button("＋ 画板")
                     .small()
@@ -163,48 +172,75 @@ impl Workbench {
                 {
                     self.change(ui, Action::Artboard);
                 }
-                if ui
-                    .button("↶")
-                    .tooltip("撤销")
-                    .small()
-                    .ghost()
-                    .disabled(!editable || !self.state.can_undo)
-                    .clicked()
-                {
-                    self.send(ui, Command::Undo);
-                }
-                if ui
-                    .button("↷")
-                    .tooltip("重做")
-                    .small()
-                    .ghost()
-                    .disabled(!editable || !self.state.can_redo)
-                    .clicked()
-                {
-                    self.send(ui, Command::Redo);
+                for (label, tip, enabled, command) in [
+                    ("↶", "撤销", self.state.can_undo, Command::Undo),
+                    ("↷", "重做", self.state.can_redo, Command::Redo),
+                ] {
+                    if ui
+                        .button(label)
+                        .tooltip(tip)
+                        .small()
+                        .ghost()
+                        .disabled(!editable || !enabled)
+                        .clicked()
+                    {
+                        self.send(ui, command);
+                    }
                 }
                 ui.spacer();
-                let center = self
-                    .stage
-                    .frame
-                    .as_ref()
-                    .map_or((0., 0.), |f| (f.area.width / 2., f.area.height / 2.));
-                if ui.button("−").small().ghost().clicked() {
-                    self.canvas.view.zoom_at(center, 0.8);
-                }
-                if ui
-                    .button(format!("{:.0}%", self.canvas.view.zoom * 100.))
-                    .tooltip("适应窗口")
-                    .small()
-                    .ghost()
-                    .clicked()
-                {
-                    self.stage.fit = true;
-                }
-                if ui.button("＋").small().ghost().clicked() {
-                    self.canvas.view.zoom_at(center, 1.25);
-                }
+                self.zoom_controls(ui);
             });
+    }
+
+    fn pointer_controls(&mut self, ui: &mut Ui<'_>, editable: bool) {
+        if ui
+            .button(if self.canvas.hand { "抓手" } else { "选择" })
+            .ghost()
+            .small()
+            .clicked()
+        {
+            self.canvas.hand = !self.canvas.hand;
+            self.canvas.pointing = false;
+        }
+        let label = if self.canvas.pointing {
+            "圈定中"
+        } else {
+            "圈定"
+        };
+        if ui
+            .button(label)
+            .small()
+            .ghost()
+            .tooltip("拖出区域，指给 AI 看")
+            .disabled(!editable)
+            .clicked()
+        {
+            self.canvas.pointing = !self.canvas.pointing;
+            self.canvas.hand = false;
+        }
+    }
+
+    fn zoom_controls(&mut self, ui: &mut Ui<'_>) {
+        let center = self
+            .stage
+            .frame
+            .as_ref()
+            .map_or((0., 0.), |f| (f.area.width / 2., f.area.height / 2.));
+        if ui.button("−").small().ghost().clicked() {
+            self.canvas.view.zoom_at(center, 0.8);
+        }
+        if ui
+            .button(format!("{:.0}%", self.canvas.view.zoom * 100.))
+            .tooltip("适应窗口")
+            .small()
+            .ghost()
+            .clicked()
+        {
+            self.stage.fit = true;
+        }
+        if ui.button("＋").small().ghost().clicked() {
+            self.canvas.view.zoom_at(center, 1.25);
+        }
     }
 
     fn save_view(&mut self, ui: &Ui<'_>) {

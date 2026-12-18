@@ -50,6 +50,8 @@ pub struct Preview {
     pub design_id: String,
     pub revision: u64,
     pub artboard: Option<String>,
+    /// Optional world-space [x,y,width,height] crop within the authorized rendering.
+    pub region: Option<[f32; 4]>,
 }
 
 macro_rules! tools {

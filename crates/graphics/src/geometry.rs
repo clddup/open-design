@@ -168,3 +168,48 @@ impl Scene {
         Ok((v.x, v.y))
     }
 }
+
+impl Scene {
+    /// Snap to sibling edges/centers and the containing frame; tolerance is in world units.
+    pub fn snap(&self, id: &str, delta: (f32, f32), tolerance: f32) -> (f32, f32) {
+        let Some(active) = self.hits.iter().find(|h| h.id == id) else {
+            return delta;
+        };
+        let mut dx = None;
+        let mut dy = None;
+        let bounds = active.bounds;
+        let x = [
+            bounds.left + delta.0,
+            bounds.center_x() + delta.0,
+            bounds.right + delta.0,
+        ];
+        let y = [
+            bounds.top + delta.1,
+            bounds.center_y() + delta.1,
+            bounds.bottom + delta.1,
+        ];
+        for (i, target) in self.hits.iter().enumerate() {
+            if (target.parent != active.parent && Some(i) != active.parent) || target.id == id {
+                continue;
+            }
+            let b = target.bounds;
+            nearest(x, [b.left, b.center_x(), b.right], &mut dx, tolerance);
+            nearest(y, [b.top, b.center_y(), b.bottom], &mut dy, tolerance);
+        }
+        (
+            delta.0 + dx.unwrap_or_default(),
+            delta.1 + dy.unwrap_or_default(),
+        )
+    }
+}
+
+fn nearest(from: [f32; 3], to: [f32; 3], best: &mut Option<f32>, threshold: f32) {
+    for x in from {
+        for y in to {
+            let delta = y - x;
+            if delta.abs() < best.map_or(threshold, f32::abs) {
+                *best = Some(delta);
+            }
+        }
+    }
+}

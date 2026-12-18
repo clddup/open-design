@@ -18,6 +18,8 @@ pub enum Domain {
 pub enum Tool {
     /// Read specific nodes before changing unfamiliar parts of a large design.
     Inspect { ids: Vec<String> },
+    /// Browse a page of up to 64 nodes by stable ID order. Use next_offset to continue.
+    Browse { offset: usize },
     /// Load focused creative guidance if useful. This does not change the design.
     Guidance { domain: Domain },
     /// Commit a batch. Include complete objects only for new or changed IDs.

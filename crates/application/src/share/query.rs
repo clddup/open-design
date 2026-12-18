@@ -56,7 +56,7 @@ impl Scope {
             Read::Styles(a) => page(&doc, &a, |n| Some(style(n)))?,
             Read::Components(a) => page(&doc, &a, |_| None)?,
             Read::Asset(a) => return asset(store, &doc, &a.id),
-            Read::Preview(_) => return preview(store, &doc),
+            Read::Preview(a) => return preview(store, &doc, a.region),
             Read::Changes(a) => {
                 ensure!(a.since <= revision, "invalid range");
                 let old = self.snapshot(store, a.since, None)?;
@@ -177,8 +177,13 @@ fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
     ))
 }
 
-fn preview(store: &Store, doc: &Document) -> Result<Value> {
+fn preview(store: &Store, doc: &Document, region: Option<[f32; 4]>) -> Result<Value> {
     ensure!(!doc.nodes().is_empty(), "empty design");
-    let data = STANDARD.encode(Scene::with_assets(doc, |id| store.asset(id))?.png(1920)?);
+    let scene = Scene::with_assets(doc, |id| store.asset(id))?;
+    let data = STANDARD.encode(if let Some(area) = region {
+        scene.crop(area, 1920)?
+    } else {
+        scene.png(1920)?
+    });
     Ok(json!({"content":[{"type":"image","mimeType":"image/png","data":data}]}))
 }

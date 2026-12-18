@@ -45,17 +45,20 @@ impl Workbench {
                     }
                     self.exports(ui);
                 }
-                if ui.button("会话").outline().small().clicked() {
-                    if self.panels.history_only || self.panels.mcp || self.panels.settings.is_some()
-                    {
-                        self.panels.settings = None;
-                        self.panels.mcp = false;
-                        self.panels.show_details();
-                    } else {
-                        self.panels.hide_right = !self.panels.hide_right;
-                    }
-                }
+                self.toggle_details(ui);
             });
+    }
+
+    fn toggle_details(&mut self, ui: &mut Ui<'_>) {
+        if ui.button("会话").outline().small().clicked() {
+            if self.panels.history_only || self.panels.mcp || self.panels.settings.is_some() {
+                self.panels.settings = None;
+                self.panels.mcp = false;
+                self.panels.show_details();
+            } else {
+                self.panels.hide_right = !self.panels.hide_right;
+            }
+        }
     }
 
     fn exports(&mut self, ui: &mut Ui<'_>) {
@@ -192,58 +195,60 @@ impl Workbench {
             }
             self.session_header(ui);
             ui.scroll().fill().stick_to_end().gap(10).children(|ui| {
-                if self.state.messages.is_empty() {
-                    ui.text("从一个想法开始").font_semibold();
-                    ui.text(
-                        "描述你要解决的问题和希望的风格，也可以选中画布上的对象直接告诉我怎么改。",
-                    )
-                    .muted();
-                }
-                let mut preview = None;
-                for msg in &self.state.messages {
-                    if let Some(r) = msg.revision {
-                        if ui
-                            .button(format!("v{r}   {}", msg.body))
-                            .small()
-                            .ghost()
-                            .clicked()
-                        {
-                            preview = Some(r);
-                        }
-                    } else {
-                        match msg.role.as_str() {
-                            "user" => {
-                                ui.column()
-                                    .w_fill()
-                                    .bg_muted()
-                                    .p(10)
-                                    .rounded(8)
-                                    .children(|ui| {
-                                        ui.text(&msg.body).selectable();
-                                    });
-                            }
-                            "status" => {
-                                ui.text(&msg.body).muted().text_sm();
-                            }
-                            _ => {
-                                ui.text(&msg.body).selectable();
-                            }
-                        }
-                    }
-                }
-                if self.state.activity.running.contains(&self.state.current.id) {
-                    ui.text(&self.state.activity.partial).selectable();
-                    ui.text("正在生成…").muted().text_sm();
-                }
-                if let Some(r) = preview {
-                    self.send(ui, Command::Preview(Some(r)));
-                }
+                self.timeline(ui);
             });
             if !self.state.scene.empty() && self.state.preview.is_none() {
                 self.inspector(ui);
             }
             self.compose(ui);
         });
+    }
+
+    fn timeline(&mut self, ui: &mut Ui<'_>) {
+        if self.state.messages.is_empty() {
+            ui.text("从一个想法开始").font_semibold();
+            ui.text("描述你要解决的问题和希望的风格，也可以选中画布上的对象直接告诉我怎么改。")
+                .muted();
+        }
+        let mut preview = None;
+        for msg in &self.state.messages {
+            if let Some(r) = msg.revision {
+                if ui
+                    .button(format!("v{r}   {}", msg.body))
+                    .small()
+                    .ghost()
+                    .clicked()
+                {
+                    preview = Some(r);
+                }
+            } else {
+                match msg.role.as_str() {
+                    "user" => {
+                        ui.column()
+                            .w_fill()
+                            .bg_muted()
+                            .p(10)
+                            .rounded(8)
+                            .children(|ui| {
+                                ui.text(&msg.body).selectable();
+                            });
+                    }
+                    "status" => {
+                        ui.text(&msg.body).muted().text_sm();
+                    }
+                    _ => {
+                        ui.text(&msg.body).selectable();
+                    }
+                }
+            }
+        }
+        if self.state.activity.running.contains(&self.state.current.id) {
+            ui.text(&self.state.activity.partial).selectable();
+            ui.text("正在生成…").muted().text_sm();
+        }
+        if let Some(r) = preview {
+            self.send(ui, Command::Preview(Some(r)));
+        }
     }
 
     fn session_header(&mut self, ui: &mut Ui<'_>) {
@@ -291,7 +296,17 @@ impl Workbench {
     fn inspector(&mut self, ui: &mut Ui<'_>) {
         let count = self.canvas.selected.len();
         if count > 0 {
-            ui.text(format!("已选择 {count} 个对象")).muted();
+            let name = match self.canvas.selected.as_slice() {
+                [id] => self.state.scene.name(id).unwrap_or(id).to_owned(),
+                _ => format!("已选择 {count} 个对象"),
+            };
+            ui.row().w_fill().items_center().children(|ui| {
+                ui.text(name).muted().truncate();
+                ui.spacer();
+                if ui.button("×").small().ghost().clicked() {
+                    self.canvas.selected.clear();
+                }
+            });
             ui.row().gap(4).flex_wrap().children(|ui| {
                 for (label, action) in [
                     ("缩小", Action::Scale(0.9)),
@@ -308,28 +323,53 @@ impl Workbench {
                 }
             });
         }
-        ui.text_input(&mut self.text)
-            .w_fill()
-            .placeholder("文字内容");
-        ui.row().gap(6).children(|ui| {
-            if ui
-                .button("添加文字")
-                .disabled(self.text.is_empty())
-                .small()
-                .clicked()
-            {
-                let text = std::mem::take(&mut self.text);
-                self.change(ui, Action::AddText(text));
-            }
-            if count == 1
-                && ui
-                    .button("替换文字")
-                    .disabled(self.text.is_empty())
-                    .small()
-                    .clicked()
-            {
-                let text = std::mem::take(&mut self.text);
-                self.change(ui, Action::Text(text));
+        self.text_tools(ui);
+    }
+
+    fn text_tools(&mut self, ui: &mut Ui<'_>) {
+        let target = match self.canvas.selected.as_slice() {
+            [id] if self.state.scene.text(id).is_some() => Some(id.clone()),
+            _ => None,
+        };
+        if self.panels.edit_text.is_some() && self.panels.edit_text != target {
+            self.text.clear();
+            self.panels.edit_text = None;
+        }
+        let editing = self.panels.edit_text.is_some();
+        let placeholder = if editing {
+            "编辑所选文字"
+        } else {
+            "输入文字"
+        };
+        ui.key((&target, editing), |ui| {
+            let field = ui
+                .text_input(&mut self.text)
+                .w_fill()
+                .placeholder(placeholder);
+            let submitted = if editing {
+                field.autofocus().response().submitted()
+            } else {
+                field.response().submitted()
+            };
+            let label = if editing {
+                "确认修改"
+            } else if target.is_some() {
+                "替换文字"
+            } else {
+                "添加文字"
+            };
+            let enabled = !self.text.is_empty();
+            if (ui.button(label).small().disabled(!enabled).clicked() || submitted) && enabled {
+                let value = std::mem::take(&mut self.text);
+                self.change(
+                    ui,
+                    if target.is_some() {
+                        Action::Text(value)
+                    } else {
+                        Action::AddText(value)
+                    },
+                );
+                self.panels.edit_text = None;
             }
         });
     }

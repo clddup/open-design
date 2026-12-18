@@ -78,6 +78,10 @@ impl Workbench {
                 }
             }
         });
+        self.attachment_list(ui, &session, running);
+    }
+
+    fn attachment_list(&mut self, ui: &mut Ui<'_>, session: &str, running: bool) {
         if self.state.attachments.is_empty() {
             return;
         }
@@ -110,7 +114,7 @@ impl Workbench {
                                 self.send(
                                     ui,
                                     Command::Reference(
-                                        session.clone(),
+                                        session.to_owned(),
                                         Reference::Remove(a.digest.clone()),
                                     ),
                                 );

@@ -200,11 +200,40 @@ impl Scene {
     }
 
     pub fn png(&self, max_edge: u32) -> Result<Vec<u8>> {
+        self.raster(self.bounds, max_edge)
+    }
+
+    pub fn crop(&self, [x, y, w, h]: [f32; 4], max_edge: u32) -> Result<Vec<u8>> {
+        ensure!(
+            x.abs() <= 1e8
+                && y.abs() <= 1e8
+                && (0.01..=1e8).contains(&w)
+                && (0.01..=1e8).contains(&h),
+            "invalid preview region"
+        );
+        self.raster(Rect::from_xywh(x, y, w, h), max_edge)
+    }
+
+    pub fn focus(&self, ids: &[String]) -> Option<[f32; 4]> {
+        if ids.is_empty() {
+            return None;
+        }
+        let mut bounds = Rect::default();
+        for hit in &self.hits {
+            if ids.contains(&hit.id) {
+                bounds.join(hit.bounds);
+            }
+        }
+        (!bounds.is_empty()).then_some([bounds.left, bounds.top, bounds.width(), bounds.height()])
+    }
+
+    fn raster(&self, region: Rect, max_edge: u32) -> Result<Vec<u8>> {
+        ensure!(!region.is_empty(), "empty preview region");
         ensure!((1..=8192).contains(&max_edge), "invalid export size");
-        let s = (max_edge as f32 / self.bounds.width().max(self.bounds.height())).min(1.);
+        let s = (max_edge as f32 / region.width().max(region.height())).min(1.);
         let size = (
-            (self.bounds.width() * s).ceil() as i32,
-            (self.bounds.height() * s).ceil() as i32,
+            (region.width() * s).ceil() as i32,
+            (region.height() * s).ceil() as i32,
         );
         ensure!(
             i64::from(size.0) * i64::from(size.1) <= 32_000_000,
@@ -214,7 +243,8 @@ impl Scene {
         let canvas = surface.canvas();
         canvas.clear(Color::TRANSPARENT);
         canvas.scale((s, s));
-        self.export(canvas);
+        canvas.translate((-region.left, -region.top));
+        canvas.draw_picture(&self.picture, None, None);
         canvas
             .peek_pixels()
             .context("pixels")?

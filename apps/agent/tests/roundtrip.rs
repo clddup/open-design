@@ -69,6 +69,7 @@ fn create() -> (Host, TcpListener, PathBuf) {
             design: s.current.design,
         },
         restrict: false,
+        region: None,
         text: "请制作一张色卡".into(),
         model: "fixture".into(),
     }))

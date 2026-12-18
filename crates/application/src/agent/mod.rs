@@ -15,6 +15,7 @@ pub struct Request {
     pub conversation: String,
     pub scope: Selection,
     pub restrict: bool,
+    pub region: Option<[f32; 4]>,
     pub text: String,
     pub model: String,
 }
@@ -43,6 +44,7 @@ struct Run {
     conversation: Conversation,
     base: u64,
     selected: Vec<String>,
+    region: Option<[f32; 4]>,
     restrict: bool,
     partial: String,
     last_error: Option<String>,
@@ -125,6 +127,13 @@ impl Host {
             "会话已切换"
         );
         let doc = &self.editor().doc;
+        ensure!(
+            r.scope.ids.len() <= 256,
+            "选区过大，请缩小选区或改用圈定区域"
+        );
+        if let Some(region) = r.region {
+            self.editor().scene.crop(region, 1)?;
+        }
         ensure!(doc.revision() == r.scope.base, "作品已更新，请重新发送");
         ensure!(
             r.scope.ids.iter().all(|id| doc.nodes().contains_key(id)),
@@ -162,6 +171,7 @@ impl Host {
             conversation: self.current.clone(),
             base: r.scope.base,
             selected: r.scope.ids,
+            region: r.region,
             restrict: r.restrict,
             partial: String::new(),
             last_error: None,
@@ -254,6 +264,10 @@ impl Run {
             }
         };
         self.base = e.doc.revision();
+        self.context(e, store, result)
+    }
+
+    fn context(&self, e: &Editor, store: &Store, result: Value) -> Result<Observation> {
         let mut messages = store.messages(&self.conversation.id)?;
         messages.retain(|m| m.role == "assistant" || m.role == "user");
         let history = messages.split_off(messages.len().saturating_sub(32));
@@ -276,9 +290,13 @@ impl Run {
         if !e.scene.empty() {
             images.push(STANDARD.encode(e.scene.png(1440)?));
         }
+        let focus = self.region.or_else(|| e.scene.focus(&self.selected));
+        if let Some(area) = focus {
+            images.push(STANDARD.encode(e.scene.crop(area, 1024)?));
+        }
         let refs = assets::references(store, &self.conversation.id, &mut images)?;
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
-            "selected":selected,"only_edit_selection":self.restrict,"nodes":nodes,
+            "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation { context, images })
     }
@@ -289,6 +307,12 @@ impl Run {
             Step::Waiting => anyhow::bail!("missing operation"),
             Step::Retry(problem) => anyhow::bail!("invalid input: {problem}"),
             Step::Execute(Tool::Guidance { .. }) => Ok(json!("guidance loaded")),
+            Step::Execute(Tool::Browse { offset }) => {
+                ensure!(offset <= e.doc.nodes().len(), "invalid browse offset");
+                let nodes: Vec<_> = e.doc.nodes().values().skip(offset).take(64).collect();
+                let next = offset + nodes.len();
+                Ok(json!({"items":nodes,"next_offset":(next<e.doc.nodes().len()).then_some(next)}))
+            }
             Step::Execute(Tool::Inspect { ids }) => {
                 ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
                 let items = ids
