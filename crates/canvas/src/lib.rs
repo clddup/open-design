@@ -21,6 +21,7 @@ struct Gesture {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
+    Background,
     Pan,
     Move,
     Marquee,
@@ -30,9 +31,6 @@ enum Kind {
 impl Canvas {
     pub fn begin(&mut self, scene: &Scene, at: Point, extend: bool, can_edit: bool) {
         let world = self.view.world(at);
-        if !self.hand {
-            self.region = None;
-        }
         let kind = if self.pointing {
             self.selected.clear();
             Kind::Region
@@ -52,9 +50,19 @@ impl Canvas {
         } else if extend {
             Kind::Marquee
         } else {
-            self.selected.clear();
-            Kind::Pan
+            Kind::Background
         };
+        if !matches!(kind, Kind::Pan | Kind::Background) {
+            self.region = None;
+        }
+        self.start(kind, at);
+    }
+
+    pub fn begin_pan(&mut self, at: Point) {
+        self.start(Kind::Pan, at);
+    }
+
+    fn start(&mut self, kind: Kind, at: Point) {
         self.gesture = Some(Gesture {
             kind,
             start: at,
@@ -74,6 +82,9 @@ impl Canvas {
                 let (dx, dy) =
                     scene.snap(&self.selected[0], (g.offset.0 / z, g.offset.1 / z), 4. / z);
                 g.offset = (dx * z, dy * z);
+            }
+            if g.kind == Kind::Background && g.offset.0.hypot(g.offset.1) >= 3. {
+                g.kind = Kind::Pan;
             }
             if g.kind == Kind::Pan {
                 self.view.x = g.origin.0 + g.offset.0;
@@ -109,6 +120,13 @@ impl Canvas {
     pub fn finish(&mut self, scene: &Scene) -> Option<Point> {
         let delta = self.delta();
         if self
+            .gesture
+            .as_ref()
+            .is_some_and(|g| g.kind == Kind::Background)
+        {
+            self.selected.clear();
+            self.region = None;
+        } else if self
             .gesture
             .as_ref()
             .is_some_and(|g| g.kind == Kind::Region)

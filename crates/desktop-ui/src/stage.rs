@@ -169,31 +169,25 @@ impl Workbench {
     }
 
     fn interact(&mut self, ui: &mut Ui<'_>, r: &cpui::Response) {
-        let bounds = r.rect();
         if self.navigate(ui, r) {
             return;
         }
         if ui.input().cancel || r.focused() && ui.take_key(Key::Escape) {
-            self.clear_focus();
-            self.cancel_movement(ui);
+            if self.canvas.panning() {
+                self.canvas.finish(&self.state.scene);
+            } else {
+                self.clear_focus();
+                self.cancel_movement(ui);
+            }
             return;
         }
         if self.stage.movement.released.is_some() {
             return;
         }
-        let scene = &self.state.scene;
-        if let Some((x, y)) = ui.pointer() {
-            let at = (x - bounds.x, y - bounds.y);
-            if ui.input().pressed && r.pressed() && !self.canvas.dragging() {
-                self.canvas
-                    .begin(scene, at, ui.input().shift, self.state.preview.is_none());
-            }
-            if self.canvas.dragging() {
-                self.canvas.drag(scene, at);
-            }
-        }
+        self.track_drag(ui, r);
+        let panning = self.canvas.panning();
         if r.released()
-            && let Some((x, y)) = self.canvas.finish(scene)
+            && let Some((x, y)) = self.canvas.finish(&self.state.scene)
         {
             self.stage.movement.released = Some((x, y));
             self.change(ui, Action::Move(x, y));
@@ -201,7 +195,7 @@ impl Workbench {
         }
         self.update_movement(ui);
         if r.double_clicked()
-            && !self.canvas.hand
+            && !panning
             && self.state.preview.is_none()
             && let [id] = self.canvas.selected.as_slice()
             && let Some(value) = self.state.scene.text(id)
@@ -212,6 +206,25 @@ impl Workbench {
         }
         if r.focused() && self.state.preview.is_none() {
             self.shortcuts(ui);
+        }
+    }
+
+    fn track_drag(&mut self, ui: &Ui<'_>, r: &cpui::Response) {
+        let bounds = r.rect();
+        let scene = &self.state.scene;
+        if let Some((x, y)) = ui.pointer() {
+            let at = (x - bounds.x, y - bounds.y);
+            if ui.input().pressed && r.pressed() && !self.canvas.dragging() {
+                if self.stage.navigation.space {
+                    self.canvas.begin_pan(at);
+                } else {
+                    self.canvas
+                        .begin(scene, at, ui.input().shift, self.state.preview.is_none());
+                }
+            }
+            if self.canvas.dragging() {
+                self.canvas.drag(scene, at);
+            }
         }
     }
 
@@ -282,7 +295,7 @@ impl Workbench {
             .icon(Icon::Move)
             .small()
             .icon_only()
-            .tooltip("抓手")
+            .tooltip("抓手 · 按住空格拖动")
             .clicked()
         {
             self.canvas.pointing = false;
