@@ -105,8 +105,8 @@ impl App for Workbench {
             self.open_settings(ui);
         }
         if let Some(mut settings) = self.panels.settings.take() {
-            self.stage.display = None;
             self.stage.invalidate();
+            self.stage.display = None;
             if settings.show(ui, self) {
                 self.panels.settings = Some(settings);
             } else {

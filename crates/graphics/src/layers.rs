@@ -1,12 +1,15 @@
 //! Cache only immutable artboard recordings. Scope-limited reads never borrow the editor cache.
+mod motion;
 use super::*;
 use design_core::BoardKey;
+pub use motion::MotionCache;
 
 pub(super) struct Layer {
     id: String,
     key: BoardKey,
     bounds: Rect,
     picture: Picture,
+    cacheable: bool,
     hits: Vec<Arc<Hit>>,
     overflow: Vec<String>,
 }
@@ -46,7 +49,7 @@ impl Scene {
             if let Some(layer) = cached.get(&n.id).filter(|l| l.key == key) {
                 layers.push(Arc::clone(layer));
             } else {
-                let layer = resources.record(doc, &n.id, key, &mut load)?;
+                let layer = resources.record(doc, n, key, &mut load)?;
                 layers.push(Arc::new(layer));
             }
         }
@@ -121,11 +124,11 @@ impl Resources {
     fn record(
         &mut self,
         doc: &Document,
-        id: &str,
+        root: &Node,
         key: BoardKey,
         load: &mut impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Layer> {
-        let children = self.children(doc, id, load)?;
+        let children = self.children(doc, &root.id, load)?;
         let bounds = scene_bounds(&children);
         let fonts = self.fonts.get_or_insert_with(|| {
             let mut fonts = FontCollection::new();
@@ -148,7 +151,11 @@ impl Resources {
             .finish_recording_as_picture(None)
             .context("record board")?;
         Ok(Layer {
-            id: id.into(),
+            id: root.id.clone(),
+            cacheable: matches!(root.content, Content::Artboard)
+                && root.fill.len() == 7
+                && root.radius == 0.
+                && root.appearance == design_core::Appearance::default(),
             key,
             bounds,
             picture,

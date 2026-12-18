@@ -274,3 +274,60 @@ fn overlapping_artboards_can_be_compared_without_color_bleed() -> Result<()> {
     assert_eq!(pixels.get_color((448, 32)), Color::from_rgb(29, 30, 33));
     Ok(())
 }
+
+fn dense(background: &str) -> Result<Scene> {
+    let mut nodes = vec![Node {
+        fill: background.into(),
+        ..board()
+    }];
+    nodes.extend((0..512).map(|i| Node {
+        id: format!("cell{i}"),
+        width: 4.,
+        height: 4.,
+        x: (i % 32) as f32 * 8.,
+        y: (i / 32) as f32 * 8.,
+        ..child(Content::Rectangle)
+    }));
+    scene(nodes)
+}
+
+#[test]
+fn viewport_cache_respects_identity_scale_and_memory_limit() -> Result<()> {
+    let red = dense("#ff0000")?;
+    let blue = dense("#0000ff")?;
+    let mut cache = MotionCache::default();
+    let mut surface = surfaces::raster_n32_premul((800, 600)).context("cache surface")?;
+    let c = surface.canvas();
+    let sample = |s: &Scene, zoom: f32, cache: &mut MotionCache| -> Result<Color> {
+        s.paint(
+            c,
+            View { x: 2., y: 3., zoom },
+            Overlay::default(),
+            false,
+            Some(cache),
+        );
+        Ok(c.peek_pixels()
+            .context("pixels")?
+            .get_color(((350. * zoom) as i32, 50)))
+    };
+    assert_eq!(sample(&red, 0.5, &mut cache)?, Color::RED);
+    assert_eq!(sample(&red, 1., &mut cache)?, Color::RED);
+    assert_eq!(cache.reuses(), 1);
+    assert_eq!(cache.texture_pixels(), 400 * 300);
+    assert_eq!(sample(&blue, 1., &mut cache)?, Color::BLUE);
+    assert_eq!(sample(&blue, 1.5, &mut cache)?, Color::BLUE);
+    assert_eq!(cache.reuses(), 1);
+    assert_eq!(cache.texture_pixels(), 800 * 600);
+    blue.paint(
+        c,
+        View {
+            zoom: 12.,
+            ..Default::default()
+        },
+        Overlay::default(),
+        false,
+        Some(&mut cache),
+    );
+    assert_eq!(cache.texture_pixels(), 0);
+    Ok(())
+}

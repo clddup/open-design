@@ -1,6 +1,7 @@
 use super::*;
 use cpui::{Key, Sizing};
-use graphics::{Area, Display, View};
+use graphics::{Area, Display, MotionCache, Overlay, View};
+use std::time::{Duration, Instant};
 
 #[derive(PartialEq)]
 struct Frame {
@@ -10,10 +11,13 @@ struct Frame {
     preview: Option<u64>,
     design: String,
     dark: bool,
+    moving: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Stage {
+    cache: MotionCache,
+    changed_at: Option<Instant>,
     pub(super) display: Option<Display>,
     frame: Option<Frame>,
     saved: Option<View>,
@@ -23,6 +27,27 @@ pub(super) struct Stage {
 impl Stage {
     pub(super) fn invalidate(&mut self) {
         self.frame = None;
+        self.cache = MotionCache::default();
+        self.changed_at = None;
+    }
+
+    fn moving(&mut self, ui: &mut Ui<'_>, view: View) -> bool {
+        if self
+            .frame
+            .as_ref()
+            .is_some_and(|last| last.state.view != view)
+        {
+            self.changed_at = Some(Instant::now());
+        }
+        if let Some(changed_at) = self.changed_at {
+            let delay = Duration::from_millis(140).saturating_sub(changed_at.elapsed());
+            if !delay.is_zero() {
+                ui.request_repaint_after(delay);
+                return true;
+            }
+            self.changed_at = None;
+        }
+        false
     }
 
     pub(super) fn init(&mut self, ui: &Ui<'_>) -> Result<()> {
@@ -74,7 +99,7 @@ impl Workbench {
         });
     }
 
-    fn present(&mut self, ui: &Ui<'_>, area: Area) -> Result<()> {
+    fn present(&mut self, ui: &mut Ui<'_>, area: Area) -> Result<()> {
         let s = &mut self.stage;
         let frame = Frame {
             area,
@@ -83,6 +108,7 @@ impl Workbench {
             preview: self.state.preview,
             design: self.state.current.design.clone(),
             dark: ui.theme().is_dark(),
+            moving: s.moving(ui, self.canvas.view),
         };
         if s.frame.as_ref() == Some(&frame) {
             return Ok(());
@@ -94,10 +120,13 @@ impl Workbench {
                 self.state.scene.paint(
                     c,
                     canvas.view,
-                    &canvas.selected,
-                    canvas.marquee(),
-                    canvas.delta(),
+                    Overlay {
+                        selected: &canvas.selected,
+                        marquee: canvas.marquee(),
+                        delta: canvas.delta(),
+                    },
                     frame.dark,
+                    frame.moving.then_some(&mut s.cache),
                 )
             })?;
         }

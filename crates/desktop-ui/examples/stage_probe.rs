@@ -2,7 +2,7 @@
 use anyhow::Result;
 use cpui::{App, Options, Sizing, Ui};
 use design_core::{Appearance, Content, Document, Edit, Node, Shadow};
-use graphics::{Area, Display, Scene, View};
+use graphics::{Area, Display, MotionCache, Overlay, Scene, View};
 use std::time::Instant;
 
 fn board() -> Node {
@@ -81,6 +81,7 @@ fn make_scene() -> Result<Scene> {
 
 struct Probe {
     scene: Scene,
+    cache: Option<MotionCache>,
     display: Option<Display>,
     previous: Option<Instant>,
     intervals: Vec<f64>,
@@ -114,7 +115,8 @@ impl Probe {
         let start = Instant::now();
         if let Some(display) = &mut self.display {
             display.present(area, |c| {
-                self.scene.paint(c, view, &[], None, (0., 0.), false)
+                self.scene
+                    .paint(c, view, Overlay::default(), false, self.cache.as_mut())
             })?;
         }
         let submit = start.elapsed().as_secs_f64() * 1000.;
@@ -156,6 +158,13 @@ impl App for Probe {
                 p95(&mut self.intervals),
                 p95(&mut self.submissions)
             );
+            if let Some(cache) = &self.cache {
+                println!(
+                    "reused={} texture_pixels={}",
+                    cache.reuses(),
+                    cache.texture_pixels()
+                );
+            }
             ui.quit();
         } else {
             ui.request_repaint();
@@ -172,6 +181,7 @@ fn main() -> Result<()> {
     let scene = make_scene()?;
     let probe = Probe {
         scene,
+        cache: (!std::env::args().any(|arg| arg == "--vector")).then(MotionCache::default),
         display: None,
         previous: None,
         warmup: 0,

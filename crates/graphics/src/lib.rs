@@ -1,5 +1,6 @@
 mod geometry;
 mod layers;
+pub use layers::MotionCache;
 use std::sync::Arc;
 mod spatial;
 use geometry::Hit;
@@ -62,6 +63,13 @@ impl View {
     }
 }
 
+#[derive(Default)]
+pub struct Overlay<'a> {
+    pub selected: &'a [String],
+    pub marquee: Option<[(f32, f32); 2]>,
+    pub delta: (f32, f32),
+}
+
 pub struct Scene {
     layers: Vec<Arc<layers::Layer>>,
     bounds: Rect,
@@ -118,11 +126,15 @@ impl Scene {
         &self,
         c: &Canvas,
         view: View,
-        selected: &[String],
-        marquee: Option<[(f32, f32); 2]>,
-        delta: (f32, f32),
+        overlay: Overlay<'_>,
         dark: bool,
+        moving: Option<&mut MotionCache>,
     ) {
+        let Overlay {
+            selected,
+            marquee,
+            delta,
+        } = overlay;
         c.clear(if dark {
             Color::from_rgb(30, 31, 34)
         } else {
@@ -131,7 +143,11 @@ impl Scene {
         c.save();
         c.translate((view.x, view.y));
         c.scale((view.zoom, view.zoom));
-        self.draw_layers(c);
+        if let Some(cache) = moving {
+            cache.draw(self, c);
+        } else {
+            self.draw_layers(c);
+        }
         let mut p = Paint::default();
         p.set_color(Color::from_rgb(36, 120, 255))
             .set_style(skia_safe::paint::Style::Stroke)
