@@ -163,3 +163,33 @@ fn board_change_hints_include_indirect_layout_and_style_dependents() -> Result<(
     assert!(shifted.contains("primary/label"));
     Ok(())
 }
+
+#[test]
+fn preview_reuses_exact_projection_but_never_bypasses_scope_or_failure_rollback() -> Result<()> {
+    let mut doc = example()?;
+    let original = serde_json::to_vec(&doc)?;
+    let mut node = doc.nodes()["primary"].clone();
+    node.height += 12.;
+    let edit = change(node);
+    let board = |doc: &Document| doc.boards().find(|(n, _)| n.id == "screen").unwrap().1;
+    doc.preview(1, edit.clone(), |_| Ok(()))?;
+    assert_eq!(original, serde_json::to_vec(&doc)?);
+    assert!(
+        doc.commit_scoped(1, &edit, Some(&["primary".into()]), |_| Ok(()))
+            .is_err()
+    );
+    assert!(!doc.has_preview(&edit));
+    assert_eq!(original, serde_json::to_vec(&doc)?);
+    assert!(
+        doc.preview::<()>(1, edit.clone(), |_| anyhow::bail!("render failure"))
+            .is_err()
+    );
+    assert!(!doc.has_preview(&edit));
+    assert_eq!(original, serde_json::to_vec(&doc)?);
+    let key = doc.preview(1, edit.clone(), |d| Ok(board(d)))?;
+    assert!(key != board(&doc));
+    doc.apply(1, &edit)?;
+    assert!(key == board(&doc));
+    assert!(!doc.has_preview(&edit));
+    Ok(())
+}

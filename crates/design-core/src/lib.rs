@@ -3,6 +3,7 @@ mod appearance;
 mod components;
 mod layout;
 mod projection;
+mod transaction;
 pub use components::*;
 pub use layout::*;
 pub use projection::BoardKey;
@@ -119,6 +120,8 @@ pub struct Document {
     nodes: BTreeMap<String, Node>,
     #[serde(skip)]
     projection: projection::Projection,
+    #[serde(skip)]
+    preview: Option<(Edit, projection::Projection)>,
 }
 
 impl Node {
@@ -210,6 +213,7 @@ impl Document {
             revision,
             nodes,
             projection,
+            preview: None,
         })
     }
 
@@ -291,65 +295,6 @@ impl Document {
             }
         }
         Ok(())
-    }
-
-    pub fn apply(&mut self, base: u64, edit: &Edit) -> Result<Edit> {
-        self.commit(base, edit, |_| Ok(())).map(|(undo, ())| undo)
-    }
-
-    /// The candidate is private to this call. Publish its projection only after durability succeeds.
-    pub fn commit<T>(
-        &mut self,
-        base: u64,
-        edit: &Edit,
-        persist: impl FnOnce(&Self) -> Result<T>,
-    ) -> Result<(Edit, T)> {
-        self.commit_scoped(base, edit, None, persist)
-    }
-
-    pub fn commit_scoped<T>(
-        &mut self,
-        base: u64,
-        edit: &Edit,
-        selection: Option<&[String]>,
-        persist: impl FnOnce(&Self) -> Result<T>,
-    ) -> Result<(Edit, T)> {
-        let inverse = self.inverse(base, edit)?;
-        let scope = selection
-            .map(|ids| projection::allowed_ids(self, ids, edit))
-            .transpose()?;
-        let next = base
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("revision overflow"))?;
-        self.patch(edit);
-        self.revision = next;
-        let old = std::mem::take(&mut self.projection);
-        let result =
-            projection::Projection::build(&self.nodes, Some((&old, edit))).and_then(|next| {
-                if let Some(scope) = &scope {
-                    next.check_scope(&old, scope)?;
-                }
-                self.projection = next;
-                persist(self)
-            });
-        match result {
-            Ok(output) => Ok((inverse, output)),
-            Err(error) => {
-                self.projection = old;
-                self.patch(&inverse);
-                self.revision = base;
-                Err(error)
-            }
-        }
-    }
-
-    fn patch(&mut self, edit: &Edit) {
-        for id in &edit.remove {
-            self.nodes.remove(id);
-        }
-        for node in &edit.put {
-            self.nodes.insert(node.id.clone(), node.clone());
-        }
     }
 
     pub fn subtree(&self, id: &str) -> BTreeSet<String> {
