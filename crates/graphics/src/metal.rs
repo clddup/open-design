@@ -2,7 +2,7 @@ use super::Area;
 use anyhow::{Context, Result, bail};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::ProtocolObject};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSView, NSWindowOcclusionState};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_metal::{
     MTLCommandBuffer, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
@@ -16,16 +16,22 @@ use skia_safe::{
 };
 use std::{ptr::NonNull, sync::mpsc};
 
+struct Timing {
+    index: usize,
+    count: usize,
+    events: mpsc::Sender<(usize, f64)>,
+}
+
 pub struct Display {
     context: gpu::DirectContext,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     layer: Retained<CAMetalLayer>,
     area: Option<Area>,
-    observer: Option<(usize, mpsc::Sender<(usize, f64)>)>,
+    observer: Option<Timing>,
 }
 
 impl Display {
-    pub fn new(window: &impl HasWindowHandle) -> Result<Self> {
+    fn view(window: &impl HasWindowHandle) -> Result<&NSView> {
         let RawWindowHandle::AppKit(native) = window
             .window_handle()
             .map_err(|e| anyhow::anyhow!("window: {e}"))?
@@ -34,7 +40,18 @@ impl Display {
             bail!("expected NSView")
         };
         // CPUI invokes us synchronously on the AppKit thread with a live winit window.
-        let view = unsafe { native.ns_view.cast::<NSView>().as_ref() };
+        Ok(unsafe { native.ns_view.cast::<NSView>().as_ref() })
+    }
+
+    pub fn visible(window: &impl HasWindowHandle) -> Result<bool> {
+        let view = Self::view(window)?;
+        Ok(view
+            .window()
+            .is_some_and(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible)))
+    }
+
+    pub fn new(window: &impl HasWindowHandle) -> Result<Self> {
+        let view = Self::view(window)?;
         let device = MTLCreateSystemDefaultDevice().context("Metal unavailable")?;
         let queue = device.newCommandQueue().context("Metal queue")?;
         // Skia retains these Objective-C objects; the queue also stays alive through submission.
@@ -87,17 +104,23 @@ impl Display {
     }
 
     /// Optional hardware probe. Metal reports zero for a frame skipped by the compositor.
-    pub fn presentation_times(&mut self) -> mpsc::Receiver<(usize, f64)> {
+    pub fn presentation_times(&mut self, count: usize) -> mpsc::Receiver<(usize, f64)> {
         let (tx, rx) = mpsc::channel();
-        self.observer = Some((0, tx));
+        self.observer = Some(Timing {
+            index: 0,
+            count,
+            events: tx,
+        });
         rx
     }
 
     fn observe(&mut self, drawable: &ProtocolObject<dyn MTLDrawable>) {
-        if let Some((index, tx)) = &mut self.observer {
-            let frame = *index;
-            *index += 1;
-            let tx = tx.clone();
+        if let Some(timing) = &mut self.observer
+            && timing.index < timing.count
+        {
+            let frame = timing.index;
+            timing.index += 1;
+            let tx = timing.events.clone();
             let handler = RcBlock::new(move |item: NonNull<ProtocolObject<dyn MTLDrawable>>| {
                 // Metal keeps the drawable alive for the duration of its presented handler.
                 let time = unsafe { item.as_ref() }.presentedTime();

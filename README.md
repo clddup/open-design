@@ -38,7 +38,9 @@ cargo test --workspace --locked
 cargo run --release --locked -p desktop-ui --example stage_probe
 ```
 
-最后一项必须在解锁且有 GPU 的桌面执行。固定窗口、缩放和设备，预热 30 帧后记录 300 次帧间隔与提交耗时，60 秒超时视作未通过。提交耗时不是实际显示耗时。离屏工作台测试不包括 GPU 叠层；通过 `OD_LAYOUT_CAPTURES` 指定已有目录可保存布局测试截图。
+最后一项会打开万节点测试窗口，请在有 GPU 的桌面保持窗口可见。默认预热 30 帧，采集 300 个间隔，限时 60 秒。命令末尾加 `-- --long --live-edits` 可采集 3,000 个间隔（限时 240 秒），后台每次等待 200 ms 后修改一个对象；加 `--vector` 可关闭移动纹理缓存做对照。这只测画布路径，不含磁盘或模型延迟。Skia 缓存峰值不代表全部显存。
+
+应用帧间隔 P95 目标为 16.7 ms，提交耗时不是显示耗时。macOS 另按 Metal 实际显示时间计算 P95，遮挡、未显示、回调缺失或超预算时不通过；Windows 目前只测应用侧。离屏工作台测试不包括 GPU 叠层；通过 `OD_LAYOUT_CAPTURES` 指定已有目录可保存布局测试截图。
 
 - macOS：执行 `packaging/macos.sh`，在 `target/packaging` 下生成本机架构的临时签名 DMG，仅供本机测试，未公证。退出旧版本后替换应用即可升级；移除应用不会删除本地工作区。
 - Windows x64：安装 Python 3 和 Inno Setup 6 后，在 PowerShell 执行 `./packaging/windows.ps1`。目标是当前用户安装，卸载保留工作区。尚需 Windows 实机验证。

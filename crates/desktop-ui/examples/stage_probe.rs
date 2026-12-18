@@ -3,7 +3,11 @@ use anyhow::Result;
 use cpui::{App, Options, Sizing, Ui};
 use design_core::{Appearance, Content, Document, Edit, Node, Shadow};
 use graphics::{Area, Display, MotionCache, Overlay, Scene, View};
-use std::sync::{Arc, mpsc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::{Duration, Instant};
 
 const WARMUP: usize = 30;
@@ -127,6 +131,9 @@ struct Probe {
     edits: Option<mpsc::Receiver<Result<Arc<Scene>>>>,
     applied: usize,
     samples: usize,
+    status: Arc<AtomicBool>,
+    #[cfg(target_os = "macos")]
+    occluded: usize,
     drained: usize,
     gpu_peak: usize,
     #[cfg(target_os = "macos")]
@@ -154,20 +161,7 @@ impl Probe {
             height: rect.h,
             scale: ui.scale_factor(),
         };
-        if self.display.is_none() {
-            self.display = Some(Display::new(ui)?);
-            #[cfg(target_os = "macos")]
-            {
-                self.output = self.display.as_mut().map(Display::presentation_times);
-            }
-            println!("gpu viewport {area:?}");
-        }
-        if let Some(rx) = &self.edits
-            && let Ok(change) = rx.try_recv()
-        {
-            self.scene = change?;
-            self.applied += 1;
-        }
+        self.prepare(ui, area)?;
         let phase = (self.intervals.len() + self.warmup) as f32 / 30.;
         let view = View {
             zoom: 0.52 + phase.cos() * 0.18,
@@ -184,6 +178,31 @@ impl Probe {
         }
         let submit = start.elapsed().as_secs_f64() * 1000.;
         self.record_interval(start, submit);
+        Ok(())
+    }
+
+    fn prepare(&mut self, ui: &Ui<'_>, area: Area) -> Result<()> {
+        if self.display.is_none() {
+            self.display = Some(Display::new(ui)?);
+            #[cfg(target_os = "macos")]
+            {
+                self.output = self
+                    .display
+                    .as_mut()
+                    .map(|d| d.presentation_times(self.samples + WARMUP + 1));
+            }
+            println!("gpu viewport {area:?}");
+        }
+        if let Some(rx) = &self.edits
+            && let Ok(change) = rx.try_recv()
+        {
+            self.scene = change?;
+            self.applied += 1;
+        }
+        #[cfg(target_os = "macos")]
+        if self.warmup == WARMUP && self.intervals.len() < self.samples && !Display::visible(ui)? {
+            self.occluded += 1;
+        }
         Ok(())
     }
 
@@ -217,13 +236,14 @@ impl Probe {
                 .extend(rx.try_iter().filter(|(i, _)| *i <= self.samples + WARMUP));
         }
         let complete = self.presented.len() == self.samples + WARMUP + 1;
-        if !complete
+        !complete
             && self
                 .previous
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
-        {
-            return true;
-        }
+    }
+
+    fn presentation_report(&mut self) -> bool {
+        println!("occluded={}", self.occluded);
         println!(
             "callbacks_missing={} skipped={}",
             self.samples + WARMUP + 1 - self.presented.len(),
@@ -245,15 +265,16 @@ impl Probe {
             visible.len(),
             self.samples - visible.len()
         );
-        if !visible.is_empty() {
-            println!(
-                "presented_p95_ms={:.3} presented_p99_ms={:.3} max_ms={:.3}",
-                percentile(&mut visible, 95),
-                percentile(&mut visible, 99),
-                percentile(&mut visible, 100)
-            );
+        if visible.is_empty() {
+            return false;
         }
-        false
+        let p95 = percentile(&mut visible, 95);
+        println!(
+            "presented_p95_ms={p95:.3} presented_p99_ms={:.3} max_ms={:.3}",
+            percentile(&mut visible, 99),
+            percentile(&mut visible, 100)
+        );
+        self.occluded == 0 && visible.len() == self.samples && p95 <= 16.7
     }
 }
 
@@ -265,7 +286,8 @@ impl App for Probe {
                 ui.request_repaint_after(Duration::from_millis(8));
                 return;
             }
-            self.report();
+            let ok = self.report();
+            self.status.store(ok, Ordering::Relaxed);
             ui.quit();
             return;
         }
@@ -286,10 +308,10 @@ impl App for Probe {
 }
 
 impl Probe {
-    fn report(&mut self) {
+    fn report(&mut self) -> bool {
+        let p95 = percentile(&mut self.intervals, 95);
         println!(
-            "interval_p95_ms={:.3} submit_p95_ms={:.3} n={}",
-            percentile(&mut self.intervals, 95),
+            "interval_p95_ms={p95:.3} submit_p95_ms={:.3} n={}",
             percentile(&mut self.submissions, 95),
             self.samples
         );
@@ -305,6 +327,16 @@ impl Probe {
                 cache.texture_pixels()
             );
         }
+        let ok = p95 <= 16.7 && (self.edits.is_none() || self.applied > 0);
+        #[cfg(target_os = "macos")]
+        {
+            self.presentation_report() && ok
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            println!("Actual presentation timestamps are not available in this probe.");
+            ok
+        }
     }
 }
 
@@ -317,7 +349,11 @@ fn main() -> Result<()> {
     let (doc, scene) = make_scene()?;
     let long = std::env::args().any(|arg| arg == "--long");
     let live = std::env::args().any(|arg| arg == "--live-edits");
+    let status = Arc::new(AtomicBool::new(false));
     let probe = Probe {
+        status: status.clone(),
+        #[cfg(target_os = "macos")]
+        occluded: 0,
         drained: 0,
         samples: if long { 3000 } else { 300 },
         edits: live.then(|| edit_stream(doc, scene.clone())),
@@ -346,5 +382,10 @@ fn main() -> Result<()> {
         Options::new("OpenDesign · GPU probe").size(1420, 900),
         probe,
     )
-    .map_err(|e| anyhow::anyhow!("{e}"))
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    anyhow::ensure!(
+        status.load(Ordering::Relaxed),
+        "incomplete or out-of-budget viewport measurements"
+    );
+    Ok(())
 }
