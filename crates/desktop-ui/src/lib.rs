@@ -12,8 +12,19 @@ use canvas::Canvas;
 use cpui::{App, Options, Ui};
 use stage::Stage;
 
-pub fn run() -> Result<()> {
-    let app = workbench(Host::open(&storage::home()?)?)?;
+pub fn run(path: Option<std::path::PathBuf>) -> Result<()> {
+    let mut host = Host::open(&storage::home()?)?;
+    let mut notice = String::new();
+    if let Some(path) = path
+        && path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("opendesign"))
+        && let Err(error) = host.handle(Command::Import(path))
+    {
+        notice = format!("无法打开作品：{error:#}");
+    }
+    let mut app = workbench(host)?;
+    app.notice = notice;
     let options = Options::new("OpenDesign")
         .size(1420, 900)
         .min_size(750, 500);
