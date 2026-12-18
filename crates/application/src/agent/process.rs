@@ -155,7 +155,7 @@ impl Process {
         if let Some(ticket) = obs.review.take() {
             let prompt = Prompt {
                 model: &self.model,
-                instructions: include_str!("../../../../skills/review.md"),
+                instructions: &ticket.instructions(),
                 context: &obs.context,
                 images: &obs.images,
             };

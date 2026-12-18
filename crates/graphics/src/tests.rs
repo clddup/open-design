@@ -1,4 +1,5 @@
 use super::*;
+mod proof;
 mod snapping;
 use design_core::{Appearance, Edit, Span, Typography};
 

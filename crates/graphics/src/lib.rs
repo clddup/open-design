@@ -2,7 +2,7 @@ mod geometry;
 mod icons;
 pub use icons::icon_path;
 mod layers;
-pub use layers::MotionCache;
+pub use layers::{LOGO_SIZES, MotionCache};
 use std::sync::Arc;
 mod spatial;
 use geometry::Hit;

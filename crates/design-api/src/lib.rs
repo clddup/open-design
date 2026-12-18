@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use tools::*;
 
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Domain {
     Web,
@@ -28,7 +28,12 @@ pub enum Tool {
     /// Browse a page of up to 64 nodes by stable ID order. Use next_offset to continue.
     Browse { offset: usize },
     /// Request an independent visual critique of 1-4 visible boards or objects at the observed revision.
-    Review { ids: Vec<String> },
+    Review {
+        ids: Vec<String>,
+        /// Choose the applicable design discipline. For logo, include the mark ID for a small-size proof.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain: Option<Domain>,
+    },
     /// Load focused creative guidance if useful. This does not change the design.
     Guidance { domain: Domain },
     /// Commit one atomic batch. For moves or resizes use e.g. {"changes":[{"id":"existing-id","width":160}]}. For other edits use changes.put with complete nodes or changes.remove with IDs.

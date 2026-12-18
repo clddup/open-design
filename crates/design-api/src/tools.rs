@@ -200,6 +200,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn review_accepts_an_optional_design_domain() {
+        let args = json!({"ids":["mark"]});
+        let legacy = Tool::parse("review", args.clone()).unwrap();
+        assert_eq!(serde_json::to_value(legacy).unwrap()["review"], args);
+        let spec = &TOOLS
+            .iter()
+            .find(|t| t.name == "review")
+            .unwrap()
+            .parameters;
+        assert_eq!(spec["required"], json!(["ids"]));
+        let domain = &spec["properties"]["domain"];
+        for name in ["web", "mobile", "logo", "poster"] {
+            let args = json!({"ids":["mark"],"domain":name});
+            let tool = Tool::parse("review", args.clone()).unwrap();
+            assert_eq!(serde_json::to_value(tool).unwrap()["review"], args);
+            assert!(domain.to_string().contains(&format!("\"{name}\"")));
+        }
+        let error = Tool::parse("review", json!({"ids":["mark"],"domain":"unknown"})).unwrap_err();
+        assert_eq!(error.path, "review.domain");
+    }
+
+    #[test]
     fn geometry_adjustment_schema_and_diagnostics_follow_array_items() {
         let edit = &TOOLS.iter().find(|t| t.name == "edit").unwrap().parameters;
         let list = &edit["properties"]["changes"]["anyOf"][1];

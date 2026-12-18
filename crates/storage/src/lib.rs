@@ -34,12 +34,20 @@ pub struct Conversation {
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct ReviewScope {
+    pub domain: String,
+    pub targets: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Message {
     pub role: String,
     pub body: String,
     pub revision: Option<u64>,
     #[serde(skip)]
     pub references: Vec<Attachment>,
+    #[serde(skip)]
+    pub review_scope: Option<ReviewScope>,
 }
 
 pub fn home() -> Result<PathBuf> {
@@ -172,11 +180,18 @@ impl Store {
         let mut rows = stmt.query(params![id, cursor])?;
         let mut references = Vec::new();
         while let Some(row) = rows.next()? {
-            let role: String = row.get(0)?;
-            let body: String = row.get(1)?;
+            let mut role: String = row.get(0)?;
+            let mut body: String = row.get(1)?;
             if role == "references" {
                 references = serde_json::from_str(&body)?;
                 continue;
+            }
+            let mut review_scope = None;
+            if role == "scoped_review_v1" {
+                let (scope, text): (ReviewScope, String) = serde_json::from_str(&body)?;
+                review_scope = Some(scope);
+                body = text;
+                role = "review".into();
             }
             cursor = row.get(3)?;
             messages.push(Message {
@@ -184,6 +199,7 @@ impl Store {
                 body,
                 revision: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
                 references: std::mem::take(&mut references),
+                review_scope,
             });
         }
         Ok((cursor, messages))
@@ -250,12 +266,22 @@ impl Store {
         Ok(())
     }
 
-    pub fn review(&self, id: &str, revision: u64, body: &str) -> Result<()> {
+    pub fn review(
+        &self,
+        id: &str,
+        revision: u64,
+        body: &str,
+        scope: Option<ReviewScope>,
+    ) -> Result<()> {
+        let (role, content) = match scope {
+            Some(scope) => ("scoped_review_v1", serde_json::to_string(&(scope, body))?),
+            None => ("review", body.to_owned()),
+        };
         let changed = self.db.execute(
             "INSERT INTO messages(conversation,role,body,revision)
-             SELECT c.id,'review',?,d.revision FROM conversations c
+             SELECT c.id,?,?,d.revision FROM conversations c
              JOIN designs d ON c.design=d.id WHERE c.id=? AND d.revision=?",
-            params![body, id, i64::try_from(revision)?],
+            params![role, content, id, i64::try_from(revision)?],
         )?;
         ensure!(changed == 1, "stale review: design revision changed");
         Ok(())

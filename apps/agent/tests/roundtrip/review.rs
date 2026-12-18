@@ -13,6 +13,128 @@ fn image(body: &Value, number: usize) -> &str {
 }
 
 #[test]
+fn logo_proof_precedes_user_references_without_replacing_or_reordering_them() {
+    let (mut host, listener, path) = create();
+    let setup = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#aa4400")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![answer("created")]);
+        listener
+    });
+    until(&mut host, |h| !h.running());
+    let listener = setup.join().unwrap();
+    let state = host.snapshot().unwrap();
+    host.handle(Command::Reference(
+        state.current.id,
+        application::Reference::Clipboard(state.scene.png(80).unwrap()),
+    ))
+    .unwrap();
+    host.handle(Command::Send(request(&host, "看一下小尺寸")))
+        .unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, author) = next_request(&listener);
+        let check = tool("review", json!({"ids":["card","card"],"domain":"logo"}));
+        serve(stream, vec![check.clone()]);
+        let (stream, review) = next_request(&listener);
+        serve(stream, vec![answer("检查了小尺寸")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![check]);
+        let (stream, repeated) = next_request(&listener);
+        serve(stream, vec![answer("已复核")]);
+        (author, review, repeated)
+    });
+    until(&mut host, |h| !h.running());
+    let (author, review, repeated) = provider.join().unwrap();
+    drop(host);
+    let snapshot = Host::open(&path).unwrap().snapshot().unwrap();
+    fs::remove_dir_all(path).unwrap();
+    check_proof(&author, &review, &repeated);
+    let scope = snapshot
+        .messages
+        .iter()
+        .find_map(|m| m.review_scope.as_ref())
+        .unwrap();
+    assert_eq!(scope.domain, "logo");
+    assert_eq!(scope.targets, ["card"]);
+    let mut captures = snapshot.messages.iter().filter(|m| m.role == "capture");
+    let files = &captures.next().unwrap().references;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[1].name, "标志缩放对照");
+    assert!(captures.next().is_none());
+}
+
+fn check_proof(author: &Value, review: &Value, repeated: &Value) {
+    assert!(review.get("tools").is_none());
+    assert!(review["messages"][0].to_string().contains("logo_proof"));
+    let ctx = chat_context(review);
+    assert_eq!(ctx["domain"], "logo");
+    assert_eq!(ctx["design_captures"].as_array().unwrap().len(), 1);
+    assert_eq!(ctx["design_captures"][0]["image_number"], 1);
+    assert_eq!(
+        ctx["logo_proof"],
+        json!({"image_number":2,"long_edges_px":[32,64,128]})
+    );
+    assert_eq!(ctx["reference_material"][0]["image_number"], 3);
+    assert!(image(review, 1) == image(author, 1));
+    assert!(image(review, 2).starts_with("data:image/png;base64,iVBOR"));
+    assert!(image(review, 2) != image(review, 1));
+    assert!(image(review, 3) == image(author, 2));
+    assert!(repeated["tools"].is_array());
+    let result = &chat_context(repeated)["last_tool_result"];
+    assert_eq!(result["reused"], true);
+    assert_eq!(result["domain"], "logo");
+    assert_eq!(result["targets"], json!(["card"]));
+}
+
+#[test]
+fn same_revision_and_target_do_not_share_verdicts_across_domains() {
+    compare_reviews(["web", "logo"]);
+    compare_reviews(["mobile", "poster"]);
+}
+
+fn compare_reviews(domains: [&'static str; 2]) {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#997711")]);
+        for domain in domains {
+            let (stream, _) = author_request(&listener);
+            serve(
+                stream,
+                vec![tool("review", json!({"ids":["card"],"domain":domain}))],
+            );
+            let (stream, review) = next_request(&listener);
+            let ctx = chat_context(&review);
+            assert!(review.get("tools").is_none());
+            assert_eq!(ctx["domain"], domain);
+            assert_eq!(ctx["revision"], 1);
+            assert_eq!(ctx.get("logo_proof").is_some(), domain == "logo");
+            let instructions = review["messages"][0].to_string();
+            for (name, focus) in [
+                ("logo", "logo_proof"),
+                ("web", "primary task from navigation"),
+                ("mobile", "spacing between touch targets"),
+                ("poster", "local contrast"),
+            ] {
+                assert_eq!(instructions.contains(focus), domain == name);
+            }
+            serve(stream, vec![answer(domain)]);
+        }
+        let (stream, final_ctx) = author_request(&listener);
+        serve(stream, vec![answer("已比较")]);
+        final_ctx
+    });
+    until(&mut host, |h| !h.running());
+    let ctx = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    assert_eq!(ctx["last_tool_result"]["visual_review"], domains[1]);
+    assert_eq!(ctx["last_tool_result"]["domain"], domains[1]);
+    assert!(ctx["last_tool_result"].get("reused").is_none());
+}
+
+#[test]
 fn review_of_overlapping_boards_uses_the_requested_board_pixels() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {

@@ -94,13 +94,19 @@ fn run(case: Case) -> Result<()> {
         ))?;
     }
     let brief = format!("{} 标题或字标放在独立的文字对象中。", case.brief);
-    let first = turn(&mut host, brief, vec![], &dir.join("first"))?;
+    let first = turn(&mut host, case.name, brief, vec![], &dir.join("first"))?;
     let id = check_objects(&dir.join("first.opendesign"), &case, case.title)?;
     let edit = format!(
         "仅把选中的文字改为「{}」，保持其他对象不变。",
         case.revision
     );
-    let last = turn(&mut host, edit, vec![id.clone()], &dir.join("final"))?;
+    let last = turn(
+        &mut host,
+        case.name,
+        edit,
+        vec![id.clone()],
+        &dir.join("final"),
+    )?;
     let updated = check_objects(&dir.join("final.opendesign"), &case, case.revision)?;
     ensure!(updated == id, "文字节点身份发生变化");
     ensure!(
@@ -132,7 +138,13 @@ fn verify_recovery(mut host: Host, dir: &Path, first: &Snapshot, last: &Snapshot
     Ok(())
 }
 
-fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<Snapshot> {
+fn turn(
+    host: &mut Host,
+    domain: &str,
+    brief: String,
+    ids: Vec<String>,
+    out: &Path,
+) -> Result<Snapshot> {
     let before = host.snapshot()?;
     host.handle(Command::Send(Request {
         conversation: before.current.id,
@@ -144,7 +156,7 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
             base: before.revision,
             ids,
         },
-        text: format!("{brief} 请对最终画板调用独立视觉复核，如有修正请再次复核最终版本。"),
+        text: format!("{brief} 请对最终画板调用独立视觉复核（review 的 domain 设为 {domain}，ids 包含画板 ID），如有修正请再次复核最终版本。"),
     }))?;
     let mut last_event = Instant::now();
     while host.running() {
@@ -164,15 +176,26 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
     }
     ensure!(after.current.last_turn.is_none(), "本轮未正常结束");
     ensure!(after.scene.board_count() == 1, "不是单一作品");
+    check_review(&after, domain, out)?;
     check_text(&after)?;
-    ensure!(
-        after
-            .messages
-            .iter()
-            .any(|m| m.role == "review" && m.revision == Some(after.revision)),
-        "缺少最终版本的独立复核"
-    );
     Ok(after)
+}
+
+fn check_review(after: &Snapshot, domain: &str, out: &Path) -> Result<()> {
+    let board = after.scene.board_id(0).context("缺少画板")?;
+    let scope = after
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| m.role == "review" && m.revision == Some(after.revision))
+        .filter_map(|m| m.review_scope.as_ref())
+        .find(|s| s.domain == domain && s.targets.iter().any(|id| id == board))
+        .context("缺少覆盖最终画板及对应设计类型的独立复核")?;
+    if domain == "logo" {
+        let proof = after.scene.logo_proof(&scope.targets)?;
+        fs::write(out.with_extension("sizes.png"), proof)?;
+    }
+    Ok(())
 }
 
 fn check_text(after: &Snapshot) -> Result<()> {

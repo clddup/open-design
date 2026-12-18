@@ -68,7 +68,7 @@ struct Run {
     summary: bool,
     progress: Progress,
     reviewing: Option<u64>,
-    reviews: HashMap<Vec<String>, Value>,
+    reviews: HashMap<review::Key, Value>,
     reads: inspect::ReadHistory,
     last_error: Option<String>,
     worker: JoinHandle<()>,
@@ -435,7 +435,9 @@ impl Run {
         task: &str,
     ) -> Result<Feedback> {
         match step {
-            Step::Execute(Tool::Review { ids }) => return self.review(e, store, ids),
+            Step::Execute(Tool::Review { ids, domain }) => {
+                return self.review(e, store, ids, domain);
+            }
             Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
             Step::Start => Ok(Value::Null),
             Step::Recover(limit, previous) => return Ok(Feedback::Recovery(limit, previous)),

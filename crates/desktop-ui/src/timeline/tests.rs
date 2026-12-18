@@ -281,6 +281,7 @@ fn message(role: &str, body: &str) -> Message {
         role: role.into(),
         body: body.into(),
         revision: None,
+        review_scope: None,
         references: vec![],
     }
 }

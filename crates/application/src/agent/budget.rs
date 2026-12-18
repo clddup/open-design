@@ -25,7 +25,7 @@ impl Read {
     pub fn key(step: &Step) -> Option<Self> {
         match step {
             Step::Execute(Tool::Inspect { ids }) => Some(Self::Inspect(targets(ids))),
-            Step::Execute(Tool::Review { ids }) => Some(Self::Review(targets(ids))),
+            Step::Execute(Tool::Review { ids, .. }) => Some(Self::Review(targets(ids))),
             Step::Execute(Tool::Browse { offset }) => Some(Self::Browse(*offset)),
             _ => None,
         }

@@ -140,22 +140,22 @@ impl Step {
             return None;
         };
         match tool {
-            Tool::Guidance { domain } => Some((
-                "guidance",
-                match domain {
-                    Domain::Web => "Web 界面",
-                    Domain::Mobile => "移动界面",
-                    Domain::Logo => "Logo 与品牌",
-                    Domain::Poster => "海报",
-                }
-                .into(),
-            )),
+            Tool::Guidance { domain } => Some(("guidance", domain_name(*domain).into())),
             Tool::Browse { offset } => Some((
                 "browse",
                 format!("从第 {} 个对象开始", offset.saturating_add(1)),
             )),
             Tool::Inspect { .. } | Tool::Review { .. } | Tool::Edit { .. } => None,
         }
+    }
+}
+
+pub(super) fn domain_name(domain: Domain) -> &'static str {
+    match domain {
+        Domain::Web => "Web 界面",
+        Domain::Mobile => "移动界面",
+        Domain::Logo => "Logo 与品牌",
+        Domain::Poster => "海报",
     }
 }
 

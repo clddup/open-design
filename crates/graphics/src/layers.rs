@@ -1,8 +1,10 @@
 //! Cache only immutable artboard recordings. Scope-limited reads never borrow the editor cache.
 mod motion;
+mod proof;
 use super::*;
 use design_core::BoardKey;
 pub use motion::MotionCache;
+pub use proof::LOGO_SIZES;
 
 pub(super) struct Layer {
     id: String,
@@ -189,8 +191,7 @@ impl Scene {
         self.layers.iter().position(|layer| layer.id == root.id)
     }
 
-    /// Crop in the object's own board, keeping sibling occlusion but not other boards.
-    pub fn object_preview(&self, id: &str, max_edge: u32) -> Result<([f32; 4], Vec<u8>)> {
+    fn review_target(&self, id: &str) -> Result<(Rect, &Picture)> {
         let b = self
             .object(id)
             .context("review target is not visible")?
@@ -198,10 +199,17 @@ impl Scene {
         let area = [b.left, b.top, b.width(), b.height()];
         Self::validate_region(area)?;
         let index = self.board_index(id).context("missing artboard")?;
+        Ok((b, &self.layers[index].picture))
+    }
+
+    /// Crop in the object's own board, keeping sibling occlusion but not other boards.
+    pub fn object_preview(&self, id: &str, max_edge: u32) -> Result<([f32; 4], Vec<u8>)> {
+        let (b, picture) = self.review_target(id)?;
         let png = Self::raster(b, max_edge, |c| {
-            c.draw_picture(&self.layers[index].picture, None, None);
+            c.clip_rect(b, None, false);
+            c.draw_picture(picture, None, None);
         })?;
-        Ok((area, png))
+        Ok(([b.left, b.top, b.width(), b.height()], png))
     }
 
     /// Draw directly from isolated recordings, even when artboards overlap in world space.
