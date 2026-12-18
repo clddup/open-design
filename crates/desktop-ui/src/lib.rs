@@ -1,5 +1,7 @@
 mod bridge;
 mod composer;
+#[cfg(target_os = "macos")]
+mod finder;
 mod panels;
 mod presentation;
 mod references;
@@ -28,6 +30,10 @@ pub fn run(path: Option<std::path::PathBuf>) -> Result<()> {
     }
     let mut app = workbench(host)?;
     app.notice = notice;
+    #[cfg(target_os = "macos")]
+    {
+        app.finder = Some(finder::Finder::install()?);
+    }
     let options = Options::new("OpenDesign")
         .size(1420, 900)
         .min_size(750, 500);
@@ -42,6 +48,8 @@ fn workbench(host: Host) -> Result<Workbench> {
     let (bridge, state) = Bridge::start(host)?;
     let mut app = Workbench {
         bridge,
+        #[cfg(target_os = "macos")]
+        finder: None,
         state,
         stage: Stage::default(),
         presentation: None,
@@ -57,6 +65,8 @@ fn workbench(host: Host) -> Result<Workbench> {
 
 struct Workbench {
     bridge: Bridge,
+    #[cfg(target_os = "macos")]
+    finder: Option<finder::Finder>,
     state: Snapshot,
     stage: Stage,
     presentation: Option<presentation::Presentation>,
@@ -110,6 +120,8 @@ impl Panels {
 impl App for Workbench {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.drain();
+        #[cfg(target_os = "macos")]
+        self.finder_events(ui);
         if self.presentation.is_some() {
             self.present_boards(ui);
             return;

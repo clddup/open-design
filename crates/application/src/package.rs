@@ -83,6 +83,8 @@ fn decode(data: &[u8]) -> Result<(Document, BTreeMap<String, Vec<u8>>)> {
 
 impl Host {
     pub(super) fn import(&mut self, path: &Path) -> Result<()> {
+        // Opening a named pipe can block the host before handle-based checks run.
+        ensure!(path.metadata()?.is_file(), "请选择普通作品文件");
         let data = assets::local(path, MAX_PACKAGE as u64)?;
         let (doc, images) = decode(&data)?;
         Scene::with_assets(&doc, |id| images.get(id).cloned().context("缺少图片"))?;

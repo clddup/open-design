@@ -58,10 +58,13 @@ impl Workbench {
         } else if !exit {
             return;
         }
-        if p.fullscreen {
+        self.exit_presentation(ui);
+    }
+
+    pub(super) fn exit_presentation(&mut self, ui: &mut Ui<'_>) {
+        if self.presentation.take().is_some_and(|p| p.fullscreen) {
             ui.set_fullscreen(false);
         }
-        self.presentation = None;
         self.stage.invalidate();
         ui.request_repaint();
     }

@@ -43,6 +43,20 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleDocumentTypes</key><array><dict>
+  <key>CFBundleTypeName</key><string>OpenDesign Work</string>
+  <key>CFBundleTypeRole</key><string>Viewer</string>
+  <key>LSHandlerRank</key><string>Owner</string>
+  <key>LSItemContentTypes</key><array><string>dev.opendesign.work</string></array>
+</dict></array>
+<key>UTExportedTypeDeclarations</key><array><dict>
+  <key>UTTypeIdentifier</key><string>dev.opendesign.work</string>
+  <key>UTTypeDescription</key><string>OpenDesign Work</string>
+  <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+  <key>UTTypeTagSpecification</key><dict>
+    <key>public.filename-extension</key><array><string>opendesign</string></array>
+  </dict>
+</dict></array>
 </dict></plist>
 PLIST
 plutil -lint "$bundle/Contents/Info.plist"
