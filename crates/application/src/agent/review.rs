@@ -43,7 +43,48 @@ pub(super) struct Ticket {
     domain: Option<Domain>,
 }
 
+fn poster_images(e: &Editor, board: &str) -> Option<Value> {
+    const LIMIT: usize = 12;
+    if !matches!(e.doc.nodes().get(board)?.content, Content::Artboard) {
+        return None;
+    }
+    let mut images = Vec::new();
+    for node in e.doc.rendered(Some(board)) {
+        if matches!(node.content, Content::Image { .. })
+            && let Some(area) = e.scene.focus(std::slice::from_ref(&node.id))
+        {
+            images.push((area[2] * area[3], area, &node.id));
+        }
+    }
+    let truncated = images.len() > LIMIT;
+    if truncated {
+        images.select_nth_unstable_by(LIMIT, |a, b| b.0.total_cmp(&a.0));
+        images.truncate(LIMIT);
+    }
+    images.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let items: Vec<_> = images
+        .into_iter()
+        .map(|(_, area, id)| {
+            json!({"world_xywh":area,"image_metrics":inspect::image_metrics(&e.scene,id)})
+        })
+        .collect();
+    Some(json!({"items":items,"truncated":truncated}))
+}
+
 impl Ticket {
+    fn description(&self, e: &Editor, id: &str, area: [f32; 4], number: usize) -> Value {
+        let mut capture = json!({"id":id,"image_number":number,"world_xywh":area});
+        let (key, sample) = match self.domain {
+            Some(Domain::Mobile) => ("mobile_layout", mobile_layout(e, id, area)),
+            Some(Domain::Poster) => ("poster_images", poster_images(e, id)),
+            _ => return capture,
+        };
+        if let Some(data) = sample {
+            capture[key] = data;
+        }
+        capture
+    }
+
     fn key(&self) -> Key {
         (self.domain, budget::targets(&self.ids))
     }
@@ -108,13 +149,7 @@ impl Run {
         for id in &ticket.ids {
             let (area, png) = e.scene.object_preview(id, 1920)?;
             let number = add(progress::object_name(&e.doc, id), png)?;
-            let mut capture = json!({"id":id,"image_number":number,"world_xywh":area});
-            if ticket.domain == Some(Domain::Mobile)
-                && let Some(layout) = mobile_layout(e, id, area)
-            {
-                capture["mobile_layout"] = layout;
-            }
-            captures.push(capture);
+            captures.push(ticket.description(e, id, area, number));
         }
         let mut context = json!({"revision":ticket.revision,"domain":ticket.domain,
             "design_captures":captures});

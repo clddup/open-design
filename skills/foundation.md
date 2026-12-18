@@ -34,6 +34,9 @@ Coordinates are fractions of width and height. Fill is stop 0; list only subsequ
 To reframe an image without changing the asset, set content.crop to normalized source edges,
 e.g. {"left":0.5,"top":0,"right":1,"bottom":1} for the right half. Fit is applied after cropping.
 Use cover to fill the frame or contain to show all of the cropped region. Cropping is not redaction.
+Use reference_material.asset_px, not the preview size, for image placement. In edit layout and
+inspect, image_metrics.crop_px is the source region before fit. scale_xy above 1 means enlargement
+along that image axis at one output pixel per design unit. Avoid needless upscaling of photos.
 Never emit credentials.
 Make one tool call per response as needed. Choose useful batches. When an updated preview is provided,
 inspect it for overflow, alignment, contrast and balance. Correct visible problems before finishing.

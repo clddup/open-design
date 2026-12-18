@@ -106,6 +106,9 @@ fn trim_samples(value: &mut Value, available: usize) {
             if let Some(layout) = capture.get_mut("mobile_layout") {
                 *layout = json!({"boxes":[], "truncated":true});
             }
+            if let Some(images) = capture.get_mut("poster_images") {
+                *images = json!({"items":[], "truncated":true});
+            }
         }
     }
     if oversized
@@ -216,6 +219,21 @@ mod tests {
         assert_eq!(
             capture["mobile_layout"],
             json!({"boxes":[],"truncated":true})
+        );
+    }
+
+    #[test]
+    fn oversized_poster_sample_is_marked_incomplete_without_losing_the_target() {
+        let mut review = json!({"user_brief":["poster"],"revision":9,
+            "design_captures":[{"id":"cover","image_number":1,
+                "poster_images":{"items":vec![json!({"world_xywh":[0,0,1800,2400]});12]}}]});
+        compact(&mut review, 120, "user_brief").unwrap();
+        assert!(tokens(&review.to_string()) <= 120);
+        let capture = &review["design_captures"][0];
+        assert_eq!(capture["id"], "cover");
+        assert_eq!(
+            capture["poster_images"],
+            json!({"items":[],"truncated":true})
         );
     }
 

@@ -11,7 +11,7 @@ mod paint;
 mod typography;
 use anyhow::{Context, Result, ensure};
 use design_core::{Content, Document, Node};
-pub use paint::normalize;
+pub use paint::{ImageMetrics, normalize, normalize_with_size};
 use skia_safe::textlayout::FontCollection;
 use skia_safe::{
     Canvas, Color, Contains, EncodedImageFormat, FontMgr, Paint, Path, Picture, PictureRecorder,
@@ -362,7 +362,8 @@ impl<'b> Painter<'_, 'b> {
         match &n.content {
             Content::Image { asset, fit, crop } => {
                 c.clip_rrect(hit.shape, None, true);
-                paint::image_rect(c, &self.images[asset], rect, *fit, *crop);
+                let metrics = paint::image_rect(c, &self.images[asset], rect, *fit, *crop);
+                hit.image = Some(Box::new(metrics));
             }
             Content::Text { .. } => hit.text = Some(self.text(n, &p, hit)?),
             Content::Group => {}

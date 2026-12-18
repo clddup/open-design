@@ -41,6 +41,7 @@ pub(super) struct Hit {
     pub id: String,
     pub name: String,
     pub text: Option<Box<typography::ShapedText>>,
+    pub image: Option<Box<ImageMetrics>>,
     pub parent: Option<Arc<Hit>>,
     stack: bool,
     in_flow: bool,
@@ -82,6 +83,7 @@ impl Hit {
             id: n.id.clone(),
             name: n.name.clone(),
             text: None,
+            image: None,
             opaque: false,
             solid: None,
             plain: n.appearance.mask.is_none()
@@ -165,6 +167,10 @@ fn vector(n: &Node) -> Result<Option<Path>> {
 }
 
 impl Scene {
+    pub fn image_metrics(&self, id: &str) -> Option<&ImageMetrics> {
+        self.object(id)?.image.as_deref()
+    }
+
     /// Authored layers in front-to-back order. Clipped world bounds are candidates,
     /// not proof of visible pixels through a mask or an overlapping layer.
     pub fn intersecting(&self, [x, y, w, h]: [f32; 4]) -> impl Iterator<Item = (&str, [f32; 4])> {

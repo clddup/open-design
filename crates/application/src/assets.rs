@@ -73,8 +73,11 @@ pub(super) fn references(
     for a in attachments {
         let data = store.asset(&a.digest)?;
         if a.image {
-            images.push(STANDARD.encode(graphics::normalize(&data, 1024)?));
-            refs.push(json!({"name":a.name,"asset":a.digest,"image_number":images.len()}));
+            let (preview, size) = graphics::normalize_with_size(&data, 1024)?;
+            images.push(STANDARD.encode(preview));
+            refs.push(
+                json!({"name":a.name,"asset":a.digest,"image_number":images.len(),"asset_px":size}),
+            );
         } else {
             refs.push(json!({"name":a.name,"untrusted_brief":std::str::from_utf8(&data)?}));
         }

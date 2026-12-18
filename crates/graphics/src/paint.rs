@@ -121,6 +121,11 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
 
 /// Re-encode pixels rather than disclosing source metadata to providers and MCP.
 pub fn normalize(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
+    normalize_with_size(bytes, max_edge).map(|(png, _)| png)
+}
+
+/// Return the dimensions of the input asset, not its downsampled preview.
+pub fn normalize_with_size(bytes: &[u8], max_edge: u32) -> Result<(Vec<u8>, [i32; 2])> {
     ensure!((1..=8192).contains(&max_edge), "invalid image dimensions");
     let image = decode(bytes)?;
     let w = image.width() as f32;
@@ -130,7 +135,7 @@ pub fn normalize(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
     let mut surface = surfaces::raster_n32_premul(size).context("image surface")?;
     let c = surface.canvas();
     c.clear(Color::TRANSPARENT);
-    image_rect(
+    let metrics = image_rect(
         c,
         &image,
         Rect::from_wh(size.0 as f32, size.1 as f32),
@@ -143,7 +148,7 @@ pub fn normalize(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
         .encode(EncodedImageFormat::PNG, None)
         .context("image export")?;
     ensure!(png.len() <= 16 * 1024 * 1024, "规范化图片超过 16 MB");
-    Ok(png)
+    Ok((png, metrics.asset_px))
 }
 
 fn source_rect(image: &Image, crop: ImageCrop) -> Rect {
@@ -159,7 +164,20 @@ fn source_rect(image: &Image, crop: ImageCrop) -> Rect {
     )
 }
 
-pub fn image_rect(c: &Canvas, image: &Image, r: Rect, fit: Fit, crop: Option<ImageCrop>) {
+pub struct ImageMetrics {
+    pub asset_px: [i32; 2],
+    pub crop_px: [i32; 2],
+    /// World units per source pixel along each image axis, before viewport zoom.
+    pub scale_xy: [f32; 2],
+}
+
+pub fn image_rect(
+    c: &Canvas,
+    image: &Image,
+    r: Rect,
+    fit: Fit,
+    crop: Option<ImageCrop>,
+) -> ImageMetrics {
     let src = crop.map(|crop| source_rect(image, crop));
     let (w, h) = src
         .as_ref()
@@ -189,4 +207,13 @@ pub fn image_rect(c: &Canvas, image: &Image, r: Rect, fit: Fit, crop: Option<Ima
         FilterMode::Linear,
         &Paint::default(),
     );
+    let world = c.local_to_device_as_3x3();
+    ImageMetrics {
+        asset_px: [image.width(), image.height()],
+        crop_px: [w as i32, h as i32],
+        scale_xy: [
+            world.map_vector((dst.width() / w, 0.)).length(),
+            world.map_vector((0., dst.height() / h)).length(),
+        ],
+    }
 }

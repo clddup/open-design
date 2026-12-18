@@ -184,6 +184,9 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
         if let Some(metrics) = text_metrics(&e.scene, id) {
             item["text_metrics"] = metrics;
         }
+        if let Some(metrics) = image_metrics(&e.scene, id) {
+            item["image_metrics"] = metrics;
+        }
         entries.push(item);
     }
     let (names_by_id, layout) = children(doc, ids.iter().map(String::as_str));
@@ -200,6 +203,11 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
         summary.push_str(&format!("{} 个对象未找到", missing.len()));
     }
     Ok((result, summary))
+}
+
+pub(super) fn image_metrics(scene: &Scene, id: &str) -> Option<Value> {
+    let m = scene.image_metrics(id)?;
+    Some(json!({"asset_px":m.asset_px,"crop_px":m.crop_px,"scale_xy":m.scale_xy}))
 }
 
 fn text_metrics(scene: &Scene, id: &str) -> Option<Value> {
@@ -285,6 +293,9 @@ pub(super) fn receipt(e: &Editor, label: &str, edit: &Edit, inverse: &Edit) -> V
                 item["lines"] = json!(metrics.lines);
                 item["overflow"] = json!(metrics.overflow);
                 item["clipped_by"] = json!(metrics.clipped_by);
+            }
+            if let Some(metrics) = image_metrics(&e.scene, id) {
+                item["image_metrics"] = metrics;
             }
             Some(item)
         })

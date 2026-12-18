@@ -11,6 +11,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "live_design/poster_checks.rs"]
+mod poster_checks;
+
 struct Case {
     name: &'static str,
     brief: &'static str,
@@ -236,23 +239,27 @@ fn check_objects(file: &Path, case: &Case, expected: &str, state: &Snapshot) -> 
         .context("缺少画板")?;
     let width = board["width"].as_f64().context("画板宽度")?;
     let height = board["height"].as_f64().context("画板高度")?;
-    let (id, _) = nodes
+    let id = nodes
         .iter()
         .find(|(_, n)| n["content"]["kind"] == "text" && n["content"]["text"] == expected)
+        .map(|(id, _)| id.clone())
         .context("未找到独立可编辑标题")?;
     match case.name {
         "mobile" => {
             ensure!(width == 390. && height == 844., "手机画板尺寸不符");
-            check_mobile(state, nodes, id)?;
+            check_mobile(state, nodes, &id)?;
         }
-        "poster" => ensure!(width == 1800. && height == 2400., "海报尺寸不符"),
+        "poster" => {
+            ensure!(width == 1800. && height == 2400., "海报尺寸不符");
+            poster_checks::check(file, design, state)?;
+        }
         "logo" => ensure!(
             fs::read_to_string(file.with_extension("svg"))?.contains("<path"),
             "SVG 缺少矢量路径"
         ),
         _ => {}
     }
-    Ok(id.clone())
+    Ok(id)
 }
 
 fn check_mobile(

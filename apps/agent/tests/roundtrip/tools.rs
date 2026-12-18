@@ -376,6 +376,38 @@ fn place_photo(asset: &Value, right: f32) -> Value {
     )
 }
 
+fn check_photo_sampling(listener: &TcpListener, stream: TcpStream, receipt: &Value) {
+    serve(stream, vec![tool("inspect", json!({"ids":["photo"]}))]);
+    let (stream, inspection) = author_request(listener);
+    let review = tool("review", json!({"ids":["card"],"domain":"poster"}));
+    serve(stream, vec![review]);
+    let (stream, _) = listener.accept().unwrap();
+    let body = receive(&stream);
+    serve(stream, vec![answer("图像放大三倍。")]);
+    let (stream, _) = author_request(listener);
+    serve(stream, vec![answer("已取右半边")]);
+    let metrics = json!({"asset_px":[128,128],"crop_px":[64,128],"scale_xy":[3.,3.]});
+    assert_eq!(
+        receipt["reference_material"][0]["asset_px"],
+        json!([128, 128])
+    );
+    assert_eq!(
+        receipt["last_tool_result"]["layout"][0]["image_metrics"],
+        metrics
+    );
+    assert_eq!(
+        inspection["last_tool_result"]["items"][0]["image_metrics"],
+        metrics
+    );
+    let ctx = chat_context(&body);
+    let images = &ctx["design_captures"][0]["poster_images"];
+    assert_eq!(images["truncated"], false);
+    assert_eq!(
+        images["items"],
+        json!([{"world_xywh":[32.,32.,192.,192.],"image_metrics":metrics}])
+    );
+}
+
 #[test]
 fn authorized_reference_can_be_reframed_after_a_rejected_crop() {
     let (mut host, listener, path) = create();
@@ -398,7 +430,7 @@ fn authorized_reference_can_be_reframed_after_a_rejected_crop() {
         assert_eq!(ctx["revision"], 2);
         assert_eq!(ctx["nodes"][1]["content"]["crop"]["left"], 0.5);
         assert_eq!(&ctx["nodes"][1]["content"]["asset"], asset);
-        serve(stream, vec![answer("已取右半边")]);
+        check_photo_sampling(&listener, stream, &ctx);
     });
     until(&mut host, |h| !h.running());
     let view = host.snapshot().unwrap();
