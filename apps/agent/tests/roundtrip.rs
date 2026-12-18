@@ -158,3 +158,64 @@ fn stop_revokes_in_flight_response() {
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
+
+fn tool(operation: Value) -> Value {
+    let args = json!({"operation":operation}).to_string();
+    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":args}}]},"finish_reason":"tool_calls"}]})
+}
+
+fn linked_edit() -> Value {
+    let sample: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/reusable.json")).unwrap();
+    let nodes: Vec<_> = sample["nodes"].as_object().unwrap().values().collect();
+    tool(json!({"action":"edit","label":"建立组件","changes":{"put":nodes,"remove":[]}}))
+}
+
+#[test]
+fn agent_inspects_exact_resolved_instance_and_authored_source() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        for round in 0..3 {
+            let (stream, _) = listener.accept().unwrap();
+            let body = receive(&stream);
+            let context: Value =
+                serde_json::from_str(body["messages"][1]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            let event = match round {
+                0 => {
+                    let schema = body["tools"][0]["function"]["parameters"].to_string();
+                    for field in ["stack", "component", "overrides", "color_from", "text_from"] {
+                        assert!(schema.contains(field));
+                    }
+                    linked_edit()
+                }
+                1 => {
+                    let geometry = context["resolved_geometry"].as_array().unwrap();
+                    let label = geometry
+                        .iter()
+                        .find(|n| n["id"] == "primary/label")
+                        .unwrap();
+                    assert_eq!(label["local_xywh"][2], 292.);
+                    tool(json!({"action":"inspect","ids":["primary","primary/label"]}))
+                }
+                _ => {
+                    let items = &context["last_tool_result"]["items"];
+                    assert_eq!(items[0]["source"]["width"], 160.);
+                    assert_eq!(items[0]["rendered"]["width"], 340.);
+                    assert!(items[1]["source"].is_null());
+                    assert_eq!(items[1]["rendered"]["content"]["text"], "立即开始");
+                    json!({"choices":[{"delta":{"content":"已检查组件。"},"finish_reason":"stop"}]})
+                }
+            };
+            serve(stream, vec![event]);
+        }
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    assert_eq!(
+        host.snapshot().unwrap().scene.text("primary"),
+        Some("立即开始")
+    );
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}

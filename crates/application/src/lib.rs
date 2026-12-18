@@ -311,7 +311,14 @@ impl Host {
             .get_mut(&self.current.design)
             .context("作品不可用")?;
         let task = Uuid::new_v4().to_string();
-        let inverse = e.submit(&mut self.store, &self.current, base, &edit, label, &task)?;
+        let inverse = e.submit(
+            &mut self.store,
+            &self.current,
+            base,
+            &edit,
+            (label, &task),
+            None,
+        )?;
         e.record(&task, inverse);
         Ok(())
     }
@@ -331,8 +338,8 @@ impl Host {
             &self.current,
             e.doc.revision(),
             &change,
-            label,
-            &Uuid::new_v4().to_string(),
+            (label, &Uuid::new_v4().to_string()),
+            None,
         )?;
         e.last_task = None;
         if undo {
@@ -400,10 +407,10 @@ impl Editor {
         session: &Conversation,
         base: u64,
         edit: &Edit,
-        label: &str,
-        task: &str,
+        (label, task): (&str, &str),
+        selection: Option<&[String]>,
     ) -> Result<Edit> {
-        let (inverse, scene) = self.doc.commit(base, edit, |doc| {
+        let (inverse, scene) = self.doc.commit_scoped(base, edit, selection, |doc| {
             let scene = Scene::with_assets(doc, |id| store.asset(id))?;
             store.append(session, doc, edit, label, task)?;
             Ok(scene)

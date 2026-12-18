@@ -1,3 +1,4 @@
+mod inspect;
 mod process;
 
 use super::*;
@@ -5,10 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use design_api::Tool;
 use model_gateway::Gateway;
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeSet,
-    sync::mpsc::{self, Receiver, Sender},
-};
+use std::sync::mpsc::{self, Receiver, Sender};
 use tokio::{runtime::Runtime, sync::oneshot, task::JoinHandle};
 
 pub struct Request {
@@ -302,6 +300,7 @@ impl Run {
         let refs = assets::references(store, &self.conversation.id, &mut images)?;
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
+            "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation { context, images })
     }
@@ -318,64 +317,25 @@ impl Run {
                 let next = offset + nodes.len();
                 Ok(json!({"items":nodes,"next_offset":(next<e.doc.nodes().len()).then_some(next)}))
             }
-            Step::Execute(Tool::Inspect { ids }) => {
-                ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
-                let items = ids
-                    .iter()
-                    .map(|id| e.doc.nodes().get(id).context("unknown inspect id"))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(serde_json::to_value(items)?)
-            }
+            Step::Execute(Tool::Inspect { ids }) => inspect::inspect(&e.doc, &ids),
             Step::Execute(Tool::Edit { label, changes }) => {
                 ensure!(
                     !label.trim().is_empty() && label.len() <= 512,
                     "invalid edit label"
                 );
                 assets::authorize(&e.doc, store, &self.conversation.id, &changes)?;
-                if self.restrict {
-                    check_scope(&e.doc, &self.selected, &changes)?;
-                }
-                let inverse =
-                    e.submit(store, &self.conversation, self.base, &changes, &label, task)?;
+                let selected = self.restrict.then_some(self.selected.as_slice());
+                let inverse = e.submit(
+                    store,
+                    &self.conversation,
+                    self.base,
+                    &changes,
+                    (&label, task),
+                    selected,
+                )?;
                 e.record(task, inverse);
                 Ok(json!({"committed":e.doc.revision(),"label":label}))
             }
         }
     }
-}
-
-fn check_scope(doc: &Document, selected: &[String], edit: &Edit) -> Result<()> {
-    let allowed: BTreeSet<_> = selected
-        .iter()
-        .filter(|id| doc.nodes().contains_key(*id))
-        .flat_map(|id| doc.subtree(id))
-        .collect();
-    ensure!(
-        edit.remove.iter().all(|id| allowed.contains(id)),
-        "delete outside selection"
-    );
-    let mut new_parents = allowed.clone();
-    for n in &edit.put {
-        if let Some(old) = doc.nodes().get(&n.id) {
-            ensure!(allowed.contains(&n.id), "edit outside selection");
-            if old.parent == n.parent {
-                continue;
-            }
-        }
-        new_parents.insert(n.id.clone());
-    }
-    for n in &edit.put {
-        if doc
-            .nodes()
-            .get(&n.id)
-            .is_some_and(|old| old.parent == n.parent)
-        {
-            continue;
-        }
-        ensure!(
-            n.parent.as_ref().is_some_and(|p| new_parents.contains(p)),
-            "outside selected container"
-        );
-    }
-    Ok(())
 }
