@@ -371,11 +371,19 @@ fn pointer_preview_shows_actual_layout_and_release_commits_once() -> Result<()> 
     let shown = desk.app.stage.movement.scene(committed);
     assert_eq!(desk.app.state.revision, 1);
     assert_eq!(committed.hit((100., 52.)), Some("primary"));
+    // Secondary reflows to the top: its previous y=92 is not a snap target.
+    let ids = ["primary".into()];
+    let proposal = committed.snap(&ids, (0., 42.), 4.);
+    assert_eq!(proposal.delta, (0., 42.));
     assert_eq!(shown.hit((100., 52.)), Some("secondary"));
     assert_eq!(shown.hit((100., 217.)), Some("primary"));
+    let frame = desk.app.stage.frame.as_ref().unwrap();
+    assert!(frame.overlay().snap.is_some());
     let pixels = shown.png(900)?;
     save_capture(&desk.screen, "drag-in-progress", &desk.app)?;
     desk.release();
+    let frame = desk.app.stage.frame.as_ref().unwrap();
+    assert!(frame.overlay().snap.is_none());
     desk.until_revision(2);
     assert_eq!(desk.app.stage.movement.offset(), (0., 0.));
     assert_eq!(desk.app.state.scene.png(900)?, pixels);
@@ -395,6 +403,7 @@ fn escape_during_drag_stays_cancelled_until_mouse_up() -> Result<()> {
     desk.context.input.pointer = Some(desk.point(100., 250.));
     desk.frame();
     assert!(!desk.app.canvas.dragging());
+    assert!(desk.app.canvas.snap().is_none());
     assert_eq!(desk.app.stage.movement.offset(), (0., 0.));
     desk.release();
     desk.click("添加文字");
@@ -432,6 +441,7 @@ fn intervening_revision_cancels_a_held_gesture_and_ignores_late_results() -> Res
     desk.app.notice.clear();
     assert!(reply.send(Ok(desk.app.state.scene.clone())).is_err());
     assert!(!desk.app.canvas.dragging());
+    assert!(desk.app.canvas.snap().is_none());
     desk.context.input.pointer = Some(desk.point(105., 245.));
     desk.frame();
     desk.release();
@@ -450,3 +460,27 @@ mod export;
 mod models;
 mod navigation;
 mod text;
+
+#[test]
+fn dragging_two_siblings_snaps_the_group_and_undo_restores_both() -> Result<()> {
+    let mut desk = Desk::new(1240., 760.)?;
+    let before = desk.app.state.scene.png(900)?;
+    let primary = desk.point(100., 52.);
+    let secondary = desk.point(100., 120.);
+    desk.drag(primary, primary);
+    desk.context.input.shift = true;
+    desk.drag(secondary, secondary);
+    desk.context.input.shift = false;
+    assert_eq!(desk.app.canvas.selected, ["primary", "secondary"]);
+    desk.drag(primary, desk.point(72., 52.));
+    desk.until_revision(2);
+    let scene = &desk.app.state.scene;
+    for id in ["primary", "secondary"] {
+        let bounds = scene.focus(&[id.into()]).expect("visible button");
+        assert!(bounds[0].abs() < 0.01, "{id}: {bounds:?}");
+    }
+    desk.click("撤销");
+    desk.until_revision(3);
+    assert_eq!(desk.app.state.scene.png(900)?, before);
+    Ok(())
+}

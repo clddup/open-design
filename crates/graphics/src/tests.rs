@@ -1,4 +1,5 @@
 use super::*;
+mod snapping;
 use design_core::{Appearance, Edit, Span, Typography};
 
 pub(super) fn board() -> Node {
@@ -229,18 +230,6 @@ fn nested_rotation_and_affine_move_match_visible_geometry() -> Result<()> {
     assert_eq!(s.hit((65., 112.)), Some("board"));
     let (dx, dy) = s.parent_delta("rect", (12., 7.))?;
     assert!((dx - 14.).abs() < 0.001 && (dy + 12.).abs() < 0.001);
-    Ok(())
-}
-
-#[test]
-fn region_preview_and_axis_snapping_use_world_units() -> Result<()> {
-    let s = scene(vec![board(), child(Content::Rectangle)])?;
-    assert_eq!(s.focus(&["object".into()]), Some([50., 100., 240., 96.]));
-    assert_eq!(s.snap("object", (-48., -94.), 4.), (-50., -94.));
-    let cropped = s.crop([50., 100., 20., 30.], 1024)?;
-    let image = paint::decode(&cropped)?;
-    assert_eq!((image.width(), image.height()), (20, 30));
-    assert!(s.crop([0., 0., f32::NAN, 2.], 1024).is_err());
     Ok(())
 }
 

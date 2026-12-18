@@ -1,4 +1,4 @@
-use graphics::{Scene, View};
+use graphics::{Scene, Snap, View};
 
 pub type Point = (f32, f32);
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -17,6 +17,7 @@ struct Gesture {
     start: Point,
     offset: Point,
     origin: Point,
+    snap: Option<Snap>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,20 +69,21 @@ impl Canvas {
             start: at,
             offset: (0., 0.),
             origin: (self.view.x, self.view.y),
+            snap: None,
         });
     }
 
     pub fn drag(&mut self, scene: &Scene, at: Point) {
         if let Some(g) = self.gesture.as_mut() {
-            g.offset = (at.0 - g.start.0, at.1 - g.start.1);
-            if g.kind == Kind::Move
-                && self.selected.len() == 1
-                && g.offset.0.hypot(g.offset.1) >= 3.
-            {
+            let offset = (at.0 - g.start.0, at.1 - g.start.1);
+            if g.offset == offset {
+                return;
+            }
+            g.offset = offset;
+            if g.kind == Kind::Move {
                 let z = self.view.zoom;
-                let (dx, dy) =
-                    scene.snap(&self.selected[0], (g.offset.0 / z, g.offset.1 / z), 4. / z);
-                g.offset = (dx * z, dy * z);
+                g.snap = (offset.0.hypot(offset.1) >= 3. && !self.selected.is_empty())
+                    .then(|| scene.snap(&self.selected, (offset.0 / z, offset.1 / z), 4. / z));
             }
             if g.kind == Kind::Background && g.offset.0.hypot(g.offset.1) >= 3. {
                 g.kind = Kind::Pan;
@@ -94,13 +96,15 @@ impl Canvas {
     }
 
     pub fn delta(&self) -> Point {
-        let Some(g) = self.gesture.as_ref() else {
-            return (0., 0.);
-        };
-        if g.kind != Kind::Move || g.offset.0.hypot(g.offset.1) < 3. {
-            return (0., 0.);
-        }
-        (g.offset.0 / self.view.zoom, g.offset.1 / self.view.zoom)
+        self.snap().map_or((0., 0.), |s| s.delta)
+    }
+
+    pub fn snap(&self) -> Option<&Snap> {
+        self.gesture
+            .as_ref()?
+            .snap
+            .as_ref()
+            .filter(|s| s.delta != (0., 0.))
     }
 
     pub fn marquee(&self) -> Option<[Point; 2]> {

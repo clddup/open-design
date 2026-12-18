@@ -6,7 +6,7 @@ pub use layers::MotionCache;
 use std::sync::Arc;
 mod spatial;
 use geometry::Hit;
-pub use geometry::{ContrastPair, TextContrast, TextCoverage};
+pub use geometry::{ContrastPair, Snap, TextContrast, TextCoverage};
 mod paint;
 mod typography;
 use anyhow::{Context, Result, ensure};
@@ -72,6 +72,7 @@ pub struct Overlay<'a> {
     pub selected: &'a [String],
     pub marquee: Option<[(f32, f32); 2]>,
     pub delta: (f32, f32),
+    pub snap: Option<&'a Snap>,
 }
 
 pub struct Scene {
@@ -179,11 +180,6 @@ impl Scene {
         dark: bool,
         moving: Option<&mut MotionCache>,
     ) {
-        let Overlay {
-            selected,
-            marquee,
-            delta,
-        } = overlay;
         c.clear(if dark {
             Color::from_rgb(30, 31, 34)
         } else {
@@ -204,17 +200,21 @@ impl Scene {
         p.set_color(Color::from_rgb(36, 120, 255))
             .set_style(skia_safe::paint::Style::Stroke)
             .set_stroke_width(1.5 / view.zoom);
-        if let Some([(x, y), (u, v)]) = marquee {
+        if let Some([(x, y), (u, v)]) = overlay.marquee {
             let region = Rect::new(x.min(u), y.min(v), x.max(u), y.max(v));
             let mut tint = Paint::default();
             tint.set_color(Color::from_argb(26, 36, 120, 255));
             c.draw_rect(region, &tint);
             c.draw_rect(region, &p);
         }
-        if !selected.is_empty() {
-            c.translate(delta);
-            for h in selected.iter().filter_map(|id| self.object(id)) {
-                c.draw_rect(h.bounds, &p);
+        if !overlay.selected.is_empty() {
+            for h in overlay.selected.iter().filter_map(|id| self.object(id)) {
+                let mut outline = h.bounds;
+                outline.offset(overlay.delta);
+                c.draw_rect(outline, &p);
+            }
+            if let Some(snap) = overlay.snap {
+                snap.draw(self, c, &overlay, view.zoom);
             }
         }
         c.restore();

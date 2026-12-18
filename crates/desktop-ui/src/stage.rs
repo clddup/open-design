@@ -37,6 +37,7 @@ impl Frame {
             selected: &self.state.selected,
             marquee: self.state.marquee(),
             delta: self.outline_offset,
+            snap: self.state.snap(),
         }
     }
 }
