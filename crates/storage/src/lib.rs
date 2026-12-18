@@ -1,6 +1,8 @@
 mod assets;
 pub use assets::{Attachment, MAX_ATTACHMENTS, digest};
+mod history;
 mod snapshots;
+pub use history::HistoryLinks;
 // Synchronous local storage. Only the host worker opens this connection.
 use anyhow::{Context, Result, ensure};
 use design_core::{Document, Edit};
@@ -341,6 +343,7 @@ impl Store {
         edit: &Edit,
         label: &str,
         group: &str,
+        links: HistoryLinks,
     ) -> Result<()> {
         let tx = self.db.transaction()?;
         let design = &conversation.design;
@@ -357,6 +360,15 @@ impl Store {
         tx.execute(
             "INSERT INTO edits(design,revision,body,task) VALUES(?,?,?,?)",
             params![design, new, serde_json::to_string(edit)?, group],
+        )?;
+        tx.execute(
+            "INSERT INTO history_v1(design,revision,undo_revision,redo_revision) VALUES(?,?,?,?)",
+            params![
+                design,
+                new,
+                links.undo.map(i64::try_from).transpose()?,
+                links.redo.map(i64::try_from).transpose()?
+            ],
         )?;
         tx.execute(
             "INSERT INTO messages(conversation,role,body,revision) VALUES(?,'edit',?,?)",

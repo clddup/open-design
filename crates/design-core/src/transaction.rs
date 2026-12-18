@@ -23,8 +23,19 @@ impl Document {
         selection: Option<&[String]>,
         persist: impl FnOnce(&Self) -> Result<T>,
     ) -> Result<(Edit, T)> {
+        self.commit_recorded(base, edit, selection, |doc, _| persist(doc))
+    }
+
+    /// History and the candidate must be persisted together, before either is published.
+    pub fn commit_recorded<T>(
+        &mut self,
+        base: u64,
+        edit: &Edit,
+        selection: Option<&[String]>,
+        persist: impl FnOnce(&Self, &Edit) -> Result<T>,
+    ) -> Result<(Edit, T)> {
         let (inverse, old) = self.stage(base, edit, selection)?;
-        match persist(self) {
+        match persist(self, &inverse) {
             Ok(output) => Ok((inverse, output)),
             Err(error) => {
                 self.rollback(base, &inverse, old);

@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS edits(
     design TEXT NOT NULL REFERENCES designs(id), revision INTEGER NOT NULL, body TEXT NOT NULL,
     task TEXT NOT NULL, PRIMARY KEY(design,revision)
 );
+CREATE TABLE IF NOT EXISTS history_v1(
+    design TEXT NOT NULL, revision INTEGER NOT NULL,
+    undo_revision INTEGER CHECK(undo_revision >= 0 AND undo_revision < revision),
+    redo_revision INTEGER CHECK(redo_revision >= 0 AND redo_revision < revision),
+    PRIMARY KEY(design,revision),
+    FOREIGN KEY(design,revision) REFERENCES edits(design,revision)
+);
 CREATE TABLE IF NOT EXISTS attachments(
     conversation TEXT NOT NULL REFERENCES conversations(id), digest TEXT NOT NULL,
     name TEXT NOT NULL, image INTEGER NOT NULL, PRIMARY KEY(conversation,digest)

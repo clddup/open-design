@@ -83,6 +83,8 @@ fn design_can_finish_after_sixteen_turns_and_keeps_commit_receipts_after_inspect
     assert_eq!(snapshot.revision, 4);
     assert_eq!(snapshot.messages.last().unwrap().role, "status");
     provider.join().unwrap();
+    drop(host);
+    let mut host = Host::open(&path).unwrap();
     host.handle(Command::Undo).unwrap();
     assert!(host.snapshot().unwrap().scene.empty());
     drop(host);

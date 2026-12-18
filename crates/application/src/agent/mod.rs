@@ -487,14 +487,13 @@ impl Run {
             &self.conversation,
             self.base,
             &changes,
-            (&label, task),
+            (&label, Track::Edit(task)),
             selected,
         )?;
         let mut receipt = inspect::receipt(e, &label, &changes, &inverse, &mut self.rework);
         if let Some(board) = e.scene.single_updated_board(&before) {
             receipt["artboard_id"] = json!(board);
         }
-        e.record(task, inverse);
         Ok(receipt)
     }
 }

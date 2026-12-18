@@ -210,6 +210,12 @@ fn recovery_can_read_either_side_of_a_checkpoint() -> Result<()> {
         assert_eq!(doc.nodes()[&id].x, rev as f32 - 1.);
     }
     assert!(store.load(&board.current.design, 67).is_err());
+    let mut host = Host::open(&dir.0)?;
+    for expected in [64., 63., 62.] {
+        host.handle(Command::Undo)?;
+        let doc = store.load(&board.current.design, host.snapshot()?.revision)?;
+        assert_eq!(doc.nodes()[&id].x, expected);
+    }
     Ok(())
 }
 
@@ -244,8 +250,12 @@ fn portable_design_is_independent_and_rejects_invalid_files_atomically() -> Resu
     assert!(imported.attachments.is_empty() && imported.grants.is_empty());
     assert_eq!(imported.messages.len(), 1);
     assert_eq!(imported.scene.png(960)?, pixels);
+    assert!(!imported.can_undo && !imported.can_redo);
     change(&mut other, Action::AddText("独立编辑".into()))?;
+    drop(other);
+    let mut other = Host::open(&dest.0)?;
     other.handle(Command::Undo)?;
+    assert!(!other.snapshot()?.can_undo);
     drop(other);
     assert_eq!(Host::open(&dest.0)?.snapshot()?.scene.png(960)?, pixels);
     Ok(())

@@ -14,6 +14,8 @@ mod agent;
 mod assets;
 mod export;
 mod history;
+mod undo;
+use undo::Track;
 mod package;
 pub use assets::Reference;
 mod share;
@@ -134,8 +136,9 @@ struct Editor {
     doc: Document,
     scene: Arc<Scene>,
     movement: Option<Arc<Scene>>,
-    undo: Vec<Edit>,
-    redo: Vec<Edit>,
+    links: storage::HistoryLinks,
+    undo: Vec<Arc<Edit>>,
+    redo: Vec<Arc<Edit>>,
 }
 
 pub struct Host {
@@ -222,8 +225,8 @@ impl Host {
                 .map_or_else(|| e.scene.clone(), |(_, s)| s.clone()),
             revision: e.doc.revision(),
             preview: self.preview.as_ref().map(|(r, _)| *r),
-            can_undo: !e.undo.is_empty(),
-            can_redo: !e.redo.is_empty(),
+            can_undo: e.links.undo.is_some(),
+            can_redo: e.links.redo.is_some(),
         })
     }
 
@@ -323,31 +326,6 @@ impl Host {
         Ok(())
     }
 
-    fn restore(&mut self, rev: u64) -> Result<()> {
-        let past = self.store.load(&self.current.design, rev)?;
-        let current = &self.editor().doc;
-        let edit = Edit {
-            remove: current
-                .nodes()
-                .keys()
-                .filter(|k| !past.nodes().contains_key(*k))
-                .cloned()
-                .collect(),
-            put: past
-                .nodes()
-                .values()
-                .filter(|n| current.nodes().get(&n.id) != Some(n))
-                .cloned()
-                .collect(),
-        };
-        let base = current.revision();
-        let preview = self.preview.take();
-        let result = self.edit(base, edit, "恢复历史版本");
-        if result.is_err() {
-            self.preview = preview;
-        }
-        result
-    }
     fn edit(&mut self, base: u64, edit: Edit, label: &str) -> Result<()> {
         ensure!(self.preview.is_none(), "历史预览为只读");
         let e = self
@@ -355,89 +333,25 @@ impl Host {
             .get_mut(&self.current.design)
             .context("作品不可用")?;
         let task = Uuid::new_v4().to_string();
-        let inverse = e.submit(
+        e.submit(
             &mut self.store,
             &self.current,
             base,
             &edit,
-            (label, &task),
+            (label, Track::Edit(&task)),
             None,
         )?;
-        e.record(&task, inverse);
-        Ok(())
-    }
-
-    fn history(&mut self, undo: bool) -> Result<()> {
-        ensure!(self.preview.is_none(), "历史预览为只读");
-        let e = self
-            .editors
-            .get_mut(&self.current.design)
-            .context("作品不可用")?;
-        let change = if undo { e.undo.last() } else { e.redo.last() }
-            .context("没有编辑记录")?
-            .clone();
-        let label = if undo { "撤销" } else { "重做" };
-        let inverse = e.submit(
-            &mut self.store,
-            &self.current,
-            e.doc.revision(),
-            &change,
-            (label, &Uuid::new_v4().to_string()),
-            None,
-        )?;
-        e.last_task = None;
-        if undo {
-            e.undo.pop();
-            e.redo.push(inverse);
-        } else {
-            e.redo.pop();
-            e.undo.push(inverse);
-        }
         Ok(())
     }
 }
 
 impl Editor {
-    // Merge adjacent edits only. An intervening human or another task is an undo boundary.
-    fn record(&mut self, task: &str, mut inverse: Edit) {
-        self.redo.clear();
-        if self.last_task.as_deref() == Some(task)
-            && let Some(previous) = self.undo.pop()
-        {
-            let mut state = std::collections::BTreeMap::new();
-            for edit in [inverse, previous] {
-                for n in edit.put {
-                    state.insert(n.id.clone(), Some(n));
-                }
-                for id in edit.remove {
-                    state.insert(id, None);
-                }
-            }
-            inverse = Edit::default();
-            for (id, node) in state {
-                if node.as_ref() == self.doc.nodes().get(&id) {
-                    continue;
-                }
-                if let Some(n) = node {
-                    inverse.put.push(n);
-                } else {
-                    inverse.remove.push(id);
-                }
-            }
-        }
-        if inverse.put.is_empty() && inverse.remove.is_empty() {
-            self.last_task = None;
-        } else {
-            self.last_task = Some(task.to_string());
-            self.undo.push(inverse);
-        }
-    }
-
     fn load(store: &Store, id: &str) -> Result<Self> {
         let doc = store.load(id, store.revision(id)?)?;
         let scene = Arc::new(Scene::with_assets(&doc, |id| store.asset(id))?);
         Ok(Self {
             recent_ids: Self::load_recent_ids(store, id, &doc)?,
+            links: store.history_links(id, doc.revision())?,
             doc,
             scene,
             movement: None,
@@ -445,28 +359,5 @@ impl Editor {
             undo: vec![],
             redo: vec![],
         })
-    }
-
-    fn submit(
-        &mut self,
-        store: &mut Store,
-        session: &Conversation,
-        base: u64,
-        edit: &Edit,
-        (label, task): (&str, &str),
-        selection: Option<&[String]>,
-    ) -> Result<Edit> {
-        let cached = self.movement.take().filter(|_| self.doc.has_preview(edit));
-        let (inverse, scene) = self.doc.commit_scoped(base, edit, selection, |doc| {
-            let scene = match cached {
-                Some(scene) => scene,
-                None => Arc::new(self.scene.updated(doc, |id| store.asset(id))?),
-            };
-            store.append(session, doc, edit, label, task)?;
-            Ok(scene)
-        })?;
-        self.recent_ids = Self::changed_ids(edit);
-        self.scene = scene;
-        Ok(inverse)
     }
 }
