@@ -20,6 +20,7 @@ impl Desk {
         )?;
         host.handle(Command::Import(path))?;
         host.handle(Command::Configure {
+            options: Default::default(),
             provider: "responses".into(),
             endpoint: "http://127.0.0.1:1/v1".into(),
             models: "design-vision,design-small".into(),

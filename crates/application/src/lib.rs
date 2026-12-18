@@ -16,7 +16,7 @@ mod package;
 pub use assets::Reference;
 mod share;
 pub use agent::{Activity, Phase, Progress, Request};
-pub use model_gateway::Provider;
+pub use model_gateway::{Effort, ModelOptions, Provider};
 pub use share::Access;
 mod editing;
 pub use editing::{Action, Selection};
@@ -29,6 +29,7 @@ pub enum Command {
         reply: std::sync::mpsc::Sender<Result<Vec<String>>>,
     },
     Configure {
+        options: ModelOptions,
         provider: String,
         endpoint: String,
         models: String,
@@ -235,11 +236,12 @@ impl Host {
                 Ok(())
             }
             Command::Configure {
+                options,
                 provider,
                 endpoint,
                 models,
                 key,
-            } => self.replace_service(&provider, &endpoint, key, &models),
+            } => self.replace_service(&provider, &endpoint, key, &models, options),
             Command::Reference(id, r) => self.reference(&id, r),
             Command::Grant {
                 design,
@@ -279,12 +281,14 @@ impl Host {
         endpoint: &str,
         key: String,
         models: &str,
+        options: ModelOptions,
     ) -> Result<()> {
         ensure!(!self.running(), "请等待任务结束再切换服务");
         let service = self
             .jobs
             .connect(provider, endpoint, key)?
-            .with_models(models)?;
+            .with_models(models)?
+            .with_options(options)?;
         self.jobs.set_gateway(service);
         Ok(())
     }

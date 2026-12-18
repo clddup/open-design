@@ -124,6 +124,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let mut host = Host::open(dir.path())?;
         host.handle(Command::Configure {
+            options: Default::default(),
             provider: "responses".into(),
             endpoint: "https://api.openai.com/v1".into(),
             models: "design-large,design-small".into(),

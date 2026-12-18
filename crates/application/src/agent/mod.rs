@@ -72,6 +72,7 @@ pub(super) struct Jobs {
 
 #[derive(Default)]
 pub struct Activity {
+    pub options: ModelOptions,
     pub service: String,
     pub connection: Option<(Provider, String, bool)>,
     pub models: Vec<String>,
@@ -136,6 +137,7 @@ impl Jobs {
         match &self.gateway {
             Ok(g) => {
                 a.service = g.label();
+                a.options = g.options();
                 a.connection = Some(g.settings());
                 a.models = g.models.clone();
             }

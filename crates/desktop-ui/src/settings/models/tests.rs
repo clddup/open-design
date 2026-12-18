@@ -56,13 +56,16 @@ fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> 
     stage::save_capture(&target, "search-models", &app)?;
     enter(&mut context, &mut target, &mut app, (510., 306.), "");
     assert_eq!(current(&app).selection(), "two,one");
-    enter(&mut context, &mut target, &mut app, (916., 378.), "");
+    enter(&mut context, &mut target, &mut app, (432., 573.), "");
+    assert!(!current(&app).options.compression);
+    enter(&mut context, &mut target, &mut app, (916., 636.), "");
     while app.panels.settings.is_some() {
         context.frame(&mut target, &mut app);
         assert!(start.elapsed() < Duration::from_secs(5), "apply timeout");
         std::thread::sleep(Duration::from_millis(10));
     }
     app.drain();
+    assert!(!app.state.activity.options.compression);
     assert_eq!(app.state.activity.models, ["two", "one"]);
     Ok(())
 }

@@ -1,5 +1,5 @@
 use super::*;
-use application::Provider;
+use application::{Effort, ModelOptions, Provider};
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
@@ -14,6 +14,7 @@ const PROTOCOLS: [(Provider, &str); 3] = [
 #[derive(Default)]
 pub(super) struct Form {
     provider: Provider,
+    options: ModelOptions,
     endpoint: String,
     key: String,
     models: Vec<String>,
@@ -32,6 +33,7 @@ impl Form {
         };
         Self {
             provider: *provider,
+            options: activity.options,
             endpoint: endpoint.clone(),
             models: activity.models.clone(),
             selected: app.composer.selected_model(),
@@ -46,14 +48,23 @@ impl Form {
         self.poll(ui, app);
         self.picker(ui, app);
         ui.separator();
+        self.generation(ui);
+        ui.separator();
         let busy = !app.state.activity.running.is_empty();
         let has_selection = self
             .manual
             .as_ref()
             .map_or(self.selected < self.models.len(), |m| !m.trim().is_empty());
+        let error = self.options.validate().err();
         let mut apply = false;
         ui.row().w_fill().items_center().children(|ui| {
-            if busy {
+            if let Some(error) = &error {
+                let danger = ui.theme().danger;
+                ui.text(error.to_string())
+                    .text_color(danger)
+                    .text_sm()
+                    .truncate();
+            } else if busy {
                 ui.text("任务结束后可切换模型").muted().text_sm();
             }
             ui.spacer();
@@ -62,7 +73,9 @@ impl Form {
                 .primary()
                 .w(86)
                 .tooltip("本次启动有效")
-                .disabled(busy || self.endpoint.trim().is_empty() || !has_selection)
+                .disabled(
+                    error.is_some() || busy || self.endpoint.trim().is_empty() || !has_selection,
+                )
                 .clicked();
         });
         if apply {
@@ -73,9 +86,72 @@ impl Form {
                     endpoint: self.endpoint.trim().into(),
                     key: self.key.clone(),
                     models: self.selection(),
+                    options: self.options,
                 },
             );
         }
+    }
+
+    fn generation(&mut self, ui: &mut Ui<'_>) {
+        let options = &mut self.options;
+        line(ui, "思考强度", |ui| {
+            ui.select(
+                &mut options.effort,
+                &[
+                    (Effort::Default, "模型默认"),
+                    (Effort::Low, "低"),
+                    (Effort::Medium, "中"),
+                    (Effort::High, "高"),
+                ],
+            )
+            .aria_label("思考强度")
+            .w_fill();
+        });
+        self.context_fields(ui);
+    }
+
+    fn context_fields(&mut self, ui: &mut Ui<'_>) {
+        let options = &mut self.options;
+        line(ui, "上下文窗口", |ui| {
+            ui.select(
+                &mut options.window,
+                &[
+                    (32768, "32K"),
+                    (65536, "64K"),
+                    (131072, "128K"),
+                    (262144, "256K"),
+                    (524288, "512K"),
+                    (1048576, "1M"),
+                ],
+            )
+            .aria_label("上下文窗口")
+            .w_fill();
+        });
+        line(ui, "输出上限", |ui| {
+            ui.select(
+                &mut options.max_output,
+                &[
+                    (4096, "4,096 tokens"),
+                    (8192, "8,192 tokens"),
+                    (16000, "16,000 tokens"),
+                    (32768, "32,768 tokens"),
+                ],
+            )
+            .aria_label("输出上限")
+            .w_fill();
+        });
+        line(ui, "调用上限", |ui| {
+            ui.select(
+                &mut options.max_turns,
+                &[(8, "8 次"), (16, "16 次"), (32, "32 次"), (64, "64 次")],
+            )
+            .aria_label("调用上限")
+            .w_fill();
+        });
+        line(ui, "上下文压缩", |ui| {
+            ui.switch(&mut options.compression, "自动")
+                .aria_label("自动压缩上下文");
+        });
     }
 
     fn selection(&self) -> String {

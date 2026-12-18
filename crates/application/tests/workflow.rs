@@ -254,6 +254,7 @@ fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> 
     let dir = Temp::new();
     let mut host = Host::open(&dir.0)?;
     let configure = |endpoint: &str| Command::Configure {
+        options: Default::default(),
         provider: "anthropic".into(),
         endpoint: endpoint.into(),
         key: String::new(),
