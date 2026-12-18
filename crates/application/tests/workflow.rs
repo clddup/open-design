@@ -321,3 +321,36 @@ fn instance_text_override_is_undoable_without_changing_master_or_sibling() -> Re
     assert_eq!(host.snapshot()?.scene.png(1240)?, new.png(1240)?);
     Ok(())
 }
+
+#[test]
+fn sidebar_uses_turn_events_not_message_text_and_recovers_unfinished_requests() -> Result<()> {
+    use storage::{LastTurn, Store};
+    let dir = Temp::new();
+    let mut store = Store::open(&dir.0)?;
+    let id = store.create(None)?;
+    let state = |store: &Store| store.list().unwrap().remove(0).last_turn;
+    assert_eq!(state(&store), None);
+    store.message(&id, "user", "测试")?;
+    store.message(&id, "assistant", "本次回复已结束")?;
+    drop(store);
+    let mut store = Store::open(&dir.0)?;
+    assert_eq!(state(&store), Some(LastTurn::Unfinished));
+    store.message(&id, "stopped", "test")?;
+    assert_eq!(state(&store), Some(LastTurn::Stopped));
+    store.message(&id, "user", "已停止")?;
+    assert_eq!(state(&store), Some(LastTurn::Unfinished));
+    store.message(&id, "failed", "test")?;
+    assert_eq!(state(&store), Some(LastTurn::Failed));
+    store.message(&id, "user", "test")?;
+    store.message(&id, "status", "已停止")?;
+    assert_eq!(state(&store), None);
+    assert_eq!(
+        store
+            .messages(&id)?
+            .iter()
+            .filter(|m| m.role == "status")
+            .count(),
+        3
+    );
+    Ok(())
+}

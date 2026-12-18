@@ -14,6 +14,13 @@ pub struct Store {
     pub root: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastTurn {
+    Unfinished,
+    Stopped,
+    Failed,
+}
+
 #[derive(Clone, Debug)]
 pub struct Conversation {
     pub id: String,
@@ -22,6 +29,7 @@ pub struct Conversation {
     pub pinned: bool,
     pub archived: bool,
     pub day: String,
+    pub last_turn: Option<LastTurn>,
     pub view: Option<[f32; 3]>,
 }
 
@@ -118,7 +126,9 @@ impl Store {
             "SELECT id,title,design,pinned,archived,
             CASE date(updated,'localtime') WHEN date('now','localtime') THEN '今天'
             WHEN date('now','localtime','-1 day') THEN '昨天' ELSE date(updated,'localtime') END,
-            x,y,zoom FROM conversations ORDER BY active_order DESC,rowid DESC",
+            x,y,zoom, (SELECT role FROM messages WHERE conversation=conversations.id
+                AND role IN ('user','status','stopped','failed') ORDER BY rowid DESC LIMIT 1)
+            FROM conversations ORDER BY active_order DESC,rowid DESC",
         )?;
         Ok(stmt
             .query_map([], |row| {
@@ -130,6 +140,12 @@ impl Store {
                     pinned: row.get(3)?,
                     archived: row.get(4)?,
                     day: row.get(5)?,
+                    last_turn: match row.get::<_, Option<String>>(9)?.as_deref() {
+                        Some("user") => Some(LastTurn::Unfinished),
+                        Some("failed") => Some(LastTurn::Failed),
+                        Some("stopped") => Some(LastTurn::Stopped),
+                        _ => None,
+                    },
                     view: if let Some(scale) = zoom {
                         Some([row.get(6)?, row.get(7)?, scale])
                     } else {
@@ -142,7 +158,8 @@ impl Store {
 
     pub fn messages(&self, id: &str) -> Result<Vec<Message>> {
         let mut stmt = self.db.prepare(
-            "SELECT role,body,revision FROM messages WHERE conversation=? ORDER BY rowid",
+            "SELECT CASE WHEN role IN ('stopped','failed') THEN 'status' ELSE role END,
+            body,revision FROM messages WHERE conversation=? ORDER BY rowid",
         )?;
         Ok(stmt
             .query_map([id], |row| {

@@ -38,9 +38,9 @@ impl Process {
 
     pub async fn run(self) {
         let status = match timeout(Duration::from_secs(900), self.drive()).await {
-            Ok(Ok(())) => "本次回复已结束".to_owned(),
-            Ok(Err(error)) => format!("执行失败：{error:#}"),
-            Err(_) => "执行超时，保留已提交内容".to_owned(),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(format!("执行失败：{error:#}")),
+            Err(_) => Err("执行超时，保留已提交内容".into()),
         };
         if let Err(e) = self.send(Event::Stop(status)) {
             eprintln!("{e}");

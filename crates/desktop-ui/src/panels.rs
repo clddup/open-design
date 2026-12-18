@@ -164,6 +164,18 @@ impl Workbench {
         });
     }
 
+    fn turn_badge(&self, c: &storage::Conversation) -> Option<&'static str> {
+        use storage::LastTurn;
+        if self.state.activity.running.contains(&c.id) {
+            return Some("生成中");
+        }
+        match c.last_turn? {
+            LastTurn::Stopped => Some("已停止"),
+            LastTurn::Failed => Some("需处理"),
+            LastTurn::Unfinished => Some("已中断"),
+        }
+    }
+
     fn sessions(&mut self, ui: &mut Ui<'_>) {
         let q = self.panels.search.to_lowercase();
         let mut items: Vec<_> = self
@@ -181,6 +193,7 @@ impl Workbench {
                 ui.sidebar_label(day);
                 group = day;
             }
+            let badge = self.turn_badge(c);
             ui.key(&c.id, |ui| {
                 let icon = if self.state.current.id == c.id {
                     Icon::MessageSquare
@@ -190,10 +203,9 @@ impl Workbench {
                 let item = ui
                     .sidebar_item(&mut current, c.id.as_str(), &c.title)
                     .icon(icon);
-                let item = if self.state.activity.running.contains(&c.id) {
-                    item.badge("生成中")
-                } else {
-                    item
+                let item = match badge {
+                    Some(label) => item.badge(label),
+                    None => item,
                 };
                 if item.clicked() && self.panels.history_only {
                     self.panels.show_details();

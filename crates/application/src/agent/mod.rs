@@ -38,7 +38,7 @@ enum Step {
 enum Event {
     Observe(Step, oneshot::Sender<Result<Observation>>),
     Text(String),
-    Stop(String),
+    Stop(Result<(), String>),
 }
 struct Run {
     conversation: Conversation,
@@ -236,7 +236,7 @@ impl Host {
         }
         job.flush(&mut self.store)?;
         self.store
-            .message(&job.conversation.id, "status", "已停止，保留已提交内容")
+            .message(&job.conversation.id, "stopped", "已停止，保留已提交内容")
     }
 
     pub fn poll(&mut self) -> Result<bool> {
@@ -274,14 +274,18 @@ impl Run {
             let event = match self.events.try_recv() {
                 Ok(event) => event,
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => Event::Stop("Agent 连接中断".into()),
+                Err(TryRecvError::Disconnected) => Event::Stop(Err("Agent 连接中断".into())),
             };
             *changed = true;
             match event {
                 Event::Text(delta) => self.partial.push_str(&delta),
                 Event::Stop(status) => {
                     self.flush(store)?;
-                    store.message(&self.conversation.id, "status", &status)?;
+                    let (role, text) = match &status {
+                        Ok(()) => ("status", "本次回复已结束"),
+                        Err(reason) => ("failed", reason.as_str()),
+                    };
+                    store.message(&self.conversation.id, role, text)?;
                     return Ok(false);
                 }
                 Event::Observe(step, reply) => {
@@ -291,7 +295,7 @@ impl Run {
                     }
                     let result = self.observe(e, store, step, id);
                     if reply.send(result).is_err() {
-                        store.message(&self.conversation.id, "status", "Agent 连接中断")?;
+                        store.message(&self.conversation.id, "failed", "Agent 连接中断")?;
                         return Ok(false);
                     }
                 }
