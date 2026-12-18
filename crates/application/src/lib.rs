@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod agent;
 mod assets;
+mod export;
 mod package;
 pub use assets::Reference;
 mod share;
@@ -79,6 +80,8 @@ pub enum Command {
     Preview(Option<u64>),
     Restore(u64),
     Export(PathBuf, Format),
+    /// Only for the exact path returned by a confirmed native save dialog.
+    ExportFromDialog(PathBuf, Format),
     Import(PathBuf),
 }
 
@@ -223,6 +226,7 @@ impl Host {
             Command::Undo
                 | Command::Redo
                 | Command::Export(..)
+                | Command::ExportFromDialog(..)
                 | Command::Restore(_)
                 | Command::Preview(_)
                 | Command::New { reuse: true }
@@ -284,7 +288,8 @@ impl Host {
             Command::Redo => self.history(false),
             Command::Preview(revision) => self.preview_revision(revision),
             Command::Restore(rev) => self.restore(rev),
-            Command::Export(path, format) => self.export(path, format),
+            Command::Export(path, format) => self.export(path, format, false),
+            Command::ExportFromDialog(path, format) => self.export(path, format, true),
             Command::Import(path) => self.import(&path),
         }
     }
@@ -334,26 +339,6 @@ impl Host {
         }
         result
     }
-    fn export(&self, path: PathBuf, format: Format) -> Result<()> {
-        ensure!(self.preview.is_none(), "请先退出历史预览");
-        let e = self.editor();
-        ensure!(!e.doc.nodes().is_empty(), "尚无作品");
-        let (extension, bytes) = match format {
-            Format::Png => ("png", e.scene.png(8192)?),
-            Format::Svg => ("svg", e.scene.svg()),
-            Format::Design => ("opendesign", package::encode(&e.doc, &self.store)?),
-        };
-        use std::io::Write;
-        let destination = path.with_extension(extension);
-        let folder = destination.parent().context("无效导出路径")?;
-        let mut out = tempfile::NamedTempFile::new_in(folder)?;
-        out.write_all(&bytes)?;
-        out.as_file().sync_all()?;
-        out.persist_noclobber(destination)
-            .context("无法保存，请检查文件是否已经存在")?;
-        Ok(())
-    }
-
     fn edit(&mut self, base: u64, edit: Edit, label: &str) -> Result<()> {
         ensure!(self.preview.is_none(), "历史预览为只读");
         let e = self

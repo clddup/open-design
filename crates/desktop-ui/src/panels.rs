@@ -70,34 +70,46 @@ impl Workbench {
         if self.panels.exporting && ui.take_key(Key::Escape) {
             self.panels.exporting = false;
         }
-        for (kind, ext, label) in [
-            (Format::Png, "png", "PNG"),
-            (Format::Svg, "svg", "SVG"),
-            (Format::Design, "opendesign", "导出作品"),
+        for (kind, label) in [
+            (Format::Png, "PNG"),
+            (Format::Svg, "SVG"),
+            (Format::Design, "导出作品"),
         ] {
             if self.panels.exporting && ui.button(label).ghost().small().clicked() {
                 self.panels.exporting = false;
+                self.panels.pending_export = Some((self.state.target(), kind));
+                let ext = kind.extension();
                 ui.show_file_dialog(
-                    ext,
+                    "export",
                     FileDialog::save_file()
                         .file_name(format!("Design.{ext}"))
                         .filter(label, &[ext]),
                 );
-            }
-            match ui.file_dialog_outcome(ext) {
-                Some(FileDialogOutcome::Chosen([path])) => {
-                    self.send(ui, Command::Export(path.clone(), kind))
-                }
-                Some(FileDialogOutcome::Unavailable) => {
-                    self.notice = "无法打开系统保存对话框".into()
-                }
-                _ => {}
             }
         }
         ui.toggle(&mut self.panels.exporting, "导出")
             .icon(Icon::Download)
             .small()
             .outline();
+    }
+
+    pub(super) fn finish_export(&mut self, ui: &Ui<'_>) {
+        let Some(outcome) = ui.file_dialog_outcome("export") else {
+            return;
+        };
+        let Some((target, kind)) = self.panels.pending_export.take() else {
+            return;
+        };
+        match outcome {
+            FileDialogOutcome::Chosen([path]) => {
+                let command = Command::ExportFromDialog(path.clone(), kind);
+                if let Err(error) = self.bridge.send(ui, target, command) {
+                    self.notice = error.to_string();
+                }
+            }
+            FileDialogOutcome::Cancelled => {}
+            _ => self.notice = "未能获取系统保存位置，请重试".into(),
+        }
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut Ui<'_>) {

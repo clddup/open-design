@@ -95,6 +95,7 @@ struct Panels {
     rename: Option<String>,
     edit_text: Option<TextTarget>,
     exporting: bool,
+    pending_export: Option<(application::Target, Format)>,
     timeline: timeline::Timeline,
 }
 
@@ -120,6 +121,7 @@ impl Panels {
 impl App for Workbench {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.drain();
+        self.finish_export(ui);
         #[cfg(target_os = "macos")]
         self.finder_events(ui);
         if self.presentation.is_some() {

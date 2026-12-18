@@ -28,6 +28,59 @@ fn change(h: &mut Host, a: Action) -> Result<()> {
 }
 
 #[test]
+fn only_an_exact_confirmed_export_path_can_be_replaced() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    change(&mut host, Action::Artboard)?;
+    let stale = host.snapshot()?.target();
+    change(&mut host, Action::AddText("new".into()))?;
+    let file = dir.0.join("board.png");
+    fs::write(&file, b"original")?;
+    let save = |path| Command::ExportFromDialog(path, Format::Png);
+    assert!(host.dispatch(stale, save(file.clone())).is_err());
+    assert!(
+        host.handle(Command::Export(file.clone(), Format::Png))
+            .is_err()
+    );
+    assert!(host.handle(save(dir.0.join("board"))).is_err());
+    assert!(host.handle(save(dir.0.join("board.svg"))).is_err());
+    assert_eq!(fs::read(&file)?, b"original");
+    let upper = dir.0.join("case.PNG");
+    fs::write(&upper, b"replace")?;
+    host.handle(save(upper.clone()))?;
+    assert_eq!(fs::read(upper)?, host.snapshot()?.scene.png(8192)?);
+    host.handle(save(dir.0.join("new")))?;
+    assert!(dir.0.join("new.png").is_file());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn export_does_not_replace_links_or_read_only_files() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    change(&mut host, Action::Artboard)?;
+    let file = dir.0.join("original.svg");
+    let link = dir.0.join("link.svg");
+    fs::write(&file, b"original")?;
+    std::os::unix::fs::symlink(&file, &link)?;
+    assert!(
+        host.handle(Command::ExportFromDialog(link.clone(), Format::Svg))
+            .is_err()
+    );
+    assert!(link.is_symlink());
+    let mut permissions = file.metadata()?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions)?;
+    assert!(
+        host.handle(Command::ExportFromDialog(file.clone(), Format::Svg))
+            .is_err()
+    );
+    assert_eq!(fs::read(&file)?, b"original");
+    Ok(())
+}
+
+#[test]
 fn edit_export_undo_preview_and_reopen() -> Result<()> {
     let dir = Temp::new();
     let mut h = Host::open(&dir.0)?;

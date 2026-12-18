@@ -446,5 +446,6 @@ fn intervening_revision_cancels_a_held_gesture_and_ignores_late_results() -> Res
 }
 
 mod composer;
+mod export;
 mod models;
 mod navigation;
