@@ -1,7 +1,7 @@
 use super::{Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{Answer, RunStart, ToolReceipt, WIRE_LIMIT, Worker};
-use model_gateway::{Gateway, Prompt, Update};
+use model_gateway::{Gateway, OutputLimit, Prompt, Update};
 use std::{path::PathBuf, process::Stdio, sync::mpsc::Sender};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -11,6 +11,18 @@ use tokio::{
 };
 
 const IPC_WAIT: Duration = Duration::from_secs(30);
+
+const RESUME: &str =
+    "The previous response hit its output limit. No operation from that response ran.
+Continue from the committed canvas and last tool result. Do not repeat completed edits or narration.
+For design work, plan only the next small part and submit one complete edit of a few nodes now.
+Never append to partial JSON. If only text remains, finish the reply briefly without repeating it.";
+
+#[derive(Default)]
+struct Budget {
+    used: usize,
+    recovered: bool,
+}
 
 async fn reply(
     stdin: &mut tokio::process::ChildStdin,
@@ -96,17 +108,16 @@ impl Process {
         )
         .await?;
         let mut observation = Some(self.observe(Step::Start).await?);
-        let mut calls = 0;
+        let mut budget = Budget::default();
         loop {
             let event = timeout(IPC_WAIT, receive(&mut reader))
                 .await
                 .context("Agent 进程 30 秒未响应，保留已提交内容")??;
             let step = match event {
                 Worker::Generate { instructions } => {
-                    calls += 1;
-                    ensure!(calls <= max_turns, "Agent 超出调用上限");
                     let obs = observation.take().context("缺少工具执行结果")?;
-                    reply(&mut stdin, self.generate(obs, &instructions).await?).await?;
+                    let answer = self.generate(obs, &instructions, &mut budget).await?;
+                    reply(&mut stdin, answer).await?;
                     continue;
                 }
                 Worker::Finish if observation.is_none() => {
@@ -153,7 +164,36 @@ impl Process {
         Ok(obs)
     }
 
-    async fn generate(&self, obs: super::Observation, instructions: &str) -> Result<Answer> {
+    async fn generate(
+        &self,
+        mut obs: super::Observation,
+        instructions: &str,
+        budget: &mut Budget,
+    ) -> Result<Answer> {
+        let max_turns = self.gateway.options().max_turns;
+        ensure!(
+            budget.used < max_turns,
+            "已达本次设计调用上限（{max_turns} 次），保留已提交内容"
+        );
+        budget.used += 1;
+        let result = self.request(&obs, instructions).await;
+        if budget.recovered || budget.used == max_turns {
+            return result;
+        }
+        let limit = match result {
+            Ok(answer) => return Ok(answer),
+            Err(error) => error.downcast::<OutputLimit>()?,
+        };
+        budget.recovered = true;
+        budget.used += 1;
+        let previous = obs.context["last_tool_result"].take();
+        drop(obs);
+        let next = self.observe(Step::Recover(limit, previous)).await?;
+        self.request(&next, &format!("{instructions}\n{RESUME}"))
+            .await
+    }
+
+    async fn request(&self, obs: &super::Observation, instructions: &str) -> Result<Answer> {
         let request = Prompt {
             model: &self.model,
             instructions,

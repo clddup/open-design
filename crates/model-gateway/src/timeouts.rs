@@ -273,6 +273,7 @@ async fn output_limit_preserves_reply_but_rejects_mutation() -> Result<()> {
             "{provider:?} {updates:?}"
         );
         let err = result.unwrap_err();
+        assert!(err.is::<OutputLimit>(), "{provider:?} {err}");
         assert!(err.to_string().contains("输出上限"), "{provider:?} {err}");
     }
     Ok(())
@@ -387,7 +388,7 @@ async fn unrelated_stops_are_not_output_limits() -> Result<()> {
     ];
     for (provider, stop) in cases {
         let (res, _) = connected(provider).await?.finish(vec![stop]).await?;
-        assert!(!res.unwrap_err().to_string().contains("输出上限"));
+        assert!(!res.unwrap_err().is::<OutputLimit>());
     }
     Ok(())
 }

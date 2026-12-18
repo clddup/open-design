@@ -26,6 +26,7 @@ pub struct Request {
 
 enum Feedback {
     Data(Value),
+    Recovery(model_gateway::OutputLimit, Value),
     Critique(Observation),
 }
 
@@ -36,6 +37,7 @@ struct Observation {
 }
 enum Step {
     Start,
+    Recover(model_gateway::OutputLimit, Value),
     Execute(Tool),
     Retry(design_api::InputError),
     Reviewed(review::Ticket, Result<String>),
@@ -338,6 +340,12 @@ impl Run {
             store.message(&self.conversation.id, role, &body)?;
         }
         let result = match feedback {
+            Ok(Feedback::Recovery(limit, previous)) => {
+                ensure!(self.base == e.doc.revision(), "画布已变化，未自动续做");
+                let detail = format!("从 v{} 继续。{limit}", self.base);
+                store.message(&self.conversation.id, "recovery", &detail)?;
+                return self.context(e, store, &previous);
+            }
             Ok(Feedback::Critique(capture)) => {
                 self.reviewing = Some(self.base);
                 return Ok(capture);
@@ -413,6 +421,7 @@ impl Run {
             }
             Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
             Step::Start => Ok(Value::Null),
+            Step::Recover(limit, previous) => return Ok(Feedback::Recovery(limit, previous)),
             Step::Retry(problem) => return Err(problem.into()),
             Step::Execute(Tool::Guidance { .. }) => Ok(json!("guidance loaded")),
             Step::Execute(Tool::Browse { offset }) => {

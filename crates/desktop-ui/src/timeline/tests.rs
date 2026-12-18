@@ -294,7 +294,7 @@ fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
         message("assistant", &reply),
         message("browse", "画板"),
         message("assistant", "  \r\n  "),
-        message("retry", "无效参数"),
+        message("recovery", "从 v1 继续。模型达到输出上限。"),
     ];
     let mut target = Offscreen::new(1420., 760., 1.).unwrap();
     let mut ctx = Context::new(Theme {
@@ -312,7 +312,12 @@ fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
         .filter(|(_, n)| {
             matches!(
                 n.label(),
-                Some("已检查设计对象" | "已请求修正参数" | "已读取画布结构")
+                Some(
+                    "已检查设计对象"
+                        | "已请求修正参数"
+                        | "已读取画布结构"
+                        | "输出截断，尝试分批继续"
+                )
             )
         })
         .map(|(_, n)| n.bounds().unwrap().y0)

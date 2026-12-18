@@ -13,7 +13,7 @@ pub use options::{Effort, ModelOptions};
 mod stream;
 mod transport;
 pub use catalog::{Model, Provider};
-pub use stream::Update;
+pub use stream::{OutputLimit, Update};
 
 #[derive(Clone)]
 pub struct Gateway {

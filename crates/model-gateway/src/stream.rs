@@ -13,6 +13,18 @@ use rig_core::{
     streaming::{Item, PartKind, StreamEvent},
 };
 
+/// Only emitted for an explicit protocol length stop, never for a broken stream.
+#[derive(Debug)]
+pub struct OutputLimit(String);
+
+impl std::fmt::Display for OutputLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OutputLimit {}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     Compacted,
@@ -187,7 +199,7 @@ impl Progress {
     ) -> Result<Answer> {
         let reason = response.finish_reason();
         if reason == Some(FinishReason::Length) {
-            return Err(self.output_limit(&response));
+            return Err(self.output_limit(&response).into());
         }
         ensure!(
             response.unfinished_calls().next().is_none(),
@@ -221,7 +233,7 @@ impl Progress {
         Ok(Answer { text, call })
     }
 
-    fn output_limit(&self, response: &CompletionResponse) -> anyhow::Error {
+    fn output_limit(&self, response: &CompletionResponse) -> OutputLimit {
         let usage = &response.usage;
         let mut counts = Vec::new();
         if let Some(total) = usage.output_tokens {
@@ -247,6 +259,6 @@ impl Progress {
         if !counts.is_empty() {
             message.push_str(&format!("（{} tokens）", counts.join("，")));
         }
-        anyhow::anyhow!(message)
+        OutputLimit(message)
     }
 }

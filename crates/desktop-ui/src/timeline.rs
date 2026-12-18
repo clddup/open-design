@@ -235,6 +235,7 @@ impl Timeline {
             "browse" => self.detail(ui, index, Icon::Layers, "已读取画布结构", text),
             "summary" => self.detail(ui, index, Icon::FileText, "思考摘要", text),
             "retry" => self.detail(ui, index, Icon::RotateCcw, "已请求修正参数", text),
+            "recovery" => self.detail(ui, index, Icon::RotateCcw, "输出截断，尝试分批继续", text),
             "stopped" => note(ui, Icon::Stop, text),
             "status" => note(ui, Icon::Check, text),
             _ => reply(ui, text),
