@@ -1,5 +1,5 @@
 //! One independent worker per user request. Network, credentials, and persistence stay in the host.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use design_api::{Answer, Domain, Input, Tool, WIRE_LIMIT, Worker};
 use std::io::{BufRead, Read, Write};
 
@@ -22,7 +22,7 @@ fn send(out: &mut impl Write, event: Worker) -> Result<()> {
 pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
     let mut guidance = "";
     let mut previous_error = None;
-    for _ in 0..16 {
+    loop {
         let instructions = format!(
             "{}\n{}",
             include_str!("../../../skills/foundation.md"),
@@ -65,5 +65,4 @@ pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
             }
         }
     }
-    Err(anyhow::anyhow!("设计任务达到本次调用上限")).context("worker stopped")
 }

@@ -1,14 +1,26 @@
 use super::{Event, Step};
 use anyhow::{Context, Result, ensure};
-use design_api::{WIRE_LIMIT, Worker};
+use design_api::{Tool, WIRE_LIMIT, Worker};
 use model_gateway::{Gateway, Prompt};
 use std::{path::PathBuf, process::Stdio, sync::mpsc::Sender};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
     sync::oneshot,
     time::{Duration, timeout},
 };
+
+const MAX_TURNS: usize = 16;
+
+async fn receive(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Worker> {
+    let mut line = Vec::new();
+    reader
+        .take(WIRE_LIMIT as u64)
+        .read_until(b'\n', &mut line)
+        .await?;
+    ensure!(line.last() == Some(&b'\n'), "Agent 已退出或消息超限");
+    Ok(serde_json::from_slice(&line)?)
+}
 
 pub(super) struct Process {
     pub path: PathBuf,
@@ -50,33 +62,35 @@ impl Process {
         let mut stdin = child.stdin.take().context("agent stdin")?;
         let mut reader = BufReader::new(child.stdout.take().context("agent stdout")?);
         let mut step = Step::Start;
-        loop {
-            let mut line = Vec::new();
-            (&mut reader)
-                .take(WIRE_LIMIT as u64)
-                .read_until(b'\n', &mut line)
-                .await?;
-            ensure!(line.last() == Some(&b'\n'), "Agent 已退出或消息超限");
-            match serde_json::from_slice::<Worker>(&line)? {
+        for _ in 0..MAX_TURNS {
+            let Worker::Generate { instructions } = receive(&mut reader).await? else {
+                anyhow::bail!("Agent 未请求生成");
+            };
+            let response = self.generate(step, &instructions).await?;
+            stdin.write_all(&response).await?;
+            stdin.flush().await?;
+            step = match receive(&mut reader).await? {
                 Worker::Finish => {
                     drop(stdin);
                     ensure!(child.wait().await?.success(), "Agent 异常退出");
                     return Ok(());
                 }
-                Worker::Generate { instructions } => {
-                    let response = self.generate(step, &instructions).await?;
-                    stdin.write_all(&response).await?;
-                    stdin.flush().await?;
-                    step = Step::Waiting;
-                }
-                Worker::Execute { operation } => step = Step::Execute(operation),
-                Worker::Retry { problem } => step = Step::Retry(problem),
+                Worker::Execute { operation } => Step::Execute(operation),
+                Worker::Retry { problem } => Step::Retry(problem),
+                Worker::Generate { .. } => anyhow::bail!("Agent 未返回操作"),
+            };
+        }
+        // The budget caps author requests, not the edit already returned by the last one.
+        if matches!(&step, Step::Execute(Tool::Edit { .. })) {
+            let obs = self.observe(step).await?;
+            if let Some(reason) = obs.context["last_tool_result"]["failed"].as_str() {
+                anyhow::bail!("已达调用上限，末次修改失败：{reason}");
             }
         }
+        anyhow::bail!("已达本次设计调用上限，保留已提交内容")
     }
 
     async fn observe(&self, step: Step) -> Result<super::Observation> {
-        ensure!(!matches!(step, Step::Waiting), "missing operation");
         let (tx, rx) = oneshot::channel();
         self.send(Event::Observe(step, tx))?;
         rx.await.context("任务已停止")?

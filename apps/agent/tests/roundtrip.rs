@@ -487,3 +487,6 @@ fn review_cannot_execute_an_unexpected_tool_call() {
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
+
+#[path = "roundtrip/budget.rs"]
+mod budget;

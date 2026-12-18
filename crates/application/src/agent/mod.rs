@@ -31,7 +31,6 @@ struct Observation {
 }
 enum Step {
     Start,
-    Waiting,
     Execute(Tool),
     Retry(String),
     Reviewed(review::Ticket, Result<String>),
@@ -359,7 +358,6 @@ impl Run {
             }
             Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
             Step::Start => Ok(Value::Null),
-            Step::Waiting => anyhow::bail!("missing operation"),
             Step::Retry(problem) => anyhow::bail!("invalid input: {problem}"),
             Step::Execute(Tool::Guidance { .. }) => Ok(json!("guidance loaded")),
             Step::Execute(Tool::Browse { offset }) => {
