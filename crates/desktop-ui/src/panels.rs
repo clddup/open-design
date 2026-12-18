@@ -39,11 +39,6 @@ impl Workbench {
                     ui.text(format!("v{}", self.state.revision))
                         .text_sm()
                         .muted();
-                    if ui.button("MCP").outline().small().clicked() {
-                        self.panels.mcp = !self.panels.mcp;
-                        self.panels.settings = None;
-                        self.panels.show_details();
-                    }
                     self.exports(ui);
                 }
                 self.toggle_details(ui);
@@ -52,9 +47,7 @@ impl Workbench {
 
     fn toggle_details(&mut self, ui: &mut Ui<'_>) {
         if ui.button("会话").outline().small().clicked() {
-            if self.panels.history_only || self.panels.mcp || self.panels.settings.is_some() {
-                self.panels.settings = None;
-                self.panels.mcp = false;
+            if self.panels.history_only {
                 self.panels.show_details();
             } else {
                 self.panels.hide_right = !self.panels.hide_right;
@@ -116,30 +109,44 @@ impl Workbench {
                     .placeholder("搜索会话")
                     .w_fill();
                 ui.scroll().fill().gap(4).children(|ui| self.sessions(ui));
-                ui.separator();
-                if ui
-                    .button(if self.panels.archived {
-                        "返回最近会话"
-                    } else {
-                        "已归档"
-                    })
-                    .ghost()
-                    .small()
-                    .clicked()
-                {
-                    self.panels.archived = !self.panels.archived;
-                }
-                if ui
-                    .button("围绕当前作品新建会话")
-                    .outline()
-                    .w_fill()
-                    .small()
-                    .disabled(self.state.scene.empty())
-                    .clicked()
-                {
-                    self.send(ui, Command::New { reuse: true });
-                }
+                self.sidebar_footer(ui);
             });
+    }
+
+    fn sidebar_footer(&mut self, ui: &mut Ui<'_>) {
+        ui.separator();
+        if ui
+            .button(if self.panels.archived {
+                "返回最近会话"
+            } else {
+                "已归档"
+            })
+            .ghost()
+            .small()
+            .clicked()
+        {
+            self.panels.archived = !self.panels.archived;
+        }
+        if ui
+            .button("围绕当前作品新建会话")
+            .outline()
+            .w_fill()
+            .small()
+            .disabled(self.state.scene.empty())
+            .clicked()
+        {
+            self.send(ui, Command::New { reuse: true });
+        }
+        ui.separator();
+        if ui
+            .button("设置")
+            .icon(cpui::IconName::Settings)
+            .ghost()
+            .tooltip(cpui::Shortcut::command(',').to_string())
+            .clicked()
+        {
+            self.open_settings(ui);
+        }
     }
 
     fn sessions(&mut self, ui: &mut Ui<'_>) {
@@ -186,14 +193,6 @@ impl Workbench {
 
     pub(super) fn details(&mut self, ui: &mut Ui<'_>, width: f32) {
         ui.column().w(width).h_fill().p(14).gap(12).children(|ui| {
-            if self.panels.settings.is_some() {
-                self.settings(ui);
-                return;
-            }
-            if self.panels.mcp {
-                self.sharing(ui);
-                return;
-            }
             self.session_header(ui);
             ui.scroll().fill().stick_to_end().gap(10).children(|ui| {
                 self.timeline(ui);

@@ -65,9 +65,6 @@ struct Workbench {
 struct Panels {
     settings: Option<settings::Settings>,
     history_only: bool,
-    mcp: bool,
-    client: String,
-    board_only: bool,
     hide_left: bool,
     hide_right: bool,
     left: f32,
@@ -104,25 +101,20 @@ impl App for Workbench {
             self.present_boards(ui);
             return;
         }
-        self.files(ui);
-        self.header(ui);
-        ui.separator();
-        let (w, _) = ui.window_size();
-        let right_width = self.panels.right.min(w * 0.43);
-        let narrow = self.panels.narrow(w);
-        self.panels.history_only &= narrow;
-        let left_visible = self.panels.history_only || (!self.panels.hide_left && !narrow);
-        ui.row().fill().items_stretch().children(|ui| {
-            if left_visible {
-                self.sidebar(ui);
-                split(ui, &mut self.panels.left, false);
+        if self.panels.settings.is_none() && ui.shortcut_pressed(cpui::Shortcut::command(',')) {
+            self.open_settings(ui);
+        }
+        if let Some(mut settings) = self.panels.settings.take() {
+            self.stage.display = None;
+            self.stage.invalidate();
+            if settings.show(ui, self) {
+                self.panels.settings = Some(settings);
+            } else {
+                ui.request_repaint();
             }
-            self.stage(ui);
-            if !self.panels.hide_right && !self.panels.history_only {
-                split(ui, &mut self.panels.right, true);
-                self.details(ui, right_width);
-            }
-        });
+        } else {
+            self.workspace(ui);
+        }
         if !self.notice.is_empty() {
             ui.row().w_fill().px(12).items_center().children(|ui| {
                 let danger = ui.theme().danger;
@@ -156,6 +148,28 @@ fn split(ui: &mut Ui<'_>, width: &mut f32, right: bool) {
 }
 
 impl Workbench {
+    fn workspace(&mut self, ui: &mut Ui<'_>) {
+        self.files(ui);
+        self.header(ui);
+        ui.separator();
+        let (w, _) = ui.window_size();
+        let right_width = self.panels.right.min(w * 0.43);
+        let narrow = self.panels.narrow(w);
+        self.panels.history_only &= narrow;
+        let left_visible = self.panels.history_only || (!self.panels.hide_left && !narrow);
+        ui.row().fill().items_stretch().children(|ui| {
+            if left_visible {
+                self.sidebar(ui);
+                split(ui, &mut self.panels.left, false);
+            }
+            self.stage(ui);
+            if !self.panels.hide_right && !self.panels.history_only {
+                split(ui, &mut self.panels.right, true);
+                self.details(ui, right_width);
+            }
+        });
+    }
+
     fn drain(&mut self) {
         while let Ok(result) = self.bridge.rx.try_recv() {
             match result {

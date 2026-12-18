@@ -163,6 +163,10 @@ impl Scene {
         self.layers.len()
     }
 
+    pub fn board_id(&self, index: usize) -> Option<&str> {
+        self.layers.get(index).map(|l| l.id.as_str())
+    }
+
     pub fn board_name(&self, index: usize) -> Option<&str> {
         self.name(&self.layers.get(index)?.id)
     }

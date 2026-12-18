@@ -15,7 +15,7 @@ cargo build --workspace --locked
 Windows 运行 `target\debug\od-desktop.exe`。不要只构建桌面包：同级的 `od-agent` 和 `od-mcp` 分别负责设计任务和外部只读连接。
 
 - 工作区默认在 macOS 的 `~/Library/Application Support/OpenDesign` 或 Windows 的 `%LOCALAPPDATA%\OpenDesign`。可用 `OD_WORKSPACE` 指定独立目录。在备份时退出应用并备份整个目录。
-- 从右侧「模型设置」选择 OpenAI 兼容或 Anthropic，填写完整请求地址（含 `/v1/chat/completions` 或 `/v1/messages`）、模型名称与密钥。仅本次启动有效。也可在启动环境中提供 `OD_PROVIDER`（`openai` 或 `anthropic`）、`OD_API_URL`、`OD_MODEL`（逗号分隔）、`OD_API_KEY`。仅本机地址允许 HTTP 或空密钥。
+- 从左下角「设置 → 模型服务」或右侧「模型设置」选择 OpenAI 兼容或 Anthropic，填写完整请求地址（含 `/v1/chat/completions` 或 `/v1/messages`）、模型名称与密钥。仅本次启动有效。也可在启动环境中提供 `OD_PROVIDER`（`openai` 或 `anthropic`）、`OD_API_URL`、`OD_MODEL`（逗号分隔）、`OD_API_KEY`。仅本机地址允许 HTTP 或空密钥。
 - 配置不会自动发送请求。发送消息会将会话上下文、设计结构、预览和当前引用的资料传给选定服务。需要支持流式工具调用与图片输入的模型。不要把密钥写进仓库或发到会话。
 - 设计 Agent 可按需调用同一模型做独立视觉复核，会产生额外请求。复核只看用户需求、参考资料和指定版本的截图，不能调用编辑工具。复核期间发生修改时会丢弃过期结果。会话中可展开复核意见并回看当时版本；意见不代表作品已验收。
 - 生成中可输入新要求，点「补充并继续」。宿主会先校验当前版本和选区，再停止原任务，用已提交的画布和同一会话重新开始；旧任务不能再写入。发送被拒绝时保留草稿。
@@ -25,7 +25,7 @@ Windows 运行 `target\debug\od-desktop.exe`。不要只构建桌面包：同级
 
 ## MCP 交付
 
-在「MCP」填写客户端备注，授权整份作品或所选画板。复制连接配置至可信的本机编程 Agent。配置含临时访问令牌，任何持有者都可以读取授权范围内的作品；不要发到聊天、日志或版本库。撤销或退出宿主即失效。外部客户端不能修改作品。
+打开左下角「设置 → 外部 Agent（MCP）」（⌘+, 或 Ctrl+, 打开设置），填写客户端备注，从下拉列表明确选择当前作品的某个画板或整份作品，再点「创建只读连接」。此页统一列出本次启动的所有连接、授权范围和最近访问。复制连接配置至可信的本机编程 Agent。配置含临时访问令牌，任何持有者都可以读取授权范围内的作品；不要发到聊天、日志或版本库。撤销或退出宿主即失效。外部客户端不能修改作品。
 
 先用 `list_designs` 查 ID，调用 `get_design` 得到 revision，同一批 `get_nodes`、`get_styles`、`get_preview`、`get_asset` 读取都使用该版本。下一批重新读取最新 revision，再通过 `get_changes` 对比。授权前的历史版本不可读。用 `get_components` 查询定义、实例与覆盖。对象坐标为解析布局后的父级局部坐标，含 `/` 的 ID 是只读实例后代。详见 [布局与组件](docs/adr/0002-design-projection.md)。
 

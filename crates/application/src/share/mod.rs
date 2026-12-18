@@ -17,6 +17,7 @@ mod query;
 pub struct Access {
     pub id: String,
     pub client: String,
+    pub label: String,
     pub design: String,
     pub board: Option<String>,
     pub port: u16,
@@ -75,6 +76,29 @@ impl Host {
             .collect()
     }
 
+    fn grant_label(&self, board: Option<&str>) -> Result<String> {
+        let range = if let Some(id) = board {
+            let node = self
+                .editor()
+                .doc
+                .nodes()
+                .get(id)
+                .filter(|n| matches!(n.content, Content::Artboard))
+                .context("请选择单个画板")?;
+            format!("画板「{}」", node.name)
+        } else {
+            "整份作品".to_owned()
+        };
+        let title = self
+            .store
+            .list()?
+            .into_iter()
+            .find(|c| c.id == self.current.id)
+            .context("会话已关闭")?
+            .title;
+        Ok(format!("{title} / {range}"))
+    }
+
     pub(super) fn grant(
         &mut self,
         design: String,
@@ -92,14 +116,7 @@ impl Host {
         ensure!(self.shares.len() < 16, "授权数量过多");
         let doc = &self.editor().doc;
         ensure!(!doc.nodes().is_empty(), "请先创建设计");
-        if let Some(id) = &board {
-            ensure!(
-                doc.nodes()
-                    .get(id)
-                    .is_some_and(|n| matches!(n.content, Content::Artboard)),
-                "请选择单个画板"
-            );
-        }
+        let label = self.grant_label(board.as_deref())?;
         let scope = Scope {
             root: self.store.root.clone(),
             design: design.clone(),
@@ -111,6 +128,7 @@ impl Host {
         let access = Access {
             id: Uuid::new_v4().to_string(),
             client,
+            label,
             design,
             board,
             port: listener.local_addr()?.port(),

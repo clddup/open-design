@@ -142,8 +142,6 @@ impl Workbench {
             self.text = value.to_owned();
             self.panels.edit_text = Some(id.clone());
             self.panels.show_details();
-            self.panels.mcp = false;
-            self.panels.settings = None;
         }
         if r.focused() && self.state.preview.is_none() {
             self.shortcuts(ui);
@@ -281,6 +279,31 @@ impl Workbench {
 }
 
 #[cfg(test)]
+pub(super) fn save_capture(target: &cpui::Offscreen, name: &str) -> Result<()> {
+    let pixels = target.snapshot();
+    if let Some(dir) = std::env::var_os("OD_LAYOUT_CAPTURES") {
+        use skia_safe::{EncodedImageFormat, surfaces};
+        let mut img =
+            surfaces::raster_n32_premul((pixels.width as i32, pixels.height as i32)).unwrap();
+        let mut map = img.canvas().peek_pixels().unwrap();
+        for (p, value) in map
+            .bytes_mut()
+            .unwrap()
+            .chunks_exact_mut(4)
+            .zip(&pixels.pixels)
+        {
+            p.copy_from_slice(&value.to_le_bytes());
+        }
+        let bytes = map.encode(EncodedImageFormat::PNG, None).unwrap();
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("{name}.png")),
+            bytes,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cpui::{Context, Offscreen, Theme};
@@ -298,26 +321,7 @@ mod tests {
             context.frame(&mut target, &mut app);
         }
         let area = app.stage.frame.as_ref().expect("stage laid out").area;
-        let pixels = target.snapshot();
-        if let Some(dir) = std::env::var_os("OD_LAYOUT_CAPTURES") {
-            use skia_safe::{EncodedImageFormat, surfaces};
-            let mut img =
-                surfaces::raster_n32_premul((pixels.width as i32, pixels.height as i32)).unwrap();
-            let mut map = img.canvas().peek_pixels().unwrap();
-            for (p, value) in map
-                .bytes_mut()
-                .unwrap()
-                .chunks_exact_mut(4)
-                .zip(&pixels.pixels)
-            {
-                p.copy_from_slice(&value.to_le_bytes());
-            }
-            let bytes = map.encode(EncodedImageFormat::PNG, None).unwrap();
-            std::fs::write(
-                std::path::Path::new(&dir).join(format!("ui-{width}.png")),
-                bytes,
-            )?;
-        }
+        save_capture(&target, &format!("ui-{width}"))?;
         assert_eq!(area.scale, scale);
         assert_eq!(area.x, if width >= 1000. { 245. } else { 0. });
         assert!(

@@ -85,6 +85,7 @@ impl Workbench {
     fn model_picker(&mut self, ui: &mut Ui<'_>) {
         let activity = &self.state.activity;
         let ready = !activity.models.is_empty();
+        let mut open = false;
         ui.separator();
         ui.row().w_fill().items_center().children(|ui| {
             if let Some(model) = activity.models.get(self.composer.model) {
@@ -101,9 +102,7 @@ impl Workbench {
                 ui.text("未配置模型").font_medium();
             }
             ui.spacer();
-            if ui.button("模型设置").small().outline().clicked() {
-                self.panels.settings = Some(Default::default());
-            }
+            open = ui.button("模型设置").small().outline().clicked();
         });
         if ready {
             ui.text(format!(
@@ -114,6 +113,9 @@ impl Workbench {
             .text_sm();
         } else {
             ui.text(&activity.service).muted().text_sm();
+        }
+        if open {
+            self.open_settings(ui);
         }
     }
 }
