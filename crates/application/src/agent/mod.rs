@@ -48,6 +48,7 @@ struct Run {
     restrict: bool,
     partial: String,
     reviewing: Option<u64>,
+    reads: inspect::ReadHistory,
     last_error: Option<String>,
     worker: JoinHandle<()>,
     events: Receiver<Event>,
@@ -184,6 +185,7 @@ impl Host {
             restrict: r.restrict,
             partial: String::new(),
             reviewing: None,
+            reads: Default::default(),
             last_error: None,
             worker: jobs.runtime.spawn(process.run()),
             events,
@@ -283,6 +285,10 @@ impl Run {
         task: &str,
     ) -> Result<Observation> {
         self.reviewing = None;
+        let is_read = matches!(
+            &step,
+            Step::Execute(Tool::Browse { .. } | Tool::Inspect { .. }) | Step::Reviewed(..)
+        );
         let result = match self.perform(e, store, step, task) {
             Ok(Feedback::Critique(capture)) => {
                 self.reviewing = Some(self.base);
@@ -302,11 +308,18 @@ impl Run {
                 json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."})
             }
         };
-        self.base = e.doc.revision();
-        self.context(e, store, result)
+        if self.base != e.doc.revision() {
+            self.reads = Default::default();
+            self.base = e.doc.revision();
+        }
+        let observation = self.context(e, store, &result)?;
+        if is_read && self.last_error.is_none() {
+            self.reads.remember(result)?;
+        }
+        Ok(observation)
     }
 
-    fn context(&self, e: &Editor, store: &Store, result: Value) -> Result<Observation> {
+    fn context(&self, e: &Editor, store: &Store, result: &Value) -> Result<Observation> {
         let mut messages = store.messages(&self.conversation.id)?;
         messages.retain(|m| m.role == "assistant" || m.role == "user");
         let history = messages.split_off(messages.len().saturating_sub(32));
@@ -337,6 +350,7 @@ impl Run {
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
+            "recent_reads":self.reads.results(),
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation {
             context,

@@ -1,4 +1,32 @@
 use super::*;
+use std::collections::VecDeque;
+
+const READ_BUDGET: usize = 32 * 1024;
+
+#[derive(Default)]
+pub(super) struct ReadHistory {
+    entries: VecDeque<(usize, Value)>,
+}
+
+impl ReadHistory {
+    pub fn remember(&mut self, result: Value) -> Result<()> {
+        let size = serde_json::to_vec(&result)?.len() + 1;
+        if size + 2 > READ_BUDGET {
+            return Ok(());
+        }
+        let mut used = 2 + self.entries.iter().map(|(n, _)| n).sum::<usize>();
+        while used + size > READ_BUDGET {
+            let (removed, _) = self.entries.pop_front().context("missing read history")?;
+            used -= removed;
+        }
+        self.entries.push_back((size, result));
+        Ok(())
+    }
+
+    pub fn results(&self) -> Vec<&Value> {
+        self.entries.iter().map(|(_, value)| value).collect()
+    }
+}
 
 pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<Value> {
     ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
@@ -34,4 +62,16 @@ pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {
         }
     }
     entries
+}
+
+#[test]
+fn history_evicts_whole_reads_and_skips_oversized_entries() {
+    let mut history = ReadHistory::default();
+    let latest = json!({"items":"新".repeat(8000)});
+    history
+        .remember(json!({"items":"旧".repeat(4000)}))
+        .unwrap();
+    history.remember(latest.clone()).unwrap();
+    history.remember(json!("a".repeat(READ_BUDGET))).unwrap();
+    assert_eq!(history.results(), [&latest]);
 }

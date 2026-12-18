@@ -20,6 +20,8 @@ by the original target ID. Use styles.color_from or styles.text_from to share a 
 or text style (no linked chains). Use layout.stack on containers for rows/columns; sibling z determines
 order, padding is top/right/bottom/left, grow shares spare space and absolute opts out.
 The nodes list is authored input. resolved_geometry and inspect.rendered show actual post-layout values.
+last_tool_result is your latest feedback. recent_reads retains earlier inspections, pages and review notes
+from this exact revision only. It is size-limited. Inspect missing details instead of guessing.
 IDs with / are read-only expanded children: edit the owning instance's overrides or the master.
 A restricted edit cannot reflow or restyle unselected objects through a shared dependency.
 
