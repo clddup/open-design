@@ -7,6 +7,7 @@ mod selection;
 mod settings;
 mod share;
 mod stage;
+mod timeline;
 use anyhow::Result;
 use application::{Action, Command, Format, Host, Selection, Snapshot};
 use bridge::Bridge;
@@ -84,6 +85,7 @@ struct Panels {
     rename: Option<String>,
     edit_text: Option<TextTarget>,
     exporting: bool,
+    timeline: timeline::Timeline,
 }
 
 impl Panels {
@@ -210,6 +212,7 @@ impl Workbench {
                     if switched || preview {
                         if switched {
                             self.panels.history_only = false;
+                            self.panels.timeline = Default::default();
                         }
                         self.restore_view();
                         self.panels.rename = None;

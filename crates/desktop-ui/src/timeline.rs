@@ -1,0 +1,252 @@
+use super::*;
+use application::{Phase, Progress};
+use cpui::{Bitmap, IconName as Icon};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+use storage::Message;
+
+#[derive(Default)]
+pub(super) struct Timeline {
+    expanded: HashSet<usize>,
+    images: HashMap<String, Bitmap>,
+}
+
+impl Workbench {
+    pub(super) fn timeline(&mut self, ui: &mut Ui<'_>, width: f32) {
+        let feed = &mut self.panels.timeline;
+        let mut preview = None;
+        let mut recover = None;
+        let state = &self.state;
+        feed.images
+            .retain(|id, _| state.thumbnails.contains_key(id));
+        for (index, msg) in state.messages.iter().enumerate() {
+            if msg.role == "status" && index > 0 && state.messages[index - 1].role == "assistant" {
+                continue;
+            }
+            ui.key((&state.current.id, index), |ui| {
+                if msg.role == "user" {
+                    feed.user(ui, msg, state, width);
+                } else if msg.role == "capture" {
+                    if feed.toggle(ui, index, Icon::Image, "已截取设计预览") {
+                        ui.column().w_fill().px(16).gap(5).children(|ui| {
+                            feed.images(ui, msg, state);
+                            ui.text(&msg.body).text_sm().muted().selectable();
+                        });
+                    }
+                } else if msg.role == "failed" {
+                    let last = index + 1 == state.messages.len()
+                        && state.activity.current_run.is_none()
+                        && state.preview.is_none();
+                    if feed.failure(ui, msg, last) {
+                        recover = state.messages[..index]
+                            .iter()
+                            .rev()
+                            .find(|m| m.role == "user");
+                    }
+                } else if feed.item(ui, index, msg) {
+                    preview = msg.revision;
+                }
+            });
+        }
+        ui.key((&state.current.id, state.messages.len()), |ui| {
+            feed.active(ui, state)
+        });
+        if let Some(m) = recover {
+            self.composer.recover(&state.current.id, &m.body);
+            ui.request_repaint();
+        }
+        if let Some(r) = preview {
+            self.send(ui, Command::Preview(Some(r)));
+        }
+    }
+}
+
+impl Timeline {
+    fn active(&mut self, ui: &mut Ui<'_>, state: &Snapshot) {
+        let activity = &state.activity;
+        if !activity.partial.is_empty() {
+            if activity.summary {
+                self.detail(
+                    ui,
+                    state.messages.len(),
+                    Icon::FileText,
+                    "思考摘要",
+                    &activity.partial,
+                );
+            } else {
+                reply(ui, &activity.partial);
+            }
+        }
+        if let Some(p) = &activity.progress {
+            live(ui, p, activity.reviewing);
+        }
+    }
+
+    fn user(&mut self, ui: &mut Ui<'_>, msg: &Message, state: &Snapshot, width: f32) {
+        ui.column()
+            .w_fill()
+            .items_end()
+            .py(6)
+            .gap(5)
+            .children(|ui| {
+                self.images(ui, msg, state);
+                ui.column()
+                    .max_w(width * 0.88)
+                    .bg_muted()
+                    .px(13)
+                    .py(9)
+                    .rounded(15)
+                    .children(|ui| {
+                        ui.text(&msg.body).selectable();
+                    });
+            });
+    }
+
+    fn images(&mut self, ui: &mut Ui<'_>, msg: &Message, state: &Snapshot) {
+        for a in &msg.references {
+            if let Some(png) = state.thumbnails.get(&a.digest)
+                && !self.images.contains_key(&a.digest)
+                && let Ok(bitmap) = Bitmap::from_png(png)
+            {
+                self.images.insert(a.digest.clone(), bitmap);
+            }
+            if let Some(image) = self.images.get(&a.digest) {
+                let (w, h) = image.size();
+                let k = (130. / w as f32).min(84. / h as f32).min(1.);
+                ui.image(image)
+                    .alt(&a.name)
+                    .size(w as f32 * k, h as f32 * k);
+            } else {
+                ui.text(&a.name).text_sm().muted().truncate();
+            }
+        }
+    }
+
+    fn item(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message) -> bool {
+        let text = msg.body.as_str();
+        if let Some(rev) = msg.revision {
+            if msg.role == "review" {
+                let label = format!("已复核设计 · v{rev}");
+                if self.toggle(ui, index, Icon::Eye, &label) {
+                    ui.text(text).text_sm().selectable();
+                    return ui.button("查看复核时的版本").small().ghost().clicked();
+                }
+                return false;
+            }
+            return ui
+                .button(format!("{text}  ·  v{rev}"))
+                .icon(Icon::Edit)
+                .small()
+                .ghost()
+                .tooltip("查看此版本")
+                .clicked();
+        }
+        match msg.role.as_str() {
+            "guidance" => note(ui, Icon::FileText, &format!("已读取 {text} 设计指南")),
+            "inspect" => self.detail(ui, index, Icon::Search, "已检查设计对象", text),
+            "browse" => self.detail(ui, index, Icon::Layers, "已读取画布结构", text),
+            "summary" => self.detail(ui, index, Icon::FileText, "思考摘要", text),
+            "retry" => self.detail(ui, index, Icon::RotateCcw, "操作未通过，已反馈给模型", text),
+            "stopped" => note(ui, Icon::Stop, text),
+            "status" => note(ui, Icon::Check, text),
+            _ => reply(ui, text),
+        }
+        false
+    }
+
+    fn toggle(&mut self, ui: &mut Ui<'_>, index: usize, icon: Icon, label: &str) -> bool {
+        let open = self.expanded.contains(&index);
+        if ui
+            .button(label)
+            .icon(icon)
+            .icon_end(if open {
+                Icon::ChevronUp
+            } else {
+                Icon::ChevronDown
+            })
+            .ghost()
+            .small()
+            .clicked()
+        {
+            if open {
+                self.expanded.remove(&index);
+            } else {
+                self.expanded.insert(index);
+            }
+            ui.request_repaint();
+        }
+        self.expanded.contains(&index)
+    }
+
+    fn detail(&mut self, ui: &mut Ui<'_>, index: usize, icon: Icon, label: &str, text: &str) {
+        if self.toggle(ui, index, icon, label) {
+            ui.column().w_fill().px(16).children(|ui| {
+                ui.text(text).text_sm().muted().selectable();
+            });
+        }
+    }
+
+    fn failure(&mut self, ui: &mut Ui<'_>, msg: &Message, last: bool) -> bool {
+        let danger = ui.theme().danger;
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            ui.icon(Icon::Alert).size(14).text_color(danger);
+            ui.text("任务失败").text_color(danger).font_semibold();
+        });
+        ui.text(&msg.body).text_sm().selectable();
+        last && ui
+            .button("重新编辑")
+            .small()
+            .outline()
+            .icon(Icon::Edit)
+            .clicked()
+    }
+}
+
+fn reply(ui: &mut Ui<'_>, body: &str) {
+    ui.column().w_fill().py(4).children(|ui| {
+        ui.text(body).selectable();
+    });
+}
+
+fn note(ui: &mut Ui<'_>, icon: Icon, text: &str) {
+    let muted = ui.theme().muted_foreground;
+    ui.row().w_fill().gap(7).items_center().children(|ui| {
+        ui.icon(icon).size(14).text_color(muted);
+        ui.text(text).text_sm().muted().truncate();
+    });
+}
+
+fn live(ui: &mut Ui<'_>, p: &Progress, review: Option<u64>) {
+    let elapsed = p.started.elapsed().as_secs();
+    let idle = p.last_event.elapsed().as_secs();
+    let action = if let Some(rev) = review {
+        format!("正在复核 v{rev}")
+    } else {
+        match p.phase {
+            Phase::Preparing => "整理设计上下文".into(),
+            Phase::Waiting => "等待模型响应".into(),
+            Phase::Connected => "已连接，等待输出".into(),
+            Phase::Thinking => "思考中".into(),
+            Phase::Replying => "正在回复".into(),
+            Phase::ReceivingTool(n) => format!("接收设计操作 · {:.1} KB", n as f32 / 1024.),
+            Phase::Validating => "检查设计操作".into(),
+        }
+    };
+    ui.row().w_fill().items_center().gap(7).children(|ui| {
+        ui.spinner().size(13);
+        ui.text(action).text_sm().muted().truncate();
+        ui.spacer();
+        ui.text(format!("{}:{:02}", elapsed / 60, elapsed % 60))
+            .text_sm()
+            .muted();
+    });
+    if idle >= 20 && review.is_none() {
+        ui.text(format!("{idle} 秒未收到新内容")).muted().text_sm();
+    }
+    ui.request_repaint_after(Duration::from_secs(1));
+}
+
+#[cfg(test)]
+mod tests;

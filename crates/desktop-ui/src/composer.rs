@@ -9,9 +9,18 @@ pub(super) struct Composer {
     model: usize,
     restrict: bool,
     focused: bool,
+    refocus: bool,
 }
 
 impl Composer {
+    pub(super) fn recover(&mut self, id: &str, text: &str) {
+        let draft = self.drafts.entry(id.to_owned()).or_default();
+        if draft.trim().is_empty() {
+            *draft = text.into();
+        }
+        self.refocus = true;
+    }
+
     pub(super) fn accepted(&mut self, id: &str, text: &str) {
         if self.drafts.get(id).is_some_and(|draft| draft == text) {
             self.drafts.remove(id);
@@ -44,39 +53,47 @@ impl Workbench {
             .gap(6)
             .children(|ui| {
                 self.scope_controls(ui);
-                let running = self.state.activity.current_run.is_some();
-                let session = &self.state.current.id;
-                let text = self.composer.drafts.entry(session.clone()).or_default();
-                let submit = self.composer.focused && take_submit(ui);
-                let input = ui
-                    .text_input(text)
-                    .multiline(3)
-                    .max_rows(6)
-                    .w_fill()
-                    .unframed()
-                    .aria_label("设计需求")
-                    .placeholder(if running {
-                        "补充要求…"
-                    } else if self.canvas.selected.is_empty() && self.canvas.region.is_none() {
-                        "描述你想做的设计…"
-                    } else {
-                        "想怎么调整这里？"
-                    });
-                let input = if self.state.scene.empty() {
-                    input.autofocus()
-                } else {
-                    input
-                }
-                .response();
-                self.composer.focused = input.focused();
-                let shortcut = submit && input.focused();
-                let empty = text.trim().is_empty();
+                let (empty, shortcut) = self.prompt_input(ui);
                 ui.row().w_fill().gap(4).items_center().children(|ui| {
                     self.references(ui);
                     self.model_picker(ui);
                     self.send_controls(ui, empty, shortcut);
                 });
             });
+    }
+
+    fn prompt_input(&mut self, ui: &mut Ui<'_>) -> (bool, bool) {
+        let running = self.state.activity.current_run.is_some();
+        let session = &self.state.current.id;
+        let text = self.composer.drafts.entry(session.clone()).or_default();
+        let submit = self.composer.focused && take_submit(ui);
+        let input = ui
+            .text_input(text)
+            .multiline(3)
+            .max_rows(6)
+            .w_fill()
+            .unframed()
+            .aria_label("设计需求")
+            .placeholder(if running {
+                "补充要求…"
+            } else if self.canvas.selected.is_empty() && self.canvas.region.is_none() {
+                "描述你想做的设计…"
+            } else {
+                "想怎么调整这里？"
+            });
+        let input = if self.state.scene.empty() {
+            input.autofocus()
+        } else {
+            input
+        }
+        .response();
+        if std::mem::take(&mut self.composer.refocus) {
+            ui.focus(&input);
+        }
+        self.composer.focused = input.focused();
+        let shortcut = submit && input.focused();
+        let empty = text.trim().is_empty();
+        (empty, shortcut)
     }
 
     fn send_controls(&mut self, ui: &mut Ui<'_>, empty: bool, shortcut: bool) {
@@ -209,11 +226,15 @@ impl Workbench {
             }
             ui.spacer();
         } else {
+            let hint = match &activity.progress {
+                Some(progress) => format!("当前任务 · {}", progress.model),
+                None => format!("{} · 会话、参考资料和画布预览", activity.service),
+            };
             let options = activity.models.iter().enumerate().collect::<Vec<_>>();
             ui.combobox(&mut self.composer.model, &options)
                 .aria_label("切换模型")
                 .w_fill()
-                .tooltip(format!("{} · 会话、参考资料和画布预览", activity.service));
+                .tooltip(hint);
         }
     }
 }

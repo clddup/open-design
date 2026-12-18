@@ -1,0 +1,138 @@
+use super::*;
+use cpui::{Context, Offscreen, Theme};
+use std::time::Instant;
+
+fn example() -> Result<(tempfile::TempDir, Workbench)> {
+    let dir = tempfile::tempdir()?;
+    let mut host = Host::open(dir.path())?;
+    let source = dir.path().join("Folio.opendesign");
+    std::fs::write(
+        &source,
+        include_bytes!("../../../../tests/fixtures/folio.json"),
+    )?;
+    host.handle(Command::Import(source))?;
+    let s = host.snapshot()?;
+    let id = &s.current.id;
+    let mut store = storage::Store::open(dir.path())?;
+    store.attach(id, &s.scene.png(640)?, "销售概览.png", true)?;
+    store.message(id, "user", "参考这张图，让销售概览更清晰。")?;
+    let a = store.attachments(id)?.remove(0);
+    store.detach(id, &a.digest)?;
+    for (role, text) in [
+        (
+            "assistant",
+            "我会把净销售额和趋势放在一起，让人一眼看出这个月的变化。",
+        ),
+        ("guidance", "Web 界面"),
+        ("inspect", "月度趋势、净销售额、折线图"),
+        (
+            "assistant",
+            "趋势图已经有了。我再检查一下渠道占比和订单状态。",
+        ),
+    ] {
+        store.message(id, role, text)?;
+        if role == "inspect" {
+            store.capture(
+                id,
+                &[storage::Attachment {
+                    digest: a.digest.clone(),
+                    name: "销售概览".into(),
+                    image: true,
+                }],
+            )?;
+        }
+    }
+    drop(store);
+    drop(host);
+    let mut app = workbench(Host::open(dir.path())?)?;
+    assert_eq!(app.state.thumbnails.len(), 1);
+    assert!(app.state.attachments.is_empty());
+    running(&mut app, id);
+    Ok((dir, app))
+}
+
+fn running(app: &mut Workbench, id: &str) {
+    app.state.activity.current_run = Some("example".into());
+    app.state.activity.running.push(id.to_owned());
+    app.state.activity.models = vec!["design-vision".into()];
+    app.state.activity.progress = Some(Progress {
+        started: Instant::now() - Duration::from_secs(24),
+        last_event: Instant::now(),
+        model: "design-vision".into(),
+        phase: Phase::ReceivingTool(14673),
+    });
+}
+
+#[test]
+fn ordered_messages_expand_and_keep_user_reference_after_reopen() -> Result<()> {
+    let (_dir, mut app) = example()?;
+    let mut target = Offscreen::new(1420., 900., 1.).unwrap();
+    let mut context = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    for _ in 0..4 {
+        context.frame(&mut target, &mut app);
+    }
+    stage::save_capture(&target, "conversation", &app)?;
+    click(&mut context, &mut target, &mut app, "已检查设计对象");
+    assert!(app.panels.timeline.expanded.contains(&4));
+    click(&mut context, &mut target, &mut app, "已截取设计预览");
+    assert!(app.panels.timeline.expanded.contains(&5));
+    stage::save_capture(&target, "conversation-detail", &app)?;
+    Ok(())
+}
+
+fn click(context: &mut Context, target: &mut Offscreen, app: &mut Workbench, label: &str) {
+    let nodes = context.accessibility().nodes;
+    let control = nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(label))
+        .unwrap()
+        .1
+        .bounds()
+        .unwrap();
+    context.input.pointer = Some((
+        (control.x0 + control.x1) as f32 / 2.,
+        (control.y0 + control.y1) as f32 / 2.,
+    ));
+    context.input.pressed = true;
+    context.frame(target, app);
+    context.input.released = true;
+    context.frame(target, app);
+    context.frame(target, app);
+}
+
+#[test]
+fn failure_can_be_edited_without_an_automatic_retry() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::open(dir.path())?;
+    let id = host.snapshot()?.current.id;
+    let mut store = storage::Store::open(dir.path())?;
+    let text = "帮我做一个深色的登录页面，标题用大号字体，登录按钮放在表单下方。";
+    store.message(&id, "user", text)?;
+    store.message(&id, "assistant", "我先安排表单和标题。")?;
+    store.message(&id, "failed", "等待模型服务超时")?;
+    let mut app = workbench(host)?;
+    app.state.activity.models = vec!["design-vision".into()];
+    let mut target = Offscreen::new(750., 500., 1.).unwrap();
+    let mut context = Context::new(Theme {
+        motion: 0.,
+        ..Theme::dark()
+    });
+    for _ in 0..4 {
+        context.frame(&mut target, &mut app);
+    }
+    stage::save_capture(&target, "conversation-failed", &app)?;
+    let (bridge, requests) = Bridge::recording();
+    app.bridge = bridge;
+    click(&mut context, &mut target, &mut app, "重新编辑");
+    assert!(requests.try_recv().is_err());
+    click(&mut context, &mut target, &mut app, "发送");
+    let (_, Command::Send(request), _) = requests.try_recv()? else {
+        panic!("missing send")
+    };
+    assert_eq!(request.text, text);
+    assert_eq!(request.conversation, id);
+    Ok(())
+}

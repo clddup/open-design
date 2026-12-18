@@ -247,8 +247,8 @@ impl Workbench {
             ui.scroll()
                 .fill()
                 .stick_to_end()
-                .gap(10)
-                .children(|ui| self.timeline(ui));
+                .gap(8)
+                .children(|ui| self.timeline(ui, width - 28.));
             if self.state.preview.is_none() {
                 ui.key("text-tools", |ui| self.text_tools(ui));
             }
@@ -256,54 +256,6 @@ impl Workbench {
                 self.compose(ui)
             });
         });
-    }
-
-    fn timeline(&mut self, ui: &mut Ui<'_>) {
-        let mut preview = None;
-        for (index, msg) in self.state.messages.iter().enumerate() {
-            if let Some(r) = msg.revision
-                && msg.role == "review"
-            {
-                let status = if r == self.state.revision {
-                    "当前版本"
-                } else {
-                    "历史版本"
-                };
-                ui.key((&self.state.current.id, index), |ui| {
-                    ui.collapsible(format!("视觉复核 · v{r} · {status}"))
-                        .children(|ui| {
-                            ui.text(&msg.body).text_sm().selectable();
-                            if ui.button("查看复核时的版本").ghost().small().clicked() {
-                                preview = Some(r);
-                            }
-                        });
-                });
-            } else if let Some(r) = msg.revision {
-                if ui
-                    .button(format!("v{r}   {}", msg.body))
-                    .small()
-                    .ghost()
-                    .clicked()
-                {
-                    preview = Some(r);
-                }
-            } else {
-                conversation_text(ui, &msg.role, &msg.body);
-            }
-        }
-        if self.state.activity.running.contains(&self.state.current.id) {
-            if !self.state.activity.partial.is_empty() {
-                ui.text(&self.state.activity.partial).selectable();
-            }
-            let status = match self.state.activity.reviewing {
-                Some(rev) => format!("正在独立复核 v{rev}…"),
-                None => "正在生成…".into(),
-            };
-            ui.text(status).muted().text_sm();
-        }
-        if let Some(r) = preview {
-            self.send(ui, Command::Preview(Some(r)));
-        }
     }
 
     fn session_header(&mut self, ui: &mut Ui<'_>) {
@@ -383,26 +335,5 @@ impl Workbench {
                 self.open_settings(ui);
             }
         });
-    }
-}
-
-fn conversation_text(ui: &mut Ui<'_>, role: &str, body: &str) {
-    match role {
-        "user" => {
-            ui.column()
-                .w_fill()
-                .bg_muted()
-                .p(10)
-                .rounded(8)
-                .children(|ui| {
-                    ui.text(body).selectable();
-                });
-        }
-        "status" => {
-            ui.text(body).muted().text_sm();
-        }
-        _ => {
-            ui.text(body).selectable();
-        }
     }
 }

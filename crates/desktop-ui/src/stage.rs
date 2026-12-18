@@ -353,13 +353,15 @@ pub(super) fn save_capture(target: &cpui::Offscreen, name: &str, app: &Workbench
         let mut img =
             surfaces::raster_n32_premul((pixels.width as i32, pixels.height as i32)).unwrap();
         let mut map = img.canvas().peek_pixels().unwrap();
+        let rgba = map.color_type() == skia_safe::ColorType::RGBA8888;
         for (p, value) in map
             .bytes_mut()
             .unwrap()
             .chunks_exact_mut(4)
             .zip(&pixels.pixels)
         {
-            p.copy_from_slice(&value.to_le_bytes());
+            let [b, g, r, _] = value.to_le_bytes();
+            p.copy_from_slice(&if rgba { [r, g, b, 255] } else { [b, g, r, 255] });
         }
         // Offscreen CPUI does not own the native swap chain. Exercise the same scene projection
         // into the reserved viewport for a layout reference, not a hardware composition test.
