@@ -71,12 +71,9 @@ impl Drop for Bridge {
 fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Response>>) {
     use mpsc::RecvTimeoutError;
     let mut wake = None;
+    let mut view = None;
     loop {
-        let next = if host.running() {
-            commands.recv_timeout(std::time::Duration::from_millis(30))
-        } else {
-            commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
+        let next = receive(&commands, host.running(), &mut view);
         let mut changed = false;
         match next {
             Ok((target, cmd, waker)) => {
@@ -115,6 +112,39 @@ fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Resp
             }
         }
     }
+}
+
+// Keep only the final view in a burst. Flush before switching, editing, or shutting down.
+fn receive(
+    commands: &Receiver<Request>,
+    running: bool,
+    pending: &mut Option<Request>,
+) -> Result<Request, mpsc::RecvTimeoutError> {
+    use mpsc::RecvTimeoutError;
+    if let Some((_, cmd, _)) = pending
+        && !matches!(cmd, Command::View(..))
+    {
+        return pending.take().ok_or(RecvTimeoutError::Disconnected);
+    }
+    let next = if running || pending.is_some() {
+        commands.recv_timeout(std::time::Duration::from_millis(35))
+    } else {
+        commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
+    };
+    let request = match next {
+        Ok(request) => request,
+        Err(e) => return pending.take().ok_or(e),
+    };
+    let replace = match (&pending, &request.1) {
+        (Some((_, Command::View(last, _), _)), Command::View(id, _)) => last == id,
+        (None, Command::View(..)) => true,
+        (None, _) => return Ok(request),
+        _ => false,
+    };
+    pending
+        .replace(request)
+        .filter(|_| !replace)
+        .ok_or(RecvTimeoutError::Timeout)
 }
 
 fn dispatch(

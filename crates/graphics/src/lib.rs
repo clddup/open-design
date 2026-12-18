@@ -82,7 +82,7 @@ pub struct Scene {
 type Children<'a> = BTreeMap<Option<&'a str>, Vec<&'a Node>>;
 
 fn empty_grid(c: &Canvas, view: View, dark: bool) {
-    use skia_safe::{Point, canvas::PointMode, paint::Cap};
+    use skia_safe::paint::Cap;
     let Some(bounds) = c.local_clip_bounds() else {
         return;
     };
@@ -96,7 +96,19 @@ fn empty_grid(c: &Canvas, view: View, dark: bool) {
         .set_anti_alias(true)
         .set_stroke_cap(Cap::Round)
         .set_stroke_width(1.6);
-    let pitch = 20. * view.zoom.log2().rem_euclid(1.).exp2();
+    // Fade between adjacent world-aligned scales instead of popping a new grid at 100%.
+    let phase = view.zoom.log2().rem_euclid(1.);
+    let pitch = 20. * phase.exp2();
+    for (spacing, opacity) in [(pitch, 1. - phase), (pitch * 0.5, phase)] {
+        if opacity > 0. {
+            paint.set_alpha_f(opacity);
+            grid_dots(c, bounds, view, spacing, &paint);
+        }
+    }
+}
+
+fn grid_dots(c: &Canvas, bounds: Rect, view: View, pitch: f32, paint: &Paint) {
+    use skia_safe::{Point, canvas::PointMode};
     let mut row = Vec::new();
     let mut x = view.x.rem_euclid(pitch);
     while x < bounds.right() {
@@ -106,7 +118,7 @@ fn empty_grid(c: &Canvas, view: View, dark: bool) {
     c.save();
     c.translate((0., view.y.rem_euclid(pitch)));
     for _ in 0..(bounds.bottom() / pitch).ceil() as u32 {
-        c.draw_points(PointMode::Points, &row, &paint);
+        c.draw_points(PointMode::Points, &row, paint);
         c.translate((0., pitch));
     }
     c.restore();

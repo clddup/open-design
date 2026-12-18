@@ -231,8 +231,10 @@ impl Workbench {
                         self.clear_focus();
                         self.panels.exporting = false;
                     }
-                    if first || self.state.preview.is_some() {
+                    if preview && self.state.preview.is_some() {
                         self.fit();
+                    } else if first && !switched && !preview {
+                        self.auto_fit();
                     }
                     self.canvas.selected.retain(|id| self.state.scene.has(id));
                 }

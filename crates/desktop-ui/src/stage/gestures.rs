@@ -494,3 +494,5 @@ fn composer_swaps_one_action_in_place_and_enter_never_stops() -> Result<()> {
     assert!(requests.try_recv().is_err());
     Ok(())
 }
+
+mod navigation;

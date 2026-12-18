@@ -49,11 +49,11 @@ impl Canvas {
                 self.selected.push(id.into());
             }
             if can_edit { Kind::Move } else { Kind::Pan }
-        } else {
-            if !extend {
-                self.selected.clear();
-            }
+        } else if extend {
             Kind::Marquee
+        } else {
+            self.selected.clear();
+            Kind::Pan
         };
         self.gesture = Some(Gesture {
             kind,
@@ -150,6 +150,10 @@ impl Canvas {
         self.gesture.is_some()
     }
 
+    pub fn panning(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| g.kind == Kind::Pan)
+    }
+
     pub fn translating(&self) -> bool {
         self.gesture.as_ref().is_some_and(|g| g.kind == Kind::Move)
     }
@@ -165,7 +169,7 @@ mod tests {
         state.view.zoom_at(anchor, 2.);
         assert_eq!(state.view.world(anchor), anchor);
         let scene = Scene::new(&design_core::Document::default()).unwrap();
-        state.begin(&scene, anchor, false, true);
+        state.begin(&scene, anchor, true, true);
         state.drag(&scene, (105., 120.));
         assert_eq!(state.marquee().unwrap()[1], (100.5, 105.5));
         state.cancel();

@@ -3,6 +3,7 @@ use cpui::{IconName as Icon, Key, Sizing};
 use graphics::{Area, Display, MotionCache, Overlay, View};
 use std::time::{Duration, Instant};
 mod movement;
+mod navigation;
 
 #[derive(PartialEq)]
 struct Frame {
@@ -35,6 +36,7 @@ pub(super) struct Stage {
     saved: Option<View>,
     fit: bool,
     movement: movement::Movement,
+    navigation: navigation::Navigation,
 }
 
 impl Stage {
@@ -109,7 +111,12 @@ impl Workbench {
                 ui.request_repaint();
                 return;
             }
+            let previous = self.canvas.view;
             self.interact(ui, &response);
+            if previous != self.canvas.view {
+                self.stage.navigation.manual = true;
+                self.stage.fit = false;
+            }
             let area = Area {
                 x: rect.x,
                 y: rect.y,
@@ -163,11 +170,8 @@ impl Workbench {
 
     fn interact(&mut self, ui: &mut Ui<'_>, r: &cpui::Response) {
         let bounds = r.rect();
-        if let Some(pinch) = ui.pinch_on(r) {
-            self.canvas.view.zoom_at(pinch.center, pinch.factor);
-        } else if r.hovered() {
-            self.canvas.view.x -= ui.input().scroll_x;
-            self.canvas.view.y -= ui.input().scroll;
+        if self.navigate(ui, r) {
+            return;
         }
         if ui.input().cancel || r.focused() && ui.take_key(Key::Escape) {
             self.clear_focus();
@@ -303,7 +307,7 @@ impl Workbench {
             .as_ref()
             .map_or((0., 0.), |f| (f.area.width / 2., f.area.height / 2.));
         if tool(ui, "缩小画布", Icon::Minus, true) {
-            self.canvas.view.zoom_at(center, 0.8);
+            self.stage.navigation.zoom(center, 0.8);
         }
         if ui
             .button(format!("{:.0}%", self.canvas.view.zoom * 100.))
@@ -312,10 +316,10 @@ impl Workbench {
             .ghost()
             .clicked()
         {
-            self.stage.fit = true;
+            self.fit();
         }
         if tool(ui, "放大画布", Icon::Plus, true) {
-            self.canvas.view.zoom_at(center, 1.25);
+            self.stage.navigation.zoom(center, 1.25);
         }
     }
 
@@ -333,6 +337,7 @@ impl Workbench {
     pub(super) fn restore_view(&mut self) {
         self.canvas = Canvas::default();
         self.stage.saved = None;
+        self.stage.navigation = Default::default();
         self.stage.fit = true;
         if let Some([x, y, zoom]) = self.state.current.view {
             self.canvas.view = View { x, y, zoom };
@@ -340,7 +345,14 @@ impl Workbench {
         }
     }
 
+    pub(super) fn auto_fit(&mut self) {
+        if !self.stage.navigation.manual && !self.canvas.dragging() {
+            self.fit();
+        }
+    }
+
     pub(super) fn fit(&mut self) {
+        self.stage.navigation = Default::default();
         self.stage.fit = true;
     }
 }
