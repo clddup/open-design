@@ -13,4 +13,5 @@ serde.workspace = true
 [dev-dependencies]
 base64.workspace = true
 application.workspace = true
+skia-safe.workspace = true
 uuid.workspace = true

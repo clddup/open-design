@@ -51,6 +51,8 @@ Windows 运行 `target\debug\od-desktop.exe`。不要只构建桌面包：同级
 
 先用 `list_designs` 查 ID，调用 `get_design` 得到 revision，同一批 `get_nodes`、`get_styles`、`get_preview`、`get_asset` 读取都使用该版本。下一批重新读取最新 revision，再通过 `get_changes` 对比。授权前的历史版本不可读。用 `get_components` 查询定义、实例与覆盖。对象坐标为解析布局后的父级局部坐标，含 `/` 的 ID 是只读实例后代。详见 [布局与组件](docs/adr/0002-design-projection.md)。
 
+下载 PNG 时，`get_asset` 的 `id` 用图片节点的 `content.asset`。小于 8 MiB 的图默认直接返回；更大的图或显式传 `offset: 0` 时按字节分页。逐页解码 `structuredContent.data`（Base64），固定作品、版本和素材 ID，将 `next_offset` 作为下次的 `offset`，直到它为 `null`。拼接后对照 `total_bytes` 和 ID（SHA-256）。[素材分页协议](docs/adr/0026-asset-pages.md)
+
 `get_styles` 的文字条目包含 `text.metrics`，给出本机排版后的行数、首行基线、字形边界和实际绘制偏移。基线和边界以文字框左上角为原点，已包含偏移，不要重复叠加。换设备或缺少字体可能导致排版差异，可用同一版本的 `get_preview` 对照。
 
 ## 验证和本机测试包

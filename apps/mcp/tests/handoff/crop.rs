@@ -3,6 +3,9 @@ use application::{Format, Reference};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::path::Path;
 
+#[path = "large.rs"]
+mod large;
+
 fn artwork(host: &mut Host, dir: &Path) -> Value {
     change(host, vec![], Action::Artboard);
     change(host, vec![], Action::AddText("Cover".into()));
@@ -89,11 +92,18 @@ fn cropping_keeps_the_asset_and_exposes_the_same_frame_through_stdio() {
         .unwrap();
     assert_eq!(item["content"], content);
     args["id"] = content["asset"].clone();
-    let asset = client.call("get_asset", args);
+    let asset = client.call("get_asset", args.clone());
     assert_eq!(
         asset["content"][0]["data"],
         package["assets"][content["asset"].as_str().unwrap()]
     );
+    args["offset"] = json!(0);
+    let page = client.call("get_asset", args);
+    assert_eq!(
+        page["structuredContent"]["data"],
+        asset["content"][0]["data"]
+    );
+    assert!(page["structuredContent"]["next_offset"].is_null());
     host.handle(Command::Mcp(false)).unwrap();
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();

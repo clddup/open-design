@@ -2342,6 +2342,7 @@ dependencies = [
  "design-api",
  "serde",
  "serde_json",
+ "skia-safe",
  "uuid",
 ]
 

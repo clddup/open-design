@@ -1,6 +1,6 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use design_api::read::{Page, Read};
+use design_api::read::{Asset, Page, Read};
 
 use std::collections::BTreeMap;
 type Published<'a> = BTreeMap<&'a str, &'a Node>;
@@ -65,7 +65,7 @@ impl Scope {
                 page(&doc, a, Some, |n| style(n, &source, &mut fonts))?
             }
             Read::Components(a) => page(&doc, a, component, Ok)?,
-            Read::Asset(a) => return asset(store, &doc, &a.id),
+            Read::Asset(a) => return asset(store, &doc, a),
             Read::Preview(_) => unreachable!(),
             Read::Changes(a) => {
                 ensure!(a.since <= revision, "invalid range");
@@ -165,25 +165,40 @@ fn text(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
 }
 
-fn asset(store: &Store, doc: &Published<'_>, id: &str) -> Result<Value> {
+fn png_asset(a: &Asset, bytes: &[u8]) -> Result<Value> {
+    if a.offset.is_none() && bytes.len() < 8 * 1024 * 1024 {
+        return Ok(
+            json!({"content":[{"type":"image","mimeType":"image/png","data":STANDARD.encode(bytes)}]}),
+        );
+    }
+    let offset = a.offset.unwrap_or_default();
+    ensure!(offset < bytes.len(), "invalid asset offset");
+    let end = (offset + 1536 * 1024).min(bytes.len());
+    Ok(text(json!({
+        "design_id":a.design_id,"revision":a.revision,"id":a.id,
+        "mimeType":"image/png","encoding":"base64","total_bytes":bytes.len(),
+        "offset":offset,"next_offset":(end < bytes.len()).then_some(end),
+        "data":STANDARD.encode(&bytes[offset..end])
+    })))
+}
+
+fn asset(store: &Store, doc: &Published<'_>, a: &Asset) -> Result<Value> {
+    let id = a.id.as_str();
     for n in doc.values() {
         if let Content::Image { asset, .. } = &n.content
             && asset == id
         {
-            let bytes = store.asset(asset)?;
-            ensure!(
-                bytes.len() < 8 * 1024 * 1024,
-                "asset exceeds transport limit"
-            );
-            return Ok(
-                json!({"content":[{"type":"image","mimeType":"image/png","data":STANDARD.encode(bytes)}]}),
-            );
+            return png_asset(a, &store.asset(asset)?);
         }
     }
     let n = doc.get(id).copied().context("asset unavailable")?;
     ensure!(
         matches!(n.content, Content::Path { .. }),
         "asset unavailable"
+    );
+    ensure!(
+        a.offset.is_none(),
+        "offset is only supported for PNG assets"
     );
     let mut artboard = n.clone();
     artboard.content = Content::Artboard;

@@ -42,6 +42,9 @@ pub struct Asset {
     pub design_id: String,
     pub revision: u64,
     pub id: String,
+    /// PNG byte offset. Start at 0 to force paging even for small images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -77,7 +80,7 @@ tools! {
     Styles(Page) => "get_styles","Read resolved color, typography, token references and layout. text.metrics includes first_baseline and ink_xywh in text-local units after paint_offset.";
     Components(Page) => "get_components","Read authorized component definitions, instance links and overrides. Out-of-scope masters remain private; use get_nodes for instances.";
     Preview(Preview) => "get_preview","Render the design or one authorized artboard as PNG.";
-    Asset(Asset) => "get_asset","Retrieve a referenced asset by ID, never a file path.";
+    Asset(Asset) => "get_asset","Retrieve a referenced PNG by SHA-256 or SVG by path node ID. PNGs >=8 MiB or with offset return base64 pages: decode data per page and request next_offset as offset at the same revision until null. Verify the combined bytes against the ID.";
     Changes(Changes) => "get_changes","List changed and removed IDs since an authorized revision.";
 }
 
