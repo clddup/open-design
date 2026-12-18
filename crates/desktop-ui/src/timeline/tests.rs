@@ -15,9 +15,8 @@ fn example() -> Result<(tempfile::TempDir, Workbench)> {
     let id = &s.current.id;
     let mut store = storage::Store::open(dir.path())?;
     store.attach(id, &s.scene.png(640)?, "销售概览.png", true)?;
-    store.message(id, "user", "参考这张图，让销售概览更清晰。")?;
     let a = store.attachments(id)?.remove(0);
-    store.detach(id, &a.digest)?;
+    store.message(id, "user", "参考这张图，让销售概览更清晰。")?;
     for (role, text) in [
         (
             "assistant",
@@ -361,13 +360,12 @@ fn paused_turn_reopens_and_continues_only_on_click_without_sending_the_draft() -
             .all(|(_, cmd, _)| matches!(cmd, Command::View(..)))
     );
     click(&mut ctx, &mut target, &mut app, "继续生成");
-    let (_, Command::Send(request), _) = requests.try_recv()? else {
+    let (_, Command::Resume(request), _) = requests.try_recv()? else {
         panic!("missing continuation")
     };
     assert_eq!(request.conversation, id);
     assert_eq!(request.scope.base, app.state.revision);
     assert_eq!(request.text, "从当前画布继续，分小批完成剩余内容。");
-    app.composer.accepted(&id, &request.text);
     click(&mut ctx, &mut target, &mut app, "发送");
     let (_, Command::Send(draft_request), _) = requests.try_recv()? else {
         panic!("missing draft")

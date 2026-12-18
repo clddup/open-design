@@ -61,7 +61,7 @@ impl Store {
         }
         let db = Connection::open(root.join("workspace.sqlite"))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 2, "This workspace requires a newer app.");
+        ensure!(version <= 3, "This workspace requires a newer app.");
         db.execute_batch(include_str!("schema.sql"))?;
         Ok(Self {
             db,
@@ -183,12 +183,10 @@ impl Store {
     }
 
     pub fn message(&mut self, id: &str, role: &str, text: &str) -> Result<()> {
-        let refs = if role == "user" {
-            self.attachments(id)?
-        } else {
-            Vec::new()
-        };
-        self.append_message(id, role, text, &refs)
+        if role == "user" {
+            return self.submit(id, text, true).map(drop);
+        }
+        self.append_message(id, role, text, &[])
     }
 
     pub fn capture(&mut self, id: &str, images: &[Attachment]) -> Result<()> {
@@ -208,6 +206,18 @@ impl Store {
         refs: &[Attachment],
     ) -> Result<()> {
         let tx = self.db.transaction()?;
+        Self::insert_message(&tx, id, role, text, refs)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn insert_message(
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        role: &str,
+        text: &str,
+        refs: &[Attachment],
+    ) -> Result<()> {
         if !refs.is_empty() {
             tx.execute(
                 "INSERT INTO messages(conversation,role,body) VALUES(?,'references',?)",
@@ -230,7 +240,6 @@ impl Store {
             title=CASE WHEN title='新会话' AND ?='user' AND ?!='' THEN ? ELSE title END WHERE id=?",
             params![role, title, title, id],
         )?;
-        tx.commit()?;
         Ok(())
     }
 

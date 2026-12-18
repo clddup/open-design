@@ -57,6 +57,7 @@ enum Event {
 }
 struct Run {
     conversation: Conversation,
+    references: Vec<storage::Attachment>,
     base: u64,
     selected: Vec<String>,
     region: Option<[f32; 4]>,
@@ -196,7 +197,12 @@ impl Host {
         Ok(())
     }
 
-    pub(super) fn start(&mut self, r: Request, replacing: Option<&str>) -> Result<()> {
+    pub(super) fn start(
+        &mut self,
+        r: Request,
+        replacing: Option<&str>,
+        use_draft: bool,
+    ) -> Result<()> {
         self.validate_request(&r)?;
         let jobs = &self.jobs;
         let active = jobs
@@ -209,7 +215,7 @@ impl Host {
         if let Some(id) = replacing {
             self.stop(id)?;
         }
-        self.store.message(&self.current.id, "user", &r.text)?;
+        let references = self.store.submit(&self.current.id, &r.text, use_draft)?;
         let jobs = &mut self.jobs;
         let (sender, events) = mpsc::channel();
         let id = Uuid::new_v4().to_string();
@@ -222,6 +228,7 @@ impl Host {
         };
         let job = Run {
             conversation: self.current.clone(),
+            references,
             base: r.scope.base,
             selected: r.scope.ids,
             region: r.region,
@@ -401,7 +408,7 @@ impl Run {
         if let Some(area) = focus {
             images.push(STANDARD.encode(e.scene.crop(area, 1024)?));
         }
-        let refs = assets::references(store, &self.conversation.id, &mut images)?;
+        let refs = assets::references(store, &self.references, &mut images)?;
         let (issues, coverage) = inspect::text_issues(&e.scene);
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
@@ -471,7 +478,7 @@ impl Run {
             !label.trim().is_empty() && label.len() <= 512,
             "invalid edit label"
         );
-        assets::authorize(&e.doc, store, &self.conversation.id, &changes)?;
+        assets::authorize(&e.doc, &self.references, &changes)?;
         let selected = self.restrict.then_some(self.selected.as_slice());
         let inverse = e.submit(
             store,

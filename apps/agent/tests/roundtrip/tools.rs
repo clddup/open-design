@@ -416,6 +416,7 @@ fn authorized_reference_can_be_reframed_after_a_rejected_crop() {
         model: view.activity.first_model().unwrap(),
     }))
     .unwrap();
+    assert!(host.snapshot().unwrap().attachments.is_empty());
     until(&mut host, |h| !h.running());
     provider.join().unwrap();
     drop(host);

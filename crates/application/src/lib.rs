@@ -60,6 +60,7 @@ pub enum Command {
     Revoke(String),
     Mcp(bool),
     Send(Request),
+    Resume(Request),
     Redirect(String, Request),
     Stop(String),
     New {
@@ -268,8 +269,9 @@ impl Host {
             } => self.grant(design, client, board),
             Command::Revoke(id) => self.revoke(id),
             Command::Mcp(enabled) => self.set_mcp(enabled),
-            Command::Send(request) => self.start(request, None),
-            Command::Redirect(id, request) => self.start(request, Some(&id)),
+            Command::Send(request) => self.start(request, None, true),
+            Command::Resume(request) => self.start(request, None, false),
+            Command::Redirect(id, request) => self.start(request, Some(&id), true),
             Command::Stop(id) => self.stop(&id),
             Command::New { reuse } => {
                 let id = self.store.create(reuse.then_some(&self.current.design))?;

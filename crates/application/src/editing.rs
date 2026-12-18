@@ -32,8 +32,13 @@ impl Host {
             editor.doc.revision() == s.base,
             "设计版本已经变化，请重新选择"
         );
+        let refs = if matches!(a, Action::Image(_)) {
+            self.store.attachments(&self.current.id)?
+        } else {
+            Vec::new()
+        };
         let (edit, label) = a.build(&editor.doc, &editor.scene, s.ids)?;
-        assets::authorize(&editor.doc, &self.store, &self.current.id, &edit)?;
+        assets::authorize(&editor.doc, &refs, &edit)?;
         Ok((edit, label))
     }
 

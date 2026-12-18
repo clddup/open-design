@@ -22,15 +22,6 @@ pub(super) fn local(path: &Path, max: u64) -> Result<Vec<u8>> {
 impl Host {
     pub(super) fn reference(&mut self, conversation: &str, reference: Reference) -> Result<()> {
         ensure!(self.current.id == conversation, "会话已切换");
-        ensure!(
-            !self
-                .jobs
-                .activity(conversation)
-                .running
-                .iter()
-                .any(|id| id == conversation),
-            "生成期间不能改变此任务的附件"
-        );
         let (name, data) = match reference {
             Reference::File(path) => {
                 let name = path
@@ -57,15 +48,7 @@ impl Host {
     }
 }
 
-pub(super) fn authorize(doc: &Document, store: &Store, session: &str, edit: &Edit) -> Result<()> {
-    if !edit
-        .put
-        .iter()
-        .any(|n| matches!(n.content, Content::Image { .. }))
-    {
-        return Ok(());
-    }
-    let refs = store.attachments(session)?;
+pub(super) fn authorize(doc: &Document, refs: &[storage::Attachment], edit: &Edit) -> Result<()> {
     for node in &edit.put {
         if let Content::Image { asset, .. } = &node.content {
             ensure!(
@@ -83,11 +66,11 @@ pub(super) fn authorize(doc: &Document, store: &Store, session: &str, edit: &Edi
 
 pub(super) fn references(
     store: &Store,
-    session: &str,
+    attachments: &[storage::Attachment],
     images: &mut Vec<String>,
 ) -> Result<Vec<Value>> {
     let mut refs = vec![];
-    for a in store.attachments(session)? {
+    for a in attachments {
         let data = store.asset(&a.digest)?;
         if a.image {
             images.push(STANDARD.encode(graphics::normalize(&data, 1024)?));

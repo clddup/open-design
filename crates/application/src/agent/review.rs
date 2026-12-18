@@ -37,7 +37,7 @@ impl Run {
             images.push(STANDARD.encode(png));
             captures.push(json!({"id":id,"image_number":images.len(),"world_xywh":area}));
         }
-        let refs = assets::references(store, &self.conversation.id, &mut images)?;
+        let refs = assets::references(store, &self.references, &mut images)?;
         let brief = self.review_brief(store)?;
         let context = json!({"revision":self.base,"user_brief":brief,
             "design_captures":captures,"reference_material":refs});

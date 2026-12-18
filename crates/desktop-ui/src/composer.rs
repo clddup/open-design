@@ -46,7 +46,7 @@ impl Workbench {
             ui.take_key(Key::Escape);
             self.send(ui, Command::Stop(id.clone()));
         }
-        let hover = ui.files_hovering() && self.state.activity.current_run.is_none();
+        let hover = ui.files_hovering();
         let theme = ui.theme();
         let panel = ui
             .column()
@@ -149,7 +149,14 @@ impl Workbench {
             && let Some(model) = model
         {
             let text = self.composer.drafts[&self.state.current.id].clone();
-            self.submit_prompt(ui, model, run, text);
+            let request = self.prompt(model, text);
+            self.send(
+                ui,
+                match run {
+                    Some(id) => Command::Redirect(id, request),
+                    None => Command::Send(request),
+                },
+            );
             self.composer.refocus = clicked;
         }
     }
@@ -159,31 +166,19 @@ impl Workbench {
             self.notice = "请先选择模型".into();
             return;
         };
-        self.submit_prompt(
-            ui,
-            model,
-            None,
-            "从当前画布继续，分小批完成剩余内容。".into(),
-        );
+        let request = self.prompt(model, "从当前画布继续，分小批完成剩余内容。".into());
+        self.send(ui, Command::Resume(request));
     }
 
-    fn submit_prompt(&mut self, ui: &Ui<'_>, model: Choice, run: Option<String>, text: String) {
-        let conversation = self.state.current.id.clone();
-        let request = Request {
+    fn prompt(&self, model: Choice, text: String) -> Request {
+        Request {
             text,
-            conversation,
+            conversation: self.state.current.id.clone(),
             model,
             restrict: self.composer.restrict,
             region: self.canvas.region_xywh(),
             scope: self.selection(),
-        };
-        self.send(
-            ui,
-            match run {
-                Some(id) => Command::Redirect(id, request),
-                None => Command::Send(request),
-            },
-        );
+        }
     }
 
     fn scope_controls(&mut self, ui: &mut Ui<'_>) {

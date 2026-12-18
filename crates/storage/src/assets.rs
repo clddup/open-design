@@ -60,9 +60,15 @@ impl Store {
     }
 
     pub fn attachments(&self, conversation: &str) -> Result<Vec<Attachment>> {
-        let mut stmt = self.db.prepare(
-            "SELECT digest,name,image FROM attachments WHERE conversation=? ORDER BY rowid",
-        )?;
+        Self::files(&self.db, conversation, false)
+    }
+
+    fn files(db: &Connection, conversation: &str, sent: bool) -> Result<Vec<Attachment>> {
+        let mut stmt = db.prepare(if sent {
+            "SELECT digest,name,image FROM sent_attachments WHERE conversation=? ORDER BY rowid"
+        } else {
+            "SELECT digest,name,image FROM attachments WHERE conversation=? ORDER BY rowid"
+        })?;
         Ok(stmt
             .query_map([conversation], |r| {
                 Ok(Attachment {
@@ -74,10 +80,35 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Bind the draft and its history entry atomically. A continuation reuses
+    /// the last sent set, never the files being composed for the next turn.
+    pub fn submit(&mut self, id: &str, text: &str, use_draft: bool) -> Result<Vec<Attachment>> {
+        let tx = self.db.transaction()?;
+        let draft = if use_draft {
+            Self::files(&tx, id, false)?
+        } else {
+            Vec::new()
+        };
+        Self::insert_message(&tx, id, "user", text, &draft)?;
+        let references = if draft.is_empty() {
+            Self::files(&tx, id, true)?
+        } else {
+            tx.execute("DELETE FROM sent_attachments WHERE conversation=?", [id])?;
+            tx.execute(
+                "INSERT INTO sent_attachments SELECT * FROM attachments WHERE conversation=? ORDER BY rowid",
+                [id],
+            )?;
+            tx.execute("DELETE FROM attachments WHERE conversation=?", [id])?;
+            draft
+        };
+        tx.commit()?;
+        Ok(references)
+    }
+
     pub fn attach(&self, conversation: &str, bytes: &[u8], name: &str, image: bool) -> Result<()> {
         ensure!(
             self.attachments(conversation)?.len() < MAX_ATTACHMENTS,
-            "每个会话最多引用 {MAX_ATTACHMENTS} 份附件"
+            "每条消息最多添加 {MAX_ATTACHMENTS} 个附件"
         );
         let id = self.save_asset(bytes)?;
         self.db.execute(
@@ -95,6 +126,86 @@ impl Store {
             )? == 1,
             "unknown attachment"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace() -> Result<Store> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        Ok(Store {
+            db,
+            root: PathBuf::new(),
+        })
+    }
+
+    fn draft(store: &Store, id: &str, name: &str) -> Result<Attachment> {
+        let digest = digest(name.as_bytes());
+        store.db.execute(
+            "INSERT INTO attachments VALUES(?,?,?,1)",
+            params![id, digest, name],
+        )?;
+        Ok(Attachment {
+            digest,
+            name: name.into(),
+            image: true,
+        })
+    }
+
+    #[test]
+    fn upgrade_moves_only_remaining_files_from_the_last_user_message_once() -> Result<()> {
+        let mut s = workspace()?;
+        s.db.execute_batch("DROP TABLE sent_attachments; PRAGMA user_version=2;")?;
+        let id = s.create(None)?;
+        let removed = draft(&s, &id, "removed.png")?;
+        s.detach(&id, &removed.digest)?;
+        let sent = draft(&s, &id, "sent.png")?;
+        s.append_message(&id, "user", "old", &[sent, removed])?;
+        s.message(&id, "assistant", "reply")?;
+        let pending = draft(&s, &id, "next.png")?;
+        s.capture(&id, &[pending])?;
+        s.db.execute_batch(include_str!("schema.sql"))?;
+        let files = s.attachments(&id)?;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "next.png");
+        let refs = s.submit(&id, "continue", false)?;
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].name, "sent.png");
+        draft(&s, &id, "sent.png")?;
+        s.db.execute_batch(include_str!("schema.sql"))?;
+        assert_eq!(s.attachments(&id)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_send_rolls_back_history_context_and_draft_together() -> Result<()> {
+        let mut s = workspace()?;
+        let id = s.create(None)?;
+        let other = s.create(None)?;
+        draft(&s, &other, "other.png")?;
+        draft(&s, &id, "first.png")?;
+        s.submit(&id, "first", true)?;
+        draft(&s, &id, "next.png")?;
+        s.db.execute_batch(
+            "CREATE TEMP TRIGGER block BEFORE DELETE ON attachments
+            BEGIN SELECT RAISE(ABORT,'failed write'); END;",
+        )?;
+        assert!(s.submit(&id, "next", true).is_err());
+        assert_eq!(s.messages(&id)?.len(), 1);
+        assert_eq!(s.attachments(&id)?[0].name, "next.png");
+        assert_eq!(Store::files(&s.db, &id, true)?[0].name, "first.png");
+        s.db.execute_batch("DROP TRIGGER block;")?;
+        s.submit(&id, "next", true)?;
+        assert!(s.attachments(&id)?.is_empty());
+        assert_eq!(s.attachments(&other)?[0].name, "other.png");
+        let refs = s.submit(&id, "follow up", true)?;
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].name, "next.png");
+        assert!(s.messages(&id)?[2].references.is_empty());
         Ok(())
     }
 }

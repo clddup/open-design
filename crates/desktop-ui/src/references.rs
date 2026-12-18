@@ -39,7 +39,7 @@ impl Workbench {
             return;
         }
         if paths.len() + self.state.attachments.len() > MAX_ATTACHMENTS {
-            self.notice = format!("每个会话最多添加 {MAX_ATTACHMENTS} 个附件");
+            self.notice = format!("每条消息最多添加 {MAX_ATTACHMENTS} 个附件");
             return;
         }
         self.panels.show_details();
@@ -50,10 +50,6 @@ impl Workbench {
     }
 
     fn reference(&mut self, ui: &Ui<'_>, reference: Reference) {
-        if self.state.activity.current_run.is_some() {
-            self.notice = "生成期间不能更改附件".into();
-            return;
-        }
         self.send(
             ui,
             Command::Reference(self.state.current.id.clone(), reference),
@@ -73,7 +69,6 @@ impl Workbench {
             .icon(Icon::Plus)
             .icon_only()
             .tooltip("添加附件")
-            .disabled(self.state.activity.current_run.is_some())
             .clicked()
         {
             ui.show_file_dialog(
@@ -141,7 +136,6 @@ impl Workbench {
                 .icon_only()
                 .small()
                 .ghost()
-                .disabled(self.state.activity.current_run.is_some())
                 .tooltip("移除附件")
                 .clicked()
             {

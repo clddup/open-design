@@ -187,3 +187,17 @@ fn dragging_files_highlights_the_prompt_and_mixed_design_drop_is_rejected() -> R
     assert!(requests.try_recv().is_err());
     Ok(())
 }
+
+#[test]
+fn running_does_not_disable_the_next_attachment_or_its_remove_button() -> Result<()> {
+    let mut d = Desk::new(750., 500.)?;
+    d.app.state.activity.current_run = Some("active".into());
+    d.click("设计需求");
+    d = paste_image(d)?;
+    wait_for_count(&mut d, 1);
+    d.app.state.activity.current_run = Some("active".into());
+    d.frame();
+    d.click("移除附件 剪贴板图片");
+    wait_for_count(&mut d, 0);
+    Ok(())
+}

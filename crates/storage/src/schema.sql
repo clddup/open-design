@@ -24,10 +24,26 @@ CREATE TABLE IF NOT EXISTS attachments(
     conversation TEXT NOT NULL REFERENCES conversations(id), digest TEXT NOT NULL,
     name TEXT NOT NULL, image INTEGER NOT NULL, PRIMARY KEY(conversation,digest)
 );
+CREATE TABLE IF NOT EXISTS sent_attachments(
+    conversation TEXT NOT NULL REFERENCES conversations(id), digest TEXT NOT NULL,
+    name TEXT NOT NULL, image INTEGER NOT NULL, PRIMARY KEY(conversation,digest)
+);
+-- v2 kept sent files in the composer. Only migrate still-attached files from
+-- the last user message, never detached history or review captures.
+INSERT INTO sent_attachments
+SELECT a.* FROM attachments a
+WHERE (SELECT user_version FROM pragma_user_version)<3 AND EXISTS (
+    SELECT 1 FROM messages m, json_each(m.body) ref
+    WHERE m.conversation=a.conversation AND m.role='references'
+      AND m.rowid=(SELECT max(rowid)-1 FROM messages WHERE conversation=a.conversation AND role='user')
+      AND ref.value->>'digest'=a.digest
+) ORDER BY a.rowid;
+DELETE FROM attachments WHERE (SELECT user_version FROM pragma_user_version)<3
+    AND (conversation,digest) IN (SELECT conversation,digest FROM sent_attachments);
 CREATE TABLE IF NOT EXISTS snapshots(
     design TEXT NOT NULL REFERENCES designs(id), revision INTEGER NOT NULL,
     version INTEGER NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
     PRIMARY KEY(design,revision)
 );
-PRAGMA user_version=2;
+PRAGMA user_version=3;
 COMMIT;
