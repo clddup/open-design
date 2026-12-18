@@ -15,7 +15,7 @@ use skia_safe::{
     Rect, surfaces, svg,
 };
 use std::collections::BTreeMap;
-pub use typography::TextMetrics;
+pub use typography::{TextMeasurer, TextMetrics};
 
 #[cfg(windows)]
 mod d3d;

@@ -59,16 +59,10 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
 }
 
 fn text_metrics(m: &graphics::TextMetrics) -> Value {
-    let [_, _, _, h] = m.ink_xywh;
-    json!({
-        "lines":m.lines,
-        "unwrapped_width":m.unwrapped_width.ceil(),
-        "required_height_at_current_width":m.paragraph_height.max(h).ceil(),
-        "ink_xywh":m.ink_xywh,
-        "paint_offset":m.paint_offset,
-        "clipped_by":m.clipped_by,
-        "overflow":m.overflow
-    })
+    let mut layout = crate::text_layout(m);
+    layout["clipped_by"] = json!(m.clipped_by);
+    layout["overflow"] = json!(m.overflow);
+    layout
 }
 
 pub(super) fn text_issues(scene: &Scene) -> Value {

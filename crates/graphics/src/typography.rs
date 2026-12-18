@@ -14,6 +14,7 @@ fn weight(value: u16) -> FontStyle {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextMetrics {
     pub lines: usize,
+    pub first_baseline: Option<f32>,
     pub unwrapped_width: f32,
     pub paragraph_height: f32,
     pub ink_xywh: [f32; 4],
@@ -58,12 +59,12 @@ fn nudge(min: f32, max: f32, limit: f32) -> f32 {
     }
 }
 
-fn measure(paragraph: &mut Paragraph, node: &Node, hit: &Hit) -> TextMetrics {
+fn measure(paragraph: &mut Paragraph, node: &Node, hit: Option<&Hit>) -> TextMetrics {
     let mut ink = ink_bounds(paragraph);
     let dx = nudge(ink.left, ink.right, node.width);
     let dy = nudge(ink.top, ink.bottom, node.height);
     ink.offset((dx, dy));
-    let clipped_by = hit.clipping_parent(ink).map(str::to_owned);
+    let clipped_by = hit.and_then(|h| h.clipping_parent(ink)).map(str::to_owned);
     let overflow = clipped_by.is_some()
         || paragraph.height() > node.height + 0.5
         || paragraph.longest_line() > node.width + 0.5
@@ -71,6 +72,9 @@ fn measure(paragraph: &mut Paragraph, node: &Node, hit: &Hit) -> TextMetrics {
         || ink.height() > node.height + 0.5;
     TextMetrics {
         lines: paragraph.line_number(),
+        first_baseline: paragraph
+            .get_line_metrics_at(0)
+            .map(|line| line.baseline as f32 + dy),
         unwrapped_width: paragraph.max_intrinsic_width(),
         paragraph_height: paragraph.height(),
         ink_xywh: [ink.left, ink.top, ink.width(), ink.height()],
@@ -80,6 +84,56 @@ fn measure(paragraph: &mut Paragraph, node: &Node, hit: &Hit) -> TextMetrics {
     }
 }
 
+pub(super) fn fonts() -> FontCollection {
+    let mut fonts = FontCollection::new();
+    fonts.set_default_font_manager(FontMgr::new(), None);
+    fonts
+}
+
+/// Measure only the resolved text IDs requested by a paged read. This avoids
+/// recording a whole scene or decoding unrelated assets for a style query.
+#[derive(Default)]
+pub struct TextMeasurer(Option<FontCollection>);
+
+impl TextMeasurer {
+    pub fn local_metrics(&mut self, doc: &Document, id: &str) -> Result<TextMetrics> {
+        let node = doc.resolved(id).context("unknown text id")?;
+        let fonts = self.0.get_or_insert_with(fonts);
+        let (mut paragraph, _) = shape(fonts, node, &paint::fill(node)?)?;
+        Ok(measure(&mut paragraph, node, None))
+    }
+}
+
+fn shape<'a>(
+    fonts: &FontCollection,
+    node: &'a Node,
+    paint: &Paint,
+) -> Result<(Paragraph, &'a str)> {
+    let Content::Text {
+        text,
+        size,
+        bold,
+        typography: t,
+    } = &node.content
+    else {
+        anyhow::bail!("expected a text node")
+    };
+    let base = base_style(paint, *size, *bold, t);
+    let mut paragraph_style = ParagraphStyle::new();
+    paragraph_style.set_text_align(match t.align {
+        Alignment::Left => TextAlign::Left,
+        Alignment::Center => TextAlign::Center,
+        Alignment::Right => TextAlign::Right,
+        Alignment::Justify => TextAlign::Justify,
+    });
+    let mut builder = ParagraphBuilder::new(&paragraph_style, fonts.clone());
+    builder.push_style(&base);
+    add_runs(&mut builder, &base, text, &t.spans)?;
+    let mut paragraph = builder.build();
+    paragraph.layout(node.width);
+    Ok((paragraph, text))
+}
+
 impl Painter<'_, '_> {
     pub(super) fn text(
         &mut self,
@@ -87,36 +141,15 @@ impl Painter<'_, '_> {
         paint: &Paint,
         hit: &Hit,
     ) -> Result<Box<ShapedText>> {
-        let Content::Text {
-            text,
-            size,
-            bold,
-            typography: t,
-        } = &node.content
-        else {
-            unreachable!()
-        };
-        let base = base_style(paint, *size, *bold, t);
-        let mut paragraph_style = ParagraphStyle::new();
-        paragraph_style.set_text_align(match t.align {
-            Alignment::Left => TextAlign::Left,
-            Alignment::Center => TextAlign::Center,
-            Alignment::Right => TextAlign::Right,
-            Alignment::Justify => TextAlign::Justify,
-        });
-        let mut builder = ParagraphBuilder::new(&paragraph_style, self.fonts.clone());
-        builder.push_style(&base);
-        add_runs(&mut builder, &base, text, &t.spans)?;
-        let mut paragraph = builder.build();
-        paragraph.layout(node.width);
-        let metrics = measure(&mut paragraph, node, hit);
+        let (mut paragraph, text) = shape(&self.fonts, node, paint)?;
+        let metrics = measure(&mut paragraph, node, Some(hit));
         if metrics.overflow {
             self.overflow.push(node.id.clone());
         }
         let [x, y] = metrics.paint_offset;
         paragraph.paint(self.canvas, (x, y));
         Ok(Box::new(ShapedText {
-            value: text.clone(),
+            value: text.to_owned(),
             metrics,
         }))
     }

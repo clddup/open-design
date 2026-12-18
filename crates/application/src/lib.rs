@@ -21,6 +21,17 @@ pub use share::Access;
 mod editing;
 pub use editing::{Action, Selection};
 
+fn text_layout(m: &graphics::TextMetrics) -> serde_json::Value {
+    serde_json::json!({
+        "lines":m.lines,
+        "first_baseline":m.first_baseline,
+        "unwrapped_width":m.unwrapped_width.ceil(),
+        "required_height_at_current_width":m.paragraph_height.max(m.ink_xywh[3]).ceil(),
+        "ink_xywh":m.ink_xywh,
+        "paint_offset":m.paint_offset
+    })
+}
+
 pub enum Command {
     Discover {
         provider: Provider,

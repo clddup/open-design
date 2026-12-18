@@ -59,9 +59,12 @@ impl Scope {
         let doc = published(&source, root);
         let payload = match &read {
             Read::Design(_) => summary(&doc),
-            Read::Nodes(a) => page(&doc, a, |n| Some(json!(n)))?,
-            Read::Styles(a) => page(&doc, a, |n| Some(style(n)))?,
-            Read::Components(a) => page(&doc, a, component)?,
+            Read::Nodes(a) => page(&doc, a, Some, |n| Ok(json!(n)))?,
+            Read::Styles(a) => {
+                let mut fonts = graphics::TextMeasurer::default();
+                page(&doc, a, Some, |n| style(n, &source, &mut fonts))?
+            }
+            Read::Components(a) => page(&doc, a, component, Ok)?,
             Read::Asset(a) => return asset(store, &doc, &a.id),
             Read::Preview(_) => unreachable!(),
             Read::Changes(a) => {
@@ -87,7 +90,12 @@ fn summary(doc: &Published<'_>) -> Value {
     json!({"artboards":boards,"count":doc.len(),"format":1})
 }
 
-fn page(doc: &Published<'_>, a: &Page, project: impl Fn(&Node) -> Option<Value>) -> Result<Value> {
+fn page<'a, T>(
+    doc: &Published<'a>,
+    a: &Page,
+    select: impl Fn(&'a Node) -> Option<T>,
+    project: impl FnMut(T) -> Result<Value>,
+) -> Result<Value> {
     ensure!(
         a.ids.len() <= 64 && a.ids.iter().all(|id| doc.contains_key(id.as_str())),
         "invalid node selection"
@@ -96,9 +104,13 @@ fn page(doc: &Published<'_>, a: &Page, project: impl Fn(&Node) -> Option<Value>)
         .values()
         .filter(|n| a.ids.is_empty() || a.ids.contains(&n.id))
         .copied()
-        .filter_map(project)
+        .filter_map(select)
         .skip(a.offset);
-    let items: Vec<_> = nodes.by_ref().take(64).collect();
+    let items = nodes
+        .by_ref()
+        .take(64)
+        .map(project)
+        .collect::<Result<Vec<_>>>()?;
     let next = nodes.next().map(|_| a.offset + 64);
     Ok(json!({"items":items,"next_offset":next}))
 }
@@ -118,7 +130,7 @@ fn component(n: &Node) -> Option<Value> {
     }
 }
 
-fn style(n: &Node) -> Value {
+fn style(n: &Node, doc: &Document, fonts: &mut graphics::TextMeasurer) -> Result<Value> {
     let mut value = json!({"id":n.id,"fill":n.fill,"radius":n.radius,"appearance":n.appearance,"tokens":n.styles,"layout":n.layout});
     if let Content::Text {
         size,
@@ -127,9 +139,10 @@ fn style(n: &Node) -> Value {
         ..
     } = &n.content
     {
-        value["text"] = json!({"size":size,"bold":bold,"typography":typography});
+        let metrics = fonts.local_metrics(doc, &n.id)?;
+        value["text"] = json!({"size":size,"bold":bold,"typography":typography,"metrics":crate::text_layout(&metrics)});
     }
-    value
+    Ok(value)
 }
 
 fn changes(doc: &Published<'_>, old: &Published<'_>, offset: usize) -> Value {

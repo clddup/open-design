@@ -74,7 +74,7 @@ tools! {
     List(List) => "list_designs","List the designs this local session may read.";
     Design(Design) => "get_design","Read the authorized artboards and pin a revision.";
     Nodes(Page) => "get_nodes","Read resolved node structure. Positions are parent-local; z paints ascending. IDs with / represent expanded instance children.";
-    Styles(Page) => "get_styles","Read resolved color, typography, token references and layout for authorized objects.";
+    Styles(Page) => "get_styles","Read resolved color, typography, token references and layout. text.metrics includes first_baseline and ink_xywh in text-local units after paint_offset.";
     Components(Page) => "get_components","Read authorized component definitions, instance links and overrides. Out-of-scope masters remain private; use get_nodes for instances.";
     Preview(Preview) => "get_preview","Render the design or one authorized artboard as PNG.";
     Asset(Asset) => "get_asset","Retrieve a referenced asset by ID, never a file path.";

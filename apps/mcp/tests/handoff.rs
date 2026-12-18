@@ -267,9 +267,15 @@ fn verify_resolved(client: &mut Client, args: &Value) {
         styles["structuredContent"]["data"]["items"][0]["tokens"]["color_from"],
         "ink"
     );
+    let metrics = &styles["structuredContent"]["data"]["items"][0]["text"]["metrics"];
+    assert_eq!(metrics["lines"], 1);
+    assert!(metrics["first_baseline"].as_f64().unwrap() > 0.);
+    assert!(!styles.to_string().contains("private"));
     for hidden in ["button", "ink", "label", "kit"] {
         selected["ids"] = json!([hidden]);
-        assert_eq!(client.call("get_nodes", selected.clone())["isError"], true);
+        for name in ["get_nodes", "get_styles"] {
+            assert_eq!(client.call(name, selected.clone())["isError"], true);
+        }
     }
 }
 
@@ -328,6 +334,35 @@ fn read_pages(client: &mut Client, name: &str, id: &str, revision: u64) -> Vec<V
     }
 }
 
+fn check_typography(styles: &[Value], view: &application::Snapshot) {
+    let mut checked = 0;
+    for style in styles.iter().filter(|s| s.get("text").is_some()) {
+        let id = style["id"].as_str().unwrap();
+        let measured = view.scene.text_metrics(id).unwrap();
+        let published = &style["text"]["metrics"];
+        assert_eq!(published["lines"], measured.lines, "{id}");
+        assert_eq!(
+            published["first_baseline"].as_f64().map(|v| v as f32),
+            measured.first_baseline,
+            "{id}"
+        );
+        for (key, expected) in [
+            ("paint_offset", measured.paint_offset.as_slice()),
+            ("ink_xywh", measured.ink_xywh.as_slice()),
+        ] {
+            for (i, v) in expected.iter().enumerate() {
+                let actual = published[key][i].as_f64().unwrap();
+                assert!(
+                    (actual - f64::from(*v)).abs() < 0.01,
+                    "{id} {key}: {actual} != {v}"
+                );
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 10);
+}
+
 #[test]
 fn web_design_handoff_captures_one_complete_revision() {
     let dir = std::env::temp_dir().join(format!("od-page-{}", Uuid::new_v4()));
@@ -355,6 +390,7 @@ fn web_design_handoff_captures_one_complete_revision() {
     let components = read_pages(&mut client, "get_components", id, revision);
     assert!(nodes.len() > 64);
     assert_eq!(nodes.len(), styles.len());
+    check_typography(&styles, &view);
     assert_eq!(design["data"]["count"], nodes.len());
     assert_eq!(components.len(), 3);
     let preview = client.call("get_preview", json!({"design_id":id,"revision":revision}));

@@ -134,11 +134,7 @@ impl Resources {
     ) -> Result<Layer> {
         let children = self.children(doc, &root.id, load)?;
         let bounds = scene_bounds(&children);
-        let fonts = self.fonts.get_or_insert_with(|| {
-            let mut fonts = FontCollection::new();
-            fonts.set_default_font_manager(FontMgr::new(), None);
-            fonts
-        });
+        let fonts = self.fonts.get_or_insert_with(typography::fonts);
         let mut recorder = PictureRecorder::new();
         let mut hits = Vec::new();
         let mut overflow = Vec::new();
