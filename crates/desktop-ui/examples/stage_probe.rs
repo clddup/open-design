@@ -3,7 +3,10 @@ use anyhow::Result;
 use cpui::{App, Options, Sizing, Ui};
 use design_core::{Appearance, Content, Document, Edit, Node, Shadow};
 use graphics::{Area, Display, MotionCache, Overlay, Scene, View};
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+const WARMUP: usize = 30;
 
 fn board() -> Node {
     Node {
@@ -65,7 +68,7 @@ fn tile(i: i32) -> Node {
     node
 }
 
-fn make_scene() -> Result<Scene> {
+fn make_scene() -> Result<(Document, Arc<Scene>)> {
     let mut nodes = vec![board()];
     nodes.extend((0..10000).map(tile));
     let mut doc = Document::default();
@@ -76,11 +79,57 @@ fn make_scene() -> Result<Scene> {
             remove: vec![],
         },
     )?;
-    Scene::new(&doc)
+    let scene = Arc::new(Scene::new(&doc)?);
+    Ok((doc, scene))
+}
+
+fn change_one(doc: &mut Document, scene: &Scene, step: usize) -> Result<Arc<Scene>> {
+    let mut n = tile(3030);
+    n.fill = if step.is_multiple_of(2) {
+        "#ff0000"
+    } else {
+        "#00ff00"
+    }
+    .into();
+    doc.apply(
+        doc.revision(),
+        &Edit {
+            put: vec![n],
+            remove: vec![],
+        },
+    )?;
+    Ok(Arc::new(
+        scene.updated(doc, |_| anyhow::bail!("unexpected asset"))?,
+    ))
+}
+
+fn edit_stream(mut doc: Document, mut scene: Arc<Scene>) -> mpsc::Receiver<Result<Arc<Scene>>> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        for step in 0.. {
+            std::thread::sleep(Duration::from_millis(200));
+            let result = change_one(&mut doc, &scene, step);
+            if let Ok(next) = &result {
+                scene = next.clone();
+            }
+            if tx.send(result).is_err() {
+                break;
+            }
+        }
+    });
+    rx
 }
 
 struct Probe {
-    scene: Scene,
+    scene: Arc<Scene>,
+    edits: Option<mpsc::Receiver<Result<Arc<Scene>>>>,
+    applied: usize,
+    samples: usize,
+    gpu_peak: usize,
+    #[cfg(target_os = "macos")]
+    output: Option<mpsc::Receiver<(usize, f64)>>,
+    #[cfg(target_os = "macos")]
+    presented: Vec<(usize, f64)>,
     cache: Option<MotionCache>,
     display: Option<Display>,
     previous: Option<Instant>,
@@ -104,7 +153,17 @@ impl Probe {
         };
         if self.display.is_none() {
             self.display = Some(Display::new(ui)?);
+            #[cfg(target_os = "macos")]
+            {
+                self.output = self.display.as_mut().map(Display::presentation_times);
+            }
             println!("gpu viewport {area:?}");
+        }
+        if let Some(rx) = &self.edits
+            && let Ok(change) = rx.try_recv()
+        {
+            self.scene = change?;
+            self.applied += 1;
         }
         let phase = (self.intervals.len() + self.warmup) as f32 / 30.;
         let view = View {
@@ -118,10 +177,16 @@ impl Probe {
                 self.scene
                     .paint(c, view, Overlay::default(), false, self.cache.as_mut())
             })?;
+            self.gpu_peak = self.gpu_peak.max(display.gpu_cache_bytes());
         }
         let submit = start.elapsed().as_secs_f64() * 1000.;
+        self.record_interval(start, submit);
+        Ok(())
+    }
+
+    fn record_interval(&mut self, start: Instant, submit: f64) {
         if let Some(previous) = self.previous.replace(start) {
-            if self.warmup < 30 {
+            if self.warmup < WARMUP {
                 self.warmup += 1;
             } else {
                 self.intervals
@@ -129,17 +194,65 @@ impl Probe {
                 self.submissions.push(submit);
             }
         }
-        Ok(())
     }
 }
 
-fn p95(samples: &mut [f64]) -> f64 {
+fn percentile(samples: &mut [f64], p: usize) -> f64 {
     samples.sort_by(f64::total_cmp);
-    samples[(samples.len() * 95).div_ceil(100) - 1]
+    samples[(samples.len() * p).div_ceil(100) - 1]
+}
+
+#[cfg(target_os = "macos")]
+impl Probe {
+    fn awaiting_display(&mut self) -> bool {
+        if let Some(rx) = &self.output {
+            self.presented.extend(rx.try_iter());
+        }
+        let complete = self.presented.len() == self.samples + WARMUP + 1;
+        if !complete
+            && self
+                .previous
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            return true;
+        }
+        self.presented.sort_by_key(|(i, _)| *i);
+        let times: Vec<_> = self
+            .presented
+            .iter()
+            .filter(|(i, t)| *i >= WARMUP && *t > 0.)
+            .map(|(_, t)| *t)
+            .collect();
+        let mut visible: Vec<_> = times.windows(2).map(|t| (t[1] - t[0]) * 1000.).collect();
+        println!(
+            "presented_intervals={} missed_or_unknown={}",
+            visible.len(),
+            self.samples - visible.len()
+        );
+        if !visible.is_empty() {
+            println!(
+                "presented_p95_ms={:.3} presented_p99_ms={:.3} max_ms={:.3}",
+                percentile(&mut visible, 95),
+                percentile(&mut visible, 99),
+                percentile(&mut visible, 100)
+            );
+        }
+        false
+    }
 }
 
 impl App for Probe {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if self.intervals.len() == self.samples {
+            #[cfg(target_os = "macos")]
+            if self.awaiting_display() {
+                ui.request_repaint_after(Duration::from_millis(8));
+                return;
+            }
+            self.report();
+            ui.quit();
+            return;
+        }
         ui.row().fill().items_stretch().children(|ui| {
             ui.column().w(240).p(16).children(|ui| {
                 ui.text("OpenDesign");
@@ -152,22 +265,28 @@ impl App for Probe {
                 ui.text("10,000 objects");
             });
         });
-        if self.intervals.len() == 300 {
+        ui.request_repaint();
+    }
+}
+
+impl Probe {
+    fn report(&mut self) {
+        println!(
+            "interval_p95_ms={:.3} submit_p95_ms={:.3} n={}",
+            percentile(&mut self.intervals, 95),
+            percentile(&mut self.submissions, 95),
+            self.samples
+        );
+        println!(
+            "skia_gpu_cache_peak_bytes={} applied_edits={}",
+            self.gpu_peak, self.applied
+        );
+        if let Some(cache) = &self.cache {
             println!(
-                "interval_p95_ms={:.3} submit_p95_ms={:.3} n=300",
-                p95(&mut self.intervals),
-                p95(&mut self.submissions)
+                "reused={} texture_pixels={}",
+                cache.reuses(),
+                cache.texture_pixels()
             );
-            if let Some(cache) = &self.cache {
-                println!(
-                    "reused={} texture_pixels={}",
-                    cache.reuses(),
-                    cache.texture_pixels()
-                );
-            }
-            ui.quit();
-        } else {
-            ui.request_repaint();
         }
     }
 }
@@ -178,8 +297,18 @@ fn main() -> Result<()> {
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    let scene = make_scene()?;
+    let (doc, scene) = make_scene()?;
+    let long = std::env::args().any(|arg| arg == "--long");
+    let live = std::env::args().any(|arg| arg == "--live-edits");
     let probe = Probe {
+        samples: if long { 3000 } else { 300 },
+        edits: live.then(|| edit_stream(doc, scene.clone())),
+        applied: 0,
+        gpu_peak: 0,
+        #[cfg(target_os = "macos")]
+        output: None,
+        #[cfg(target_os = "macos")]
+        presented: vec![],
         scene,
         cache: (!std::env::args().any(|arg| arg == "--vector")).then(MotionCache::default),
         display: None,
@@ -188,9 +317,11 @@ fn main() -> Result<()> {
         intervals: vec![],
         submissions: vec![],
     };
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        eprintln!("GPU probe timed out before 300 samples. Keep the window visible and retry.");
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(if long { 240 } else { 60 }));
+        eprintln!(
+            "GPU probe timed out before collecting all samples. Keep the window visible and retry."
+        );
         std::process::exit(2);
     });
     cpui::run(

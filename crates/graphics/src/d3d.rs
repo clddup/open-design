@@ -122,6 +122,10 @@ impl Display {
         Ok(())
     }
 
+    pub fn gpu_cache_bytes(&self) -> usize {
+        self.context.resource_cache_usage().resource_bytes
+    }
+
     pub fn present(&mut self, area: Area, paint: impl FnOnce(&Canvas)) -> Result<()> {
         let size = (
             (area.width * area.scale).round() as i32,

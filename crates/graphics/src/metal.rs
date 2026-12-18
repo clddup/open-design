@@ -1,5 +1,6 @@
 use super::Area;
 use anyhow::{Context, Result, bail};
+use block2::RcBlock;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -13,12 +14,14 @@ use skia_safe::{
     Canvas, ColorType,
     gpu::{self, mtl},
 };
+use std::{ptr::NonNull, sync::mpsc};
 
 pub struct Display {
     context: gpu::DirectContext,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     layer: Retained<CAMetalLayer>,
     area: Option<Area>,
+    observer: Option<(usize, mpsc::Sender<(usize, f64)>)>,
 }
 
 impl Display {
@@ -54,6 +57,7 @@ impl Display {
             context,
             queue,
             area: None,
+            observer: None,
         })
     }
 
@@ -80,6 +84,34 @@ impl Display {
         CATransaction::commit();
         self.area = Some(area);
         Ok(())
+    }
+
+    /// Optional hardware probe. Metal reports zero for a frame skipped by the compositor.
+    pub fn presentation_times(&mut self) -> mpsc::Receiver<(usize, f64)> {
+        let (tx, rx) = mpsc::channel();
+        self.observer = Some((0, tx));
+        rx
+    }
+
+    fn observe(&mut self, drawable: &ProtocolObject<dyn MTLDrawable>) {
+        if let Some((index, tx)) = &mut self.observer {
+            let frame = *index;
+            *index += 1;
+            let tx = tx.clone();
+            let handler = RcBlock::new(move |item: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                // Metal keeps the drawable alive for the duration of its presented handler.
+                let time = unsafe { item.as_ref() }.presentedTime();
+                if tx.send((frame, time)).is_err() {
+                    eprintln!("Metal presentation probe disconnected");
+                }
+            });
+            // Metal copies the block, which captures only a frame number and a thread-safe sender.
+            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
+        }
+    }
+
+    pub fn gpu_cache_bytes(&self) -> usize {
+        self.context.resource_cache_usage().resource_bytes
     }
 
     pub fn present(&mut self, area: Area, paint: impl FnOnce(&Canvas)) -> Result<()> {
@@ -110,6 +142,7 @@ impl Display {
             .map_err(|e| anyhow::anyhow!("Metal submit: {e}"))?;
         let buffer = self.queue.commandBuffer().context("Metal command buffer")?;
         let drawable: Retained<ProtocolObject<dyn MTLDrawable>> = (&frame).into();
+        self.observe(&drawable);
         buffer.presentDrawable(&drawable);
         buffer.commit();
         Ok(())

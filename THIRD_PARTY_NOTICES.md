@@ -11,6 +11,7 @@
 | skia-safe | 0.159.0 | MIT；Skia 本体以 LICENSE_SKIA 为准 |
 | raw-window-handle | 0.6.2 | MIT / Apache-2.0 / Zlib |
 | objc2 | 0.6.5 | MIT |
+| block2 | 0.6.2 | MIT |
 | objc2-app-kit、objc2-core-foundation、objc2-metal、objc2-quartz-core | 0.3.2 | Zlib / Apache-2.0 / MIT |
 | windows | 0.101.0 | MIT / Apache-2.0 |
 | rusqlite | 0.44.0 | MIT，使用 bundled SQLite |
