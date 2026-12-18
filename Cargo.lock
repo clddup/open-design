@@ -195,10 +195,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "design-core",
+ "graphics",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
+ "storage",
  "tokio",
  "uuid",
 ]
@@ -533,6 +534,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "design-core",
+ "graphics",
+]
+
+[[package]]
 name = "cc"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -756,6 +766,19 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "desktop-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "application",
+ "canvas",
+ "cpui",
+ "design-core",
+ "graphics",
+ "storage",
 ]
 
 [[package]]
@@ -2033,12 +2056,7 @@ name = "od-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "application",
- "cpui",
- "design-core",
- "graphics",
- "serde_json",
- "tokio",
+ "desktop-ui",
 ]
 
 [[package]]
@@ -2925,6 +2943,18 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "design-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "uuid",
+]
 
 [[package]]
 name = "strict-num"

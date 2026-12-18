@@ -187,15 +187,36 @@ impl Document {
     }
 
     pub fn apply(&mut self, base: u64, edit: &Edit) -> Result<Edit> {
+        self.commit(base, edit, |_| Ok(())).map(|(undo, ())| undo)
+    }
+
+    /// The candidate is private to this call. Publish its projection only after durability succeeds.
+    pub fn commit<T>(
+        &mut self,
+        base: u64,
+        edit: &Edit,
+        persist: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<(Edit, T)> {
         let inverse = self.prepare(base, edit)?;
+        self.patch(edit);
+        self.revision += 1;
+        match persist(self) {
+            Ok(output) => Ok((inverse, output)),
+            Err(error) => {
+                self.patch(&inverse);
+                self.revision = base;
+                Err(error)
+            }
+        }
+    }
+
+    fn patch(&mut self, edit: &Edit) {
         for id in &edit.remove {
             self.nodes.remove(id);
         }
         for node in &edit.put {
             self.nodes.insert(node.id.clone(), node.clone());
         }
-        self.revision += 1;
-        Ok(inverse)
     }
 
     pub fn subtree(&self, id: &str) -> BTreeSet<String> {

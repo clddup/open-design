@@ -1,0 +1,195 @@
+use super::*;
+use std::collections::BTreeSet;
+
+pub struct Selection {
+    pub design: String,
+    pub base: u64,
+    pub ids: Vec<String>,
+}
+
+pub enum Action {
+    Artboard,
+    AddText(String),
+    Move(f32, f32),
+    Scale(f32),
+    Align,
+    Text(String),
+    Delete,
+    Copy,
+}
+
+fn fresh() -> String {
+    Uuid::new_v4().to_string()
+}
+
+impl Action {
+    pub(super) fn build(self, doc: &Document, ids: Vec<String>) -> Result<(Edit, &'static str)> {
+        let mut nodes = ids
+            .iter()
+            .map(|id| doc.nodes().get(id).context("选择已失效").cloned())
+            .collect::<Result<Vec<_>>>()?;
+        nodes.retain(|n| {
+            let mut parent = &n.parent;
+            while let Some(id) = parent {
+                if ids.contains(id) {
+                    return false;
+                }
+                parent = &doc.nodes()[id].parent;
+            }
+            true
+        });
+        let label = match self {
+            Self::Artboard => {
+                nodes = vec![artboard(doc)];
+                "新建画板"
+            }
+            Self::AddText(text) => {
+                nodes = vec![heading(doc, nodes.first(), text)?];
+                "添加文字"
+            }
+            Self::Copy | Self::Delete => return self.subtrees(doc, nodes),
+            Self::Align => {
+                ensure!(
+                    nodes.len() >= 2 && nodes.iter().all(|n| n.parent == nodes[0].parent),
+                    "请选择同一容器中的多个对象"
+                );
+                let x = nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
+                for n in &mut nodes {
+                    n.x = x;
+                }
+                "左对齐"
+            }
+            Self::Text(value) => {
+                let Some(Content::Text { text, .. }) = nodes.first_mut().map(|n| &mut n.content)
+                else {
+                    anyhow::bail!("请选择文字")
+                };
+                *text = value;
+                "编辑文字"
+            }
+            Self::Move(dx, dy) => {
+                for n in &mut nodes {
+                    n.x += dx;
+                    n.y += dy;
+                }
+                "移动"
+            }
+            Self::Scale(factor) => {
+                scale(doc, &mut nodes, factor);
+                "缩放"
+            }
+        };
+        Ok((
+            Edit {
+                put: nodes,
+                remove: vec![],
+            },
+            label,
+        ))
+    }
+
+    fn subtrees(&self, doc: &Document, nodes: Vec<Node>) -> Result<(Edit, &'static str)> {
+        let ids: BTreeSet<_> = nodes.iter().flat_map(|n| doc.subtree(&n.id)).collect();
+        if matches!(self, Self::Delete) {
+            return Ok((
+                Edit {
+                    put: vec![],
+                    remove: ids.into_iter().collect(),
+                },
+                "删除",
+            ));
+        }
+        let names: HashMap<_, _> = ids.iter().map(|id| (id.clone(), fresh())).collect();
+        let mut edit = Edit::default();
+        for id in ids {
+            let mut n = doc.nodes()[&id].clone();
+            n.id = names[&id].clone();
+            if let Some(parent) = n.parent.as_ref().and_then(|p| names.get(p)) {
+                n.parent = Some(parent.clone());
+            } else {
+                n.x += if n.parent.is_none() {
+                    n.width + 48.
+                } else {
+                    16.
+                };
+                n.z = n.z.saturating_add(1);
+            }
+            edit.put.push(n);
+        }
+        Ok((edit, "复制"))
+    }
+}
+
+fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) {
+    let count = nodes.len();
+    for i in 0..count {
+        let root = nodes[i].id.clone();
+        for id in doc.subtree(&root).into_iter().filter(|id| *id != root) {
+            let mut node = doc.nodes()[&id].clone();
+            node.x *= factor;
+            node.y *= factor;
+            nodes.push(node);
+        }
+    }
+    for n in nodes {
+        n.width *= factor;
+        n.height *= factor;
+        n.radius *= factor;
+        if let Content::Text { size, .. } = &mut n.content {
+            *size *= factor;
+        }
+    }
+}
+
+fn artboard(doc: &Document) -> Node {
+    let x = doc
+        .nodes()
+        .values()
+        .filter(|n| n.parent.is_none())
+        .map(|n| n.x + n.width + 64.)
+        .fold(0., f32::max);
+    Node {
+        id: fresh(),
+        name: "画板".into(),
+        x,
+        y: 0.,
+        width: 960.,
+        height: 720.,
+        parent: None,
+        z: 0,
+        radius: 0.,
+        fill: "#ffffff".into(),
+        content: Content::Artboard,
+    }
+}
+
+fn heading(doc: &Document, node: Option<&Node>, text: String) -> Result<Node> {
+    let mut board = node
+        .or_else(|| doc.nodes().values().find(|n| n.parent.is_none()))
+        .context("请先创建画板")?;
+    while let Some(id) = &board.parent {
+        board = &doc.nodes()[id];
+    }
+    let count = doc
+        .nodes()
+        .values()
+        .filter(|n| n.parent.as_ref() == Some(&board.id))
+        .count();
+    Ok(Node {
+        id: fresh(),
+        name: "文字".into(),
+        parent: Some(board.id.clone()),
+        x: 24.,
+        y: 24. + count as f32 * 60.,
+        width: (board.width - 48.).max(1.),
+        height: 56.,
+        z: 100,
+        radius: 0.,
+        fill: "#18181b".into(),
+        content: Content::Text {
+            text,
+            size: 36.,
+            bold: true,
+        },
+    })
+}

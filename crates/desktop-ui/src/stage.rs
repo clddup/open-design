@@ -1,0 +1,234 @@
+use super::*;
+use cpui::{Key, Sizing};
+use graphics::{Area, Display, View};
+
+#[derive(PartialEq)]
+struct Frame {
+    area: Area,
+    state: Canvas,
+    revision: u64,
+    preview: Option<u64>,
+    design: String,
+    dark: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Stage {
+    display: Option<Display>,
+    frame: Option<Frame>,
+    saved: Option<View>,
+    fit: bool,
+}
+
+impl Workbench {
+    pub(super) fn stage(&mut self, ui: &mut Ui<'_>) {
+        ui.column().fill().children(|ui| {
+            self.toolbar(ui);
+            let response = ui
+                .canvas(Sizing::FILL, Sizing::FILL)
+                .focusable()
+                .track_pointer()
+                .keys(&[
+                    Key::Backspace,
+                    Key::Delete,
+                    Key::Undo,
+                    Key::Redo,
+                    Key::Escape,
+                ])
+                .aria_label("设计画布")
+                .paint(|_| {});
+            let rect = response.rect();
+            if rect.w < 1. || rect.h < 1. {
+                ui.request_repaint();
+                return;
+            }
+            self.interact(ui, &response);
+            let area = Area {
+                x: rect.x,
+                y: rect.y,
+                width: rect.w,
+                height: rect.h,
+                scale: ui.scale_factor(),
+            };
+            if self.stage.fit {
+                self.canvas.view = self.state.scene.fit(rect.w, rect.h);
+                self.stage.fit = false;
+            }
+            if let Err(e) = self.present(ui, area) {
+                self.notice = e.to_string();
+            }
+            self.save_view(ui);
+        });
+    }
+
+    fn present(&mut self, ui: &Ui<'_>, area: Area) -> Result<()> {
+        let s = &mut self.stage;
+        let frame = Frame {
+            area,
+            state: self.canvas.clone(),
+            revision: self.state.revision,
+            preview: self.state.preview,
+            design: self.state.current.design.clone(),
+            dark: ui.theme().is_dark(),
+        };
+        if s.frame.as_ref() == Some(&frame) {
+            return Ok(());
+        }
+        if s.display.is_none() {
+            s.display = Some(Display::new(ui)?);
+        }
+        let canvas = &self.canvas;
+        if let Some(display) = &mut s.display {
+            display.present(area, |c| {
+                self.state.scene.paint(
+                    c,
+                    canvas.view,
+                    &canvas.selected,
+                    canvas.marquee(),
+                    canvas.delta(),
+                    frame.dark,
+                )
+            })?;
+        }
+        s.frame = Some(frame);
+        Ok(())
+    }
+
+    fn interact(&mut self, ui: &mut Ui<'_>, r: &cpui::Response) {
+        let bounds = r.rect();
+        let scene = &self.state.scene;
+        if let Some(pinch) = ui.pinch_on(r) {
+            self.canvas.view.zoom_at(pinch.center, pinch.factor);
+        } else if r.hovered() {
+            self.canvas.view.x -= ui.input().scroll_x;
+            self.canvas.view.y -= ui.input().scroll;
+        }
+        if ui.input().cancel || ui.take_key(Key::Escape) && r.focused() {
+            self.canvas.cancel();
+            self.canvas.selected.clear();
+        }
+        if let Some((x, y)) = ui.pointer() {
+            let at = (x - bounds.x, y - bounds.y);
+            if r.pressed() && !self.canvas.dragging() {
+                self.canvas
+                    .begin(scene, at, ui.input().shift, self.state.preview.is_none());
+            }
+            if self.canvas.dragging() {
+                self.canvas.drag(at);
+            }
+        }
+        if r.released()
+            && let Some((x, y)) = self.canvas.finish(scene)
+        {
+            self.change(ui, Action::Move(x, y));
+        }
+        if r.focused() && self.state.preview.is_none() {
+            if ui.take_key(Key::Undo) {
+                self.send(ui, Command::Undo);
+            }
+            if ui.take_key(Key::Redo) {
+                self.send(ui, Command::Redo);
+            }
+            if !self.canvas.selected.is_empty()
+                && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
+            {
+                self.change(ui, Action::Delete);
+            }
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui<'_>) {
+        ui.row()
+            .w_fill()
+            .h(46)
+            .items_center()
+            .px(10)
+            .gap(5)
+            .children(|ui| {
+                if ui
+                    .button(if self.canvas.hand { "抓手" } else { "选择" })
+                    .ghost()
+                    .small()
+                    .clicked()
+                {
+                    self.canvas.hand = !self.canvas.hand;
+                }
+                let editable = self.state.preview.is_none();
+                if ui
+                    .button("＋ 画板")
+                    .small()
+                    .ghost()
+                    .disabled(!editable)
+                    .clicked()
+                {
+                    self.change(ui, Action::Artboard);
+                }
+                if ui
+                    .button("↶")
+                    .tooltip("撤销")
+                    .small()
+                    .ghost()
+                    .disabled(!editable || !self.state.can_undo)
+                    .clicked()
+                {
+                    self.send(ui, Command::Undo);
+                }
+                if ui
+                    .button("↷")
+                    .tooltip("重做")
+                    .small()
+                    .ghost()
+                    .disabled(!editable || !self.state.can_redo)
+                    .clicked()
+                {
+                    self.send(ui, Command::Redo);
+                }
+                ui.spacer();
+                let center = self
+                    .stage
+                    .frame
+                    .as_ref()
+                    .map_or((0., 0.), |f| (f.area.width / 2., f.area.height / 2.));
+                if ui.button("−").small().ghost().clicked() {
+                    self.canvas.view.zoom_at(center, 0.8);
+                }
+                if ui
+                    .button(format!("{:.0}%", self.canvas.view.zoom * 100.))
+                    .tooltip("适应窗口")
+                    .small()
+                    .ghost()
+                    .clicked()
+                {
+                    self.stage.fit = true;
+                }
+                if ui.button("＋").small().ghost().clicked() {
+                    self.canvas.view.zoom_at(center, 1.25);
+                }
+            });
+    }
+
+    fn save_view(&mut self, ui: &Ui<'_>) {
+        let v = self.canvas.view;
+        if !self.canvas.dragging() && self.state.preview.is_none() && self.stage.saved != Some(v) {
+            self.stage.saved = Some(v);
+            self.send(
+                ui,
+                Command::View(self.state.current.id.clone(), [v.x, v.y, v.zoom]),
+            );
+        }
+    }
+
+    pub(super) fn restore_view(&mut self) {
+        self.canvas = Canvas::default();
+        self.stage.saved = None;
+        self.stage.fit = true;
+        if let Some([x, y, zoom]) = self.state.current.view {
+            self.canvas.view = View { x, y, zoom };
+            self.stage.fit = false;
+        }
+    }
+
+    pub(super) fn fit(&mut self) {
+        self.stage.fit = true;
+    }
+}

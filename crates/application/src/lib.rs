@@ -1,1 +1,273 @@
+//! Serial authority for each document. Clients receive only display data and revision-bound commands.
+use anyhow::{Context, Result, ensure};
+use design_core::{Content, Document, Edit, Node};
+use graphics::Scene;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use storage::{Conversation, Message, Store};
+use uuid::Uuid;
 
+mod editing;
+pub use editing::{Action, Selection};
+
+pub enum Command {
+    New { reuse: bool },
+    Switch(String),
+    Properties(Conversation),
+    View(String, [f32; 3]),
+    Change(Selection, Action),
+    Undo,
+    Redo,
+    Preview(Option<u64>),
+    Restore(u64),
+    Export(PathBuf, Format),
+}
+
+#[derive(Clone, Copy)]
+pub enum Format {
+    Png,
+    Svg,
+    Design,
+}
+
+pub struct Snapshot {
+    pub conversations: Vec<Conversation>,
+    pub current: Conversation,
+    pub messages: Vec<Message>,
+    pub scene: Arc<Scene>,
+    pub revision: u64,
+    pub preview: Option<u64>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+struct Editor {
+    doc: Document,
+    scene: Arc<Scene>,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+}
+
+pub struct Host {
+    store: Store,
+    current: Conversation,
+    editors: HashMap<String, Editor>,
+    preview: Option<(u64, Arc<Scene>)>,
+}
+
+impl Host {
+    pub fn open(root: &Path) -> Result<Self> {
+        let mut store = Store::open(root)?;
+        if store.list()?.is_empty() {
+            store.create(None)?;
+        }
+        let current = store.list()?.remove(0);
+        let editor = Editor::load(&store, &current.design)?;
+        Ok(Self {
+            store,
+            editors: HashMap::from([(current.design.clone(), editor)]),
+            current,
+            preview: None,
+        })
+    }
+
+    fn editor(&self) -> &Editor {
+        &self.editors[&self.current.design]
+    }
+
+    fn switch(&mut self, id: &str) -> Result<()> {
+        let c = self
+            .store
+            .list()?
+            .into_iter()
+            .find(|c| c.id == id)
+            .context("会话不存在")?;
+        let revision = self.store.revision(&c.design)?;
+        if self
+            .editors
+            .get(&c.design)
+            .is_none_or(|e| e.doc.revision() != revision)
+        {
+            self.editors
+                .insert(c.design.clone(), Editor::load(&self.store, &c.design)?);
+        }
+        self.store.activate(id)?;
+        self.current = c;
+        self.preview = None;
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let e = self.editor();
+        let conversations = self.store.list()?;
+        let current = conversations
+            .iter()
+            .find(|c| c.id == self.current.id)
+            .context("会话不存在")?
+            .clone();
+        Ok(Snapshot {
+            messages: self.store.messages(&current.id)?,
+            current,
+            conversations,
+            scene: self
+                .preview
+                .as_ref()
+                .map_or_else(|| e.scene.clone(), |(_, s)| s.clone()),
+            revision: e.doc.revision(),
+            preview: self.preview.as_ref().map(|(r, _)| *r),
+            can_undo: !e.undo.is_empty(),
+            can_redo: !e.redo.is_empty(),
+        })
+    }
+
+    pub fn handle(&mut self, cmd: Command) -> Result<()> {
+        match cmd {
+            Command::New { reuse } => {
+                let id = self.store.create(reuse.then_some(&self.current.design))?;
+                self.switch(&id)
+            }
+            Command::Switch(id) => self.switch(&id),
+            Command::Properties(c) => self.store.update(&c),
+            Command::View(id, view) => self.store.save_view(&id, view),
+            Command::Change(s, a) => {
+                ensure!(s.design == self.current.design, "目标已切换");
+                let doc = &self.editor().doc;
+                ensure!(doc.revision() == s.base, "设计版本已经变化，请重新选择");
+                let (edit, label) = a.build(doc, s.ids)?;
+                self.edit(s.base, edit, label)
+            }
+            Command::Undo => self.history(true),
+            Command::Redo => self.history(false),
+            Command::Preview(revision) => {
+                self.preview = if let Some(r) = revision {
+                    let doc = self.store.load(&self.current.design, r)?;
+                    Some((r, Arc::new(Scene::new(&doc)?)))
+                } else {
+                    None
+                };
+                Ok(())
+            }
+            Command::Restore(rev) => {
+                let past = self.store.load(&self.current.design, rev)?;
+                let current = &self.editor().doc;
+                let edit = Edit {
+                    remove: current
+                        .nodes()
+                        .keys()
+                        .filter(|k| !past.nodes().contains_key(*k))
+                        .cloned()
+                        .collect(),
+                    put: past
+                        .nodes()
+                        .values()
+                        .filter(|n| current.nodes().get(&n.id) != Some(n))
+                        .cloned()
+                        .collect(),
+                };
+                let base = current.revision();
+                self.preview = None;
+                self.edit(base, edit, "恢复历史版本")
+            }
+            Command::Export(path, format) => self.export(path, format),
+        }
+    }
+
+    fn export(&self, path: PathBuf, format: Format) -> Result<()> {
+        ensure!(self.preview.is_none(), "请先退出历史预览");
+        let e = self.editor();
+        ensure!(!e.doc.nodes().is_empty(), "尚无作品");
+        let (extension, bytes) = match format {
+            Format::Png => ("png", e.scene.png(8192)?),
+            Format::Svg => ("svg", e.scene.svg()),
+            Format::Design => (
+                "opendesign",
+                serde_json::to_vec(&serde_json::json!({
+                    "format":"opendesign","version":1,"nodes":e.doc.nodes()
+                }))?,
+            ),
+        };
+        use std::io::Write;
+        let mut out = std::fs::File::create_new(path.with_extension(extension))?;
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        Ok(())
+    }
+
+    fn edit(&mut self, base: u64, edit: Edit, label: &str) -> Result<()> {
+        ensure!(self.preview.is_none(), "历史预览为只读");
+        let e = self
+            .editors
+            .get_mut(&self.current.design)
+            .context("作品不可用")?;
+        let inverse = e.submit(&mut self.store, &self.current, base, &edit, label)?;
+        e.undo.push(inverse);
+        e.redo.clear();
+        Ok(())
+    }
+
+    fn history(&mut self, undo: bool) -> Result<()> {
+        ensure!(self.preview.is_none(), "历史预览为只读");
+        let e = self
+            .editors
+            .get_mut(&self.current.design)
+            .context("作品不可用")?;
+        let change = if undo { e.undo.last() } else { e.redo.last() }
+            .context("没有编辑记录")?
+            .clone();
+        let label = if undo { "撤销" } else { "重做" };
+        let inverse = e.submit(
+            &mut self.store,
+            &self.current,
+            e.doc.revision(),
+            &change,
+            label,
+        )?;
+        if undo {
+            e.undo.pop();
+            e.redo.push(inverse);
+        } else {
+            e.redo.pop();
+            e.undo.push(inverse);
+        }
+        Ok(())
+    }
+}
+
+impl Editor {
+    fn load(store: &Store, id: &str) -> Result<Self> {
+        let doc = store.load(id, store.revision(id)?)?;
+        let scene = Arc::new(Scene::new(&doc)?);
+        Ok(Self {
+            doc,
+            scene,
+            undo: vec![],
+            redo: vec![],
+        })
+    }
+
+    fn submit(
+        &mut self,
+        store: &mut Store,
+        session: &Conversation,
+        base: u64,
+        edit: &Edit,
+        label: &str,
+    ) -> Result<Edit> {
+        for n in &edit.put {
+            if let Content::Path { d } = &n.content {
+                ensure!(d.len() <= 65536 && !d.contains('\0'), "无效路径");
+                graphics::parse_path(d)?;
+            }
+        }
+        let (inverse, scene) = self.doc.commit(base, edit, |doc| {
+            let scene = Scene::new(doc)?;
+            store.append(session, base, edit, label, &Uuid::new_v4().to_string())?;
+            Ok(scene)
+        })?;
+        self.scene = Arc::new(scene);
+        Ok(inverse)
+    }
+}

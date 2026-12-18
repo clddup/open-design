@@ -1,0 +1,238 @@
+//! Synchronous local storage. Only the host worker opens this connection.
+use anyhow::{Context, Result, ensure};
+use design_core::{Document, Edit};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+pub struct Store {
+    db: Connection,
+    pub root: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct Conversation {
+    pub id: String,
+    pub title: String,
+    pub design: String,
+    pub pinned: bool,
+    pub archived: bool,
+    pub day: String,
+    pub view: Option<[f32; 3]>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Message {
+    pub role: String,
+    pub body: String,
+    pub revision: Option<u64>,
+}
+
+pub fn home() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("OD_WORKSPACE") {
+        return Ok(path.into());
+    }
+    let (base, suffix) = if cfg!(windows) {
+        ("LOCALAPPDATA", "OpenDesign")
+    } else {
+        ("HOME", "Library/Application Support/OpenDesign")
+    };
+    Ok(PathBuf::from(std::env::var_os(base).context("missing user data directory")?).join(suffix))
+}
+
+impl Store {
+    pub fn open(root: &Path) -> Result<Self> {
+        for dir in ["assets", "designs", "previews", "cache"] {
+            std::fs::create_dir_all(root.join(dir))?;
+        }
+        let db = Connection::open(root.join("workspace.sqlite"))?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(version <= 1, "This workspace requires a newer app.");
+        db.execute_batch(include_str!("schema.sql"))?;
+        Ok(Self {
+            db,
+            root: root.to_owned(),
+        })
+    }
+
+    pub fn create(&mut self, existing: Option<&str>) -> Result<String> {
+        let tx = self.db.transaction()?;
+        let id = Uuid::new_v4().to_string();
+        let design = match existing {
+            Some(id) => id.to_owned(),
+            None => {
+                let key = Uuid::new_v4().to_string();
+                tx.execute("INSERT INTO designs(id) VALUES (?)", [&key])?;
+                key
+            }
+        };
+        tx.execute(
+            "INSERT INTO conversations(id,design,title) VALUES (?,?,'新会话')",
+            params![id, design],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn activate(&self, id: &str) -> Result<()> {
+        ensure!(self.db.execute("UPDATE conversations SET active_order=(SELECT MAX(active_order)+1 FROM conversations) WHERE id=?",[id])?==1,"unknown conversation");
+        Ok(())
+    }
+
+    pub fn update(&self, c: &Conversation) -> Result<()> {
+        ensure!(
+            !c.title.trim().is_empty() && c.title.len() <= 512,
+            "invalid title"
+        );
+        ensure!(
+            self.db.execute(
+                "UPDATE conversations SET title=?, pinned=?, archived=? WHERE id=?",
+                params![c.title, c.pinned, c.archived, c.id]
+            )? == 1,
+            "unknown conversation"
+        );
+        Ok(())
+    }
+
+    pub fn save_view(&self, id: &str, view: [f32; 3]) -> Result<()> {
+        ensure!(
+            view.iter().all(|f| f.is_finite()) && (0.001..=32.).contains(&view[2]),
+            "invalid viewport"
+        );
+        ensure!(
+            self.db.execute(
+                "UPDATE conversations SET x=?,y=?,zoom=? WHERE id=?",
+                params![view[0], view[1], view[2], id]
+            )? == 1,
+            "unknown conversation"
+        );
+        Ok(())
+    }
+
+    pub fn list(&self) -> Result<Vec<Conversation>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id,title,design,pinned,archived,
+            CASE date(updated,'localtime') WHEN date('now','localtime') THEN '今天'
+            WHEN date('now','localtime','-1 day') THEN '昨天' ELSE date(updated,'localtime') END,
+            x,y,zoom FROM conversations ORDER BY active_order DESC,rowid DESC",
+        )?;
+        Ok(stmt
+            .query_map([], |row| {
+                let zoom: Option<f32> = row.get(8)?;
+                Ok(Conversation {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    design: row.get(2)?,
+                    pinned: row.get(3)?,
+                    archived: row.get(4)?,
+                    day: row.get(5)?,
+                    view: if let Some(scale) = zoom {
+                        Some([row.get(6)?, row.get(7)?, scale])
+                    } else {
+                        None
+                    },
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn messages(&self, id: &str) -> Result<Vec<Message>> {
+        let mut stmt = self.db.prepare(
+            "SELECT role,body,revision FROM messages WHERE conversation=? ORDER BY rowid",
+        )?;
+        Ok(stmt
+            .query_map([id], |row| {
+                Ok(Message {
+                    role: row.get(0)?,
+                    body: row.get(1)?,
+                    revision: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn message(&mut self, id: &str, role: &str, text: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "INSERT INTO messages(conversation,role,body) VALUES(?,?,?)",
+            params![id, role, text],
+        )?;
+        let title = text
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(24)
+            .collect::<String>();
+        tx.execute(
+            "UPDATE conversations SET updated=CURRENT_TIMESTAMP,
+            title=CASE WHEN title='新会话' AND ?='user' AND ?!='' THEN ? ELSE title END WHERE id=?",
+            params![role, title, title, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn revision(&self, design: &str) -> Result<u64> {
+        self.db
+            .query_row("SELECT revision FROM designs WHERE id=?", [design], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+            .context("unknown design")?
+            .try_into()
+            .context("invalid revision")
+    }
+
+    pub fn load(&self, design: &str, revision: u64) -> Result<Document> {
+        let mut doc = Document::default();
+        let mut stmt = self.db.prepare(
+            "SELECT revision,body FROM edits WHERE design=? AND revision<=? ORDER BY revision",
+        )?;
+        let mut rows = stmt.query(params![design, i64::try_from(revision)?])?;
+        while let Some(row) = rows.next()? {
+            let rev = u64::try_from(row.get::<_, i64>(0)?)?;
+            ensure!(doc.revision() + 1 == rev, "missing edit before {rev}");
+            let edit = serde_json::from_str::<Edit>(&row.get::<_, String>(1)?)?;
+            doc.apply(doc.revision(), &edit)?;
+        }
+        ensure!(revision == doc.revision(), "revision unavailable");
+        Ok(doc)
+    }
+
+    pub fn append(
+        &mut self,
+        conversation: &Conversation,
+        base: u64,
+        edit: &Edit,
+        label: &str,
+        group: &str,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let design = &conversation.design;
+        let base = i64::try_from(base)?;
+        let new = base.checked_add(1).context("revision overflow")?;
+        ensure!(
+            tx.execute(
+                "UPDATE designs SET revision=? WHERE id=? AND revision=?",
+                params![new, design, base]
+            )? == 1,
+            "conflict: reopen current design"
+        );
+        tx.execute(
+            "INSERT INTO edits(design,revision,body,task) VALUES(?,?,?,?)",
+            params![design, new, serde_json::to_string(edit)?, group],
+        )?;
+        tx.execute(
+            "INSERT INTO messages(conversation,role,body,revision) VALUES(?,'edit',?,?)",
+            params![conversation.id, label, new],
+        )?;
+        tx.execute(
+            "UPDATE conversations SET updated=CURRENT_TIMESTAMP WHERE id=?",
+            [&conversation.id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}

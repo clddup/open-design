@@ -8,6 +8,10 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+cpui = "=0.4.0"
+desktop-ui = { path = "crates/desktop-ui" }
+canvas = { path = "crates/canvas" }
+storage = { path = "crates/storage" }
 design-core = { path = "crates/design-core" }
 graphics = { path = "crates/graphics" }
 application = { path = "crates/application" }

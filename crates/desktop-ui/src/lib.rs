@@ -1,0 +1,148 @@
+mod bridge;
+mod panels;
+mod stage;
+use anyhow::Result;
+use application::{Action, Command, Format, Selection, Snapshot};
+use bridge::Bridge;
+use canvas::Canvas;
+use cpui::{App, Options, Ui};
+use stage::Stage;
+
+pub fn run() -> Result<()> {
+    let (bridge, state) = Bridge::start()?;
+    let mut app = Workbench {
+        bridge,
+        state,
+        stage: Stage::default(),
+        canvas: Canvas::default(),
+        notice: String::new(),
+        panels: Panels::new(),
+        text: String::new(),
+    };
+    app.restore_view();
+    let options = Options::new("OpenDesign")
+        .size(1420, 900)
+        .min_size(750, 500);
+    cpui::run(options, app).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+struct Workbench {
+    bridge: Bridge,
+    state: Snapshot,
+    stage: Stage,
+    canvas: Canvas,
+    notice: String,
+    panels: Panels,
+    text: String,
+}
+
+#[derive(Default)]
+struct Panels {
+    hide_left: bool,
+    hide_right: bool,
+    left: f32,
+    right: f32,
+    search: String,
+    archived: bool,
+    rename: Option<String>,
+}
+
+impl Panels {
+    fn new() -> Self {
+        Self {
+            left: 240.,
+            right: 360.,
+            ..Default::default()
+        }
+    }
+}
+
+impl App for Workbench {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.drain();
+        self.header(ui);
+        ui.separator();
+        let (w, _) = ui.window_size();
+        let right_width = self.panels.right.min(w * 0.43);
+        let left_visible = !self.panels.hide_left && w >= self.panels.left + right_width + 400.;
+        ui.row().fill().items_stretch().children(|ui| {
+            if left_visible {
+                self.sidebar(ui);
+                split(ui, &mut self.panels.left, false);
+            }
+            self.stage(ui);
+            if !self.panels.hide_right {
+                split(ui, &mut self.panels.right, true);
+                self.details(ui, right_width);
+            }
+        });
+        if !self.notice.is_empty() {
+            ui.row().w_fill().px(12).items_center().children(|ui| {
+                let danger = ui.theme().danger;
+                ui.text(&self.notice).text_color(danger).truncate();
+                ui.spacer();
+                if ui.button("关闭").small().ghost().clicked() {
+                    self.notice.clear();
+                }
+            });
+        }
+    }
+}
+
+fn split(ui: &mut Ui<'_>, width: &mut f32, right: bool) {
+    let color = ui.theme().border;
+    let line = ui.canvas(5, cpui::Sizing::FILL).track_pointer().paint(|p| {
+        p.rect(cpui::Rect::new(2., 0., 1., p.size().1), color);
+    });
+    if line.hovered() || line.pressed() {
+        ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
+    }
+    if line.pressed()
+        && let Some((x, _)) = ui.pointer()
+    {
+        *width = if right {
+            (ui.window_size().0 - x - 2.).clamp(300., 520.)
+        } else {
+            (x - 2.).clamp(190., 340.)
+        };
+    }
+}
+
+impl Workbench {
+    fn drain(&mut self) {
+        while let Ok(result) = self.bridge.rx.try_recv() {
+            match result {
+                Err(e) => self.notice = format!("{e:#}"),
+                Ok(state) => {
+                    let switched = state.current.id != self.state.current.id;
+                    let preview = state.preview != self.state.preview;
+                    let first = self.state.scene.empty() && !state.scene.empty();
+                    self.state = state;
+                    if switched || preview {
+                        self.restore_view();
+                        self.panels.rename = None;
+                        self.text.clear();
+                    }
+                    if first || self.state.preview.is_some() {
+                        self.fit();
+                    }
+                    self.canvas.selected.retain(|id| self.state.scene.has(id));
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, ui: &Ui<'_>, cmd: Command) {
+        if let Err(e) = self.bridge.send(ui, cmd) {
+            self.notice = e.to_string();
+        }
+    }
+    fn change(&mut self, ui: &Ui<'_>, action: Action) {
+        let scope = Selection {
+            base: self.state.revision,
+            design: self.state.current.design.clone(),
+            ids: self.canvas.selected.clone(),
+        };
+        self.send(ui, Command::Change(scope, action));
+    }
+}

@@ -7,6 +7,8 @@ use skia_safe::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(windows)]
+mod d3d;
 #[cfg(target_os = "macos")]
 mod metal;
 #[cfg(windows)]
@@ -109,6 +111,23 @@ impl Scene {
             .map(|(id, _)| id.as_str())
     }
 
+    pub fn inside(&self, [(x, y), (u, v)]: [(f32, f32); 2]) -> impl Iterator<Item = &String> {
+        self.hits
+            .iter()
+            .filter(move |(_, r)| {
+                r.left >= x.min(u)
+                    && r.top >= y.min(v)
+                    && r.right <= x.max(u)
+                    && r.bottom <= y.max(v)
+            })
+            .map(|(id, _)| id)
+    }
+    pub fn has(&self, id: &str) -> bool {
+        self.hits.iter().any(|(key, _)| key == id)
+    }
+    pub fn empty(&self) -> bool {
+        self.hits.is_empty()
+    }
     pub fn fit(&self, width: f32, height: f32) -> View {
         let zoom = ((width - 64.) / self.bounds.width())
             .min((height - 64.) / self.bounds.height())
@@ -124,7 +143,8 @@ impl Scene {
         &self,
         c: &Canvas,
         view: View,
-        selected: Option<&str>,
+        selected: &[String],
+        marquee: Option<[(f32, f32); 2]>,
         delta: (f32, f32),
         dark: bool,
     ) {
@@ -137,17 +157,21 @@ impl Scene {
         c.translate((view.x, view.y));
         c.scale((view.zoom, view.zoom));
         c.draw_picture(&self.picture, None, None);
-        if let Some((_, r)) = self
-            .hits
-            .iter()
-            .find(|(id, _)| Some(id.as_str()) == selected)
-        {
-            let mut p = Paint::default();
-            p.set_color(Color::from_rgb(36, 120, 255))
-                .set_style(paint::Style::Stroke)
-                .set_stroke_width(1.5 / view.zoom);
+        let mut p = Paint::default();
+        p.set_color(Color::from_rgb(36, 120, 255))
+            .set_style(paint::Style::Stroke)
+            .set_stroke_width(1.5 / view.zoom);
+        if let Some([(x, y), (u, v)]) = marquee {
+            c.draw_rect(Rect::new(x.min(u), y.min(v), x.max(u), y.max(v)), &p);
+        }
+        if !selected.is_empty() {
             c.translate(delta);
-            c.draw_rect(r, &p);
+            let ids: std::collections::HashSet<_> = selected.iter().collect();
+            for (id, r) in &self.hits {
+                if ids.contains(id) {
+                    c.draw_rect(r, &p);
+                }
+            }
         }
         c.restore();
     }

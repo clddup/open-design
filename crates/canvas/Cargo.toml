@@ -1,0 +1,10 @@
+[package]
+name = "canvas"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+design-core.workspace = true
+graphics.workspace = true
