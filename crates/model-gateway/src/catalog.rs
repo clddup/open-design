@@ -112,7 +112,7 @@ impl Gateway {
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(20))
-            .read_timeout(Duration::from_secs(120))
+            .read_timeout(READ_TIMEOUT)
             .build()?;
         Ok(Self {
             provider,

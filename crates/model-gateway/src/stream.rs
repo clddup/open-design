@@ -236,7 +236,15 @@ pub(super) async fn read(
     let mut stream = Stream::default();
     let mut buffer = Vec::<u8>::new();
     let mut total = 0;
-    while let Some(chunk) = response.chunk().await.map_err(super::request_error)? {
+    loop {
+        let started = tokio::time::Instant::now();
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| read_error(error, started.elapsed()))?
+        else {
+            break;
+        };
         if total == 0 {
             ensure!(
                 chunk.trim_ascii_start().first() != Some(&b'{'),
@@ -265,6 +273,19 @@ pub(super) async fn read(
         buffer.drain(..start);
     }
     stream.finish()
+}
+
+fn read_error(error: reqwest::Error, elapsed: std::time::Duration) -> anyhow::Error {
+    if error.is_timeout() && elapsed >= super::READ_TIMEOUT {
+        anyhow::anyhow!(
+            "模型响应中断：{} 秒未收到数据",
+            super::READ_TIMEOUT.as_secs()
+        )
+    } else if error.is_timeout() {
+        anyhow::anyhow!("读取模型响应超时")
+    } else {
+        anyhow::anyhow!("模型响应中断：{}", error.without_url())
+    }
 }
 
 #[cfg(test)]

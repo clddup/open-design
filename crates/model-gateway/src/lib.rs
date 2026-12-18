@@ -4,6 +4,8 @@ use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+const READ_TIMEOUT: Duration = Duration::from_secs(120);
+
 mod catalog;
 mod stream;
 pub use catalog::Provider;
@@ -139,9 +141,14 @@ impl Gateway {
 fn request_error(error: reqwest::Error) -> anyhow::Error {
     if let Some(status) = error.status() {
         anyhow::anyhow!("模型服务返回 HTTP {}", status.as_u16())
+    } else if error.is_timeout() && error.is_connect() {
+        anyhow::anyhow!("连接模型服务超时")
     } else if error.is_timeout() {
-        anyhow::anyhow!("等待模型服务超时")
+        anyhow::anyhow!("等待模型服务返回响应超时")
     } else {
         anyhow::anyhow!("模型连接失败：{}", error.without_url())
     }
 }
+
+#[cfg(test)]
+mod timeouts;
