@@ -348,9 +348,17 @@ fn sidebar_uses_turn_events_not_message_text_and_recovers_unfinished_requests() 
         store
             .messages(&id)?
             .iter()
-            .filter(|m| m.role == "status")
-            .count(),
-        3
+            .map(|m| m.role.clone())
+            .collect::<Vec<_>>(),
+        [
+            "user",
+            "assistant",
+            "stopped",
+            "user",
+            "failed",
+            "user",
+            "status"
+        ]
     );
     Ok(())
 }

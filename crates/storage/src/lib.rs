@@ -38,6 +38,8 @@ pub struct Message {
     pub role: String,
     pub body: String,
     pub revision: Option<u64>,
+    #[serde(skip)]
+    pub references: Vec<Attachment>,
 }
 
 pub fn home() -> Result<PathBuf> {
@@ -158,22 +160,60 @@ impl Store {
 
     pub fn messages(&self, id: &str) -> Result<Vec<Message>> {
         let mut stmt = self.db.prepare(
-            "SELECT CASE WHEN role IN ('stopped','failed') THEN 'status' ELSE role END,
-            body,revision FROM messages WHERE conversation=? ORDER BY rowid",
+            "SELECT role,body,revision FROM messages WHERE conversation=? ORDER BY rowid",
         )?;
-        Ok(stmt
-            .query_map([id], |row| {
-                Ok(Message {
-                    role: row.get(0)?,
-                    body: row.get(1)?,
-                    revision: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+        let mut messages = Vec::new();
+        let mut rows = stmt.query([id])?;
+        let mut references = Vec::new();
+        while let Some(row) = rows.next()? {
+            let role: String = row.get(0)?;
+            let body: String = row.get(1)?;
+            if role == "references" {
+                references = serde_json::from_str(&body)?;
+                continue;
+            }
+            messages.push(Message {
+                role,
+                body,
+                revision: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
+                references: std::mem::take(&mut references),
+            });
+        }
+        Ok(messages)
     }
 
     pub fn message(&mut self, id: &str, role: &str, text: &str) -> Result<()> {
+        let refs = if role == "user" {
+            self.attachments(id)?
+        } else {
+            Vec::new()
+        };
+        self.append_message(id, role, text, &refs)
+    }
+
+    pub fn capture(&mut self, id: &str, images: &[Attachment]) -> Result<()> {
+        let text = images
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>()
+            .join("、");
+        self.append_message(id, "capture", &text, images)
+    }
+
+    fn append_message(
+        &mut self,
+        id: &str,
+        role: &str,
+        text: &str,
+        refs: &[Attachment],
+    ) -> Result<()> {
         let tx = self.db.transaction()?;
+        if !refs.is_empty() {
+            tx.execute(
+                "INSERT INTO messages(conversation,role,body) VALUES(?,'references',?)",
+                params![id, serde_json::to_string(refs)?],
+            )?;
+        }
         tx.execute(
             "INSERT INTO messages(conversation,role,body) VALUES(?,?,?)",
             params![id, role, text],

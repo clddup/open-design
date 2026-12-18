@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 
-#[derive(Clone, Serialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Attachment {
     pub digest: String,
     pub name: String,
