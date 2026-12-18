@@ -80,11 +80,15 @@ fn serve(mut host: Host, commands: Receiver<Request>, events: Sender<Result<Resp
         let mut changed = false;
         match next {
             Ok((target, cmd, waker)) => {
-                wake = Some(waker);
+                let preview = matches!(cmd, Command::PreviewMove(..));
                 let Some(update) = dispatch(&mut host, target, cmd, &events) else {
                     break;
                 };
                 changed = update;
+                if preview && !changed {
+                    waker.wake();
+                }
+                wake = Some(waker);
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -119,7 +123,10 @@ fn dispatch(
     cmd: Command,
     events: &Sender<Result<Response>>,
 ) -> Option<bool> {
-    let changed = !matches!(cmd, Command::View(..));
+    let changed = !matches!(
+        cmd,
+        Command::View(..) | Command::PreviewMove(..) | Command::CancelMove
+    );
     let ack = match &cmd {
         Command::Configure { .. } => Some(Response::Configured),
         Command::Send(r) | Command::Redirect(_, r) => {

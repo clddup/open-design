@@ -2,6 +2,7 @@ use super::*;
 use cpui::{IconName as Icon, Key, Sizing};
 use graphics::{Area, Display, MotionCache, Overlay, View};
 use std::time::{Duration, Instant};
+mod movement;
 
 #[derive(PartialEq)]
 struct Frame {
@@ -12,6 +13,7 @@ struct Frame {
     design: String,
     dark: bool,
     moving: bool,
+    outline_offset: canvas::Point,
 }
 
 impl Frame {
@@ -19,7 +21,7 @@ impl Frame {
         Overlay {
             selected: &self.state.selected,
             marquee: self.state.marquee(),
-            delta: self.state.delta(),
+            delta: self.outline_offset,
         }
     }
 }
@@ -32,9 +34,15 @@ pub(super) struct Stage {
     frame: Option<Frame>,
     saved: Option<View>,
     fit: bool,
+    movement: movement::Movement,
 }
 
 impl Stage {
+    pub(super) fn reset_movement(&mut self) {
+        self.movement = Default::default();
+        self.frame = None;
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.frame = None;
         self.cache = MotionCache::default();
@@ -122,6 +130,8 @@ impl Workbench {
 
     fn present(&mut self, ui: &mut Ui<'_>, area: Area) -> Result<()> {
         let s = &mut self.stage;
+        let (x, y) = s.movement.released.unwrap_or_else(|| self.canvas.delta());
+        let (dx, dy) = s.movement.offset();
         let frame = Frame {
             area,
             state: self.canvas.clone(),
@@ -130,6 +140,7 @@ impl Workbench {
             design: self.state.current.design.clone(),
             dark: ui.theme().is_dark(),
             moving: s.moving(ui, self.canvas.view),
+            outline_offset: (x - dx, y - dy),
         };
         if s.frame.as_ref() == Some(&frame) {
             return Ok(());
@@ -137,7 +148,7 @@ impl Workbench {
         s.init(ui)?;
         if let Some(display) = &mut s.display {
             display.present(area, |c| {
-                self.state.scene.paint(
+                s.movement.scene(&self.state.scene).paint(
                     c,
                     frame.state.view,
                     frame.overlay(),
@@ -160,11 +171,16 @@ impl Workbench {
         }
         if ui.input().cancel || r.focused() && ui.take_key(Key::Escape) {
             self.clear_focus();
+            self.cancel_movement(ui);
+            return;
+        }
+        if self.stage.movement.released.is_some() {
+            return;
         }
         let scene = &self.state.scene;
         if let Some((x, y)) = ui.pointer() {
             let at = (x - bounds.x, y - bounds.y);
-            if r.pressed() && !self.canvas.dragging() {
+            if ui.input().pressed && r.pressed() && !self.canvas.dragging() {
                 self.canvas
                     .begin(scene, at, ui.input().shift, self.state.preview.is_none());
             }
@@ -175,8 +191,11 @@ impl Workbench {
         if r.released()
             && let Some((x, y)) = self.canvas.finish(scene)
         {
+            self.stage.movement.released = Some((x, y));
             self.change(ui, Action::Move(x, y));
+            return;
         }
+        self.update_movement(ui);
         if r.double_clicked()
             && !self.canvas.hand
             && self.state.preview.is_none()
@@ -358,9 +377,8 @@ pub(super) fn save_capture(target: &cpui::Offscreen, name: &str, app: &Workbench
                 None,
                 false,
             );
-            app.state
-                .scene
-                .paint(canvas, frame.state.view, frame.overlay(), frame.dark, None);
+            let scene = app.stage.movement.scene(&app.state.scene);
+            scene.paint(canvas, frame.state.view, frame.overlay(), frame.dark, None);
             canvas.restore();
         }
         let bytes = img

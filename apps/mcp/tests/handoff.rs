@@ -369,3 +369,47 @@ fn web_design_handoff_captures_one_complete_revision() {
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn clients_only_observe_drag_on_release() {
+    let dir = std::env::temp_dir().join(format!("od-drag-{}", Uuid::new_v4()));
+    let mut host = Host::open(&dir).unwrap();
+    change(&mut host, vec![], Action::Artboard);
+    change(&mut host, vec![], Action::AddText("Title".into()));
+    host.handle(Command::Mcp(true)).unwrap();
+    let view = host.snapshot().unwrap();
+    let mut client = Client::new(&view.grants[0].configuration().unwrap());
+    let id = &view.current.design;
+    let ids = vec![view.scene.hit((30., 30.)).unwrap().to_string()];
+    let args = json!({"design_id":id,"revision":2});
+    let png = |c: &mut Client, a: Value| {
+        c.call("get_preview", a)["content"][0]["data"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let before = png(&mut client, args.clone());
+    let pick = Selection {
+        base: 2,
+        design: id.clone(),
+        ids: ids.clone(),
+    };
+    let (reply, rx) = std::sync::mpsc::channel();
+    host.handle(Command::PreviewMove(pick, (0., 160.), reply))
+        .unwrap();
+    let draft = rx.recv().unwrap().unwrap();
+    assert_eq!(draft.hit((30., 190.)), Some(ids[0].as_str()));
+    let latest = |c: &mut Client| {
+        c.call("get_design", json!({"design_id": id}))["structuredContent"]["revision"].clone()
+    };
+    assert_eq!(latest(&mut client), 2);
+    assert_eq!(png(&mut client, args.clone()), before);
+    let next = json!({"design_id":id,"revision":3});
+    assert_eq!(client.call("get_nodes", next.clone())["isError"], true);
+    change(&mut host, ids, Action::Move(0., 160.));
+    assert_eq!(latest(&mut client), 3);
+    assert_ne!(png(&mut client, next), before);
+    assert_eq!(png(&mut client, args), before);
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}

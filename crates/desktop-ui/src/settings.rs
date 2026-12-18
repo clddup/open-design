@@ -19,6 +19,7 @@ pub(super) struct Settings {
 impl Workbench {
     pub(super) fn open_settings(&mut self, ui: &mut Ui<'_>) {
         self.canvas.cancel();
+        self.cancel_movement(ui);
         self.panels.settings = Some(Settings {
             models: models::Form::open(self),
             ..Default::default()

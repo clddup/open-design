@@ -314,3 +314,121 @@ fn session_menu_can_rename_and_still_open_model_preferences() -> Result<()> {
     assert!(desk.app.panels.settings.is_some());
     Ok(())
 }
+
+impl Desk {
+    fn hold_primary(&mut self) {
+        self.context.input.pointer = Some(self.point(100., 52.));
+        self.context.input.pressed = true;
+        self.context.input.down = true;
+        self.frame();
+        for y in [120., 170., 199., 240., 217.] {
+            self.context.input.pointer = Some(self.point(100., y));
+            self.frame();
+        }
+    }
+
+    fn wait_for_move(&mut self) {
+        let start = Instant::now();
+        loop {
+            self.frame();
+            let delta = self.app.stage.movement.offset();
+            if (delta.1 - 165.).abs() < 0.01 {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "preview: {delta:?}"
+            );
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    fn release(&mut self) {
+        self.context.input.down = false;
+        self.context.input.released = true;
+        self.frame();
+    }
+}
+
+#[test]
+fn pointer_preview_shows_actual_layout_and_release_commits_once() -> Result<()> {
+    let mut desk = Desk::new(1240., 760.)?;
+    desk.hold_primary();
+    desk.wait_for_move();
+    let committed = &desk.app.state.scene;
+    let shown = desk.app.stage.movement.scene(committed);
+    assert_eq!(desk.app.state.revision, 1);
+    assert_eq!(committed.hit((100., 52.)), Some("primary"));
+    assert_eq!(shown.hit((100., 52.)), Some("secondary"));
+    assert_eq!(shown.hit((100., 217.)), Some("primary"));
+    let pixels = shown.png(900)?;
+    save_capture(&desk.screen, "drag-in-progress", &desk.app)?;
+    desk.release();
+    desk.until_revision(2);
+    assert_eq!(desk.app.stage.movement.offset(), (0., 0.));
+    assert_eq!(desk.app.state.scene.png(900)?, pixels);
+    desk.click("撤销");
+    desk.until_revision(3);
+    assert_eq!(desk.app.state.scene.hit((100., 52.)), Some("primary"));
+    Ok(())
+}
+
+#[test]
+fn escape_during_drag_stays_cancelled_until_mouse_up() -> Result<()> {
+    let mut desk = Desk::new(1240., 760.)?;
+    desk.hold_primary();
+    desk.wait_for_move();
+    desk.context.input.push_key(Key::Escape);
+    desk.frame();
+    desk.context.input.pointer = Some(desk.point(100., 250.));
+    desk.frame();
+    assert!(!desk.app.canvas.dragging());
+    assert_eq!(desk.app.stage.movement.offset(), (0., 0.));
+    desk.release();
+    desk.click("添加文字");
+    desk.context.input.text.push_str("确认版本");
+    desk.frame();
+    desk.context.input.push_key(Key::Enter);
+    desk.frame();
+    desk.until_revision(2);
+    assert_eq!(desk.app.state.revision, 2);
+    assert_eq!(desk.app.state.scene.hit((100., 52.)), Some("primary"));
+    Ok(())
+}
+
+#[test]
+fn intervening_revision_cancels_a_held_gesture_and_ignores_late_results() -> Result<()> {
+    let mut desk = Desk::new(1240., 760.)?;
+    let (mut bridge, requests) = Bridge::recording();
+    let (events, rx) = std::sync::mpsc::channel();
+    bridge.rx = rx;
+    desk.app.bridge = bridge;
+    desk.hold_primary();
+    let (_, Command::PreviewMove(scope, _, reply), _) = requests.try_recv()? else {
+        panic!("missing preview")
+    };
+    assert!(
+        requests.try_recv().is_err(),
+        "only one preview may be pending"
+    );
+    let mut other = Host::open(desk._root.path())?;
+    other.handle(Command::Change(scope, Action::Move(0., 75.)))?;
+    let state = other.snapshot()?;
+    events.send(Ok(bridge::Response::State(Box::new(state))))?;
+    desk.context.frame(&mut desk.screen, &mut desk.app);
+    assert_eq!(desk.app.notice, "作品已更新，请重新拖动");
+    desk.app.notice.clear();
+    assert!(reply.send(Ok(desk.app.state.scene.clone())).is_err());
+    assert!(!desk.app.canvas.dragging());
+    desk.context.input.pointer = Some(desk.point(105., 245.));
+    desk.frame();
+    desk.release();
+    assert!(
+        requests
+            .try_iter()
+            .all(|(_, cmd, _)| !matches!(cmd, Command::Change(..)))
+    );
+    assert_eq!(desk.app.state.revision, 2);
+    assert_eq!(desk.app.state.scene.hit((100., 127.)), Some("primary"));
+    Ok(())
+}

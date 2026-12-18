@@ -43,6 +43,7 @@ impl Workbench {
                 last: None,
             });
             self.canvas.cancel();
+            self.cancel_movement(ui);
             ui.request_repaint();
         }
     }

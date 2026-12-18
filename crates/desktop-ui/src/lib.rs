@@ -185,7 +185,10 @@ impl Workbench {
     fn drain(&mut self) {
         while let Ok(result) = self.bridge.rx.try_recv() {
             match result {
-                Err(e) => self.notice = format!("{e:#}"),
+                Err(e) => {
+                    self.stage.reset_movement();
+                    self.notice = format!("{e:#}");
+                }
                 Ok(bridge::Response::Configured) => {
                     self.panels.settings = None;
                     self.composer.reset_model();
@@ -195,6 +198,13 @@ impl Workbench {
                 Ok(bridge::Response::State(state)) => {
                     let switched = state.current.id != self.state.current.id;
                     let preview = state.preview != self.state.preview;
+                    if switched || preview || state.revision != self.state.revision {
+                        self.stage.reset_movement();
+                        if self.canvas.translating() {
+                            self.canvas.cancel();
+                            self.notice = "作品已更新，请重新拖动".into();
+                        }
+                    }
                     let first = self.state.scene.empty() && !state.scene.empty();
                     self.state = *state;
                     if switched || preview {
@@ -217,15 +227,19 @@ impl Workbench {
 
     fn send(&mut self, ui: &Ui<'_>, cmd: Command) {
         if let Err(e) = self.bridge.send(ui, self.state.target(), cmd) {
+            self.stage.reset_movement();
             self.notice = e.to_string();
         }
     }
-    fn change(&mut self, ui: &Ui<'_>, action: Action) {
-        let scope = Selection {
+    fn selection(&self) -> Selection {
+        Selection {
             base: self.state.revision,
             design: self.state.current.design.clone(),
             ids: self.canvas.selected.clone(),
-        };
-        self.send(ui, Command::Change(scope, action));
+        }
+    }
+
+    fn change(&mut self, ui: &Ui<'_>, action: Action) {
+        self.send(ui, Command::Change(self.selection(), action));
     }
 }

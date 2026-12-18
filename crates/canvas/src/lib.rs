@@ -149,6 +149,10 @@ impl Canvas {
     pub fn dragging(&self) -> bool {
         self.gesture.is_some()
     }
+
+    pub fn translating(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| g.kind == Kind::Move)
+    }
 }
 
 #[cfg(test)]
