@@ -26,6 +26,20 @@ impl Workbench {
 }
 
 impl Settings {
+    fn navigation(&mut self, ui: &mut Ui<'_>) {
+        // Sidebar items use the muted fill for selection; the rail already uses that fill.
+        let mut nav = ui.theme();
+        let contrast = if nav.is_dark() { 0.15 } else { 0.10 };
+        nav.muted = nav.muted.mix(nav.foreground, contrast);
+        nav.row_height = nav.row_height.max(32.);
+        ui.with_theme(nav, |ui| {
+            ui.sidebar_item(&mut self.section, Section::Models, "模型服务")
+                .icon(IconName::Cpu);
+            ui.sidebar_item(&mut self.section, Section::External, "外部 Agent（MCP）")
+                .icon(IconName::Link);
+        });
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui<'_>, app: &mut Workbench) -> bool {
         let mut close = ui.take_key(Key::Escape);
         let width = (ui.window_size().0 - 284.).min(640.);
@@ -45,10 +59,7 @@ impl Settings {
                         .clicked();
                     ui.separator();
                     ui.sidebar_label("设置");
-                    ui.sidebar_item(&mut self.section, Section::Models, "模型服务")
-                        .icon(IconName::Cpu);
-                    ui.sidebar_item(&mut self.section, Section::External, "外部 Agent（MCP）")
-                        .icon(IconName::Link);
+                    self.navigation(ui);
                 });
             ui.column().fill().items_center().children(|ui| {
                 ui.key(self.section, |ui| {
@@ -135,6 +146,75 @@ mod tests {
             assert!(labels.iter().any(|s| s == label), "{labels:?}");
         }
         assert!(!labels.iter().any(|s| s.contains("fixture")));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use cpui::{Context, Offscreen, Theme};
+
+    fn row(context: &Context, label: &str) -> (usize, usize) {
+        let nodes = context.accessibility().nodes;
+        let rect = nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        (
+            (rect.x1 - 9.) as usize,
+            ((rect.y0 + rect.y1) * 0.5) as usize,
+        )
+    }
+
+    fn contrast(target: &Offscreen, (x, y): (usize, usize)) -> u8 {
+        let snapshot = target.snapshot();
+        let line = y * snapshot.width as usize;
+        let background = snapshot.pixels[line + 8] as u8;
+        (snapshot.pixels[line + x] as u8).abs_diff(background)
+    }
+
+    #[test]
+    fn current_settings_page_stays_distinct_from_hover_and_idle() -> Result<()> {
+        for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+            let dir = tempfile::tempdir()?;
+            let mut app = workbench(Host::open(dir.path())?)?;
+            app.panels.settings = Some(Settings::default());
+            let mut target = Offscreen::new(1060., 720., 1.).unwrap();
+            let mut ctx = Context::new(Theme {
+                motion: 0.,
+                ..theme
+            });
+            for _ in 0..3 {
+                ctx.frame(&mut target, &mut app);
+            }
+            let models = row(&ctx, "模型服务");
+            let external = row(&ctx, "外部 Agent（MCP）");
+            stage::save_capture(&target, &format!("settings-{name}"), &app)?;
+            assert!(contrast(&target, models) >= 16, "{name} selected model");
+            assert_eq!(contrast(&target, external), 0);
+            ctx.input.pointer = Some((external.0 as f32, external.1 as f32));
+            ctx.frame(&mut target, &mut app);
+            let hover = contrast(&target, external);
+            assert!(
+                hover > 0 && hover < contrast(&target, models),
+                "{name} hover: {hover}"
+            );
+            ctx.input.pressed = true;
+            ctx.frame(&mut target, &mut app);
+            ctx.input.released = true;
+            ctx.frame(&mut target, &mut app);
+            ctx.input.pointer = None;
+            for _ in 0..3 {
+                ctx.frame(&mut target, &mut app);
+            }
+            stage::save_capture(&target, &format!("settings-mcp-{name}"), &app)?;
+            assert_eq!(contrast(&target, models), 0, "{name} inactive model");
+            assert!(contrast(&target, external) >= 16, "{name} selected MCP");
+        }
         Ok(())
     }
 }
