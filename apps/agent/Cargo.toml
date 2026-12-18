@@ -1,0 +1,11 @@
+[package]
+name = "od-agent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+design-core.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
