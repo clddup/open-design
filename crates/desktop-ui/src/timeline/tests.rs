@@ -329,6 +329,44 @@ fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
 }
 
 #[test]
+fn failed_turn_with_edits_can_continue_from_the_committed_revision() -> Result<()> {
+    let (_dir, mut app) = example()?;
+    app.state.activity = Default::default();
+    fixture_model(&mut app);
+    let mut edit = message("edit", "调整侧边栏");
+    edit.revision = Some(app.state.revision);
+    app.state.messages = vec![
+        message("user", "让侧边栏更紧凑"),
+        edit,
+        message("inspect", "菜单"),
+        message("failed", "已达本次设计调用上限（16 次），保留已提交内容"),
+    ];
+    let (bridge, requests) = Bridge::recording();
+    app.bridge = bridge;
+    let mut target = Offscreen::new(750., 500., 1.).unwrap();
+    let mut ctx = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    for _ in 0..4 {
+        ctx.frame(&mut target, &mut app);
+    }
+    stage::save_capture(&target, "conversation-interrupted", &app)?;
+    assert!(
+        requests
+            .try_iter()
+            .all(|(_, cmd, _)| matches!(cmd, Command::View(..)))
+    );
+    click(&mut ctx, &mut target, &mut app, "继续生成");
+    let (_, Command::Resume(request), _) = requests.try_recv()? else {
+        panic!("missing continuation");
+    };
+    assert_eq!(request.scope.base, app.state.revision);
+    assert_eq!(request.conversation, app.state.current.id);
+    Ok(())
+}
+
+#[test]
 fn paused_turn_reopens_and_continues_only_on_click_without_sending_the_draft() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let host = Host::open(dir.path())?;

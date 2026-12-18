@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn latest_edit_remains_visible_outside_the_first_page_of_a_large_design() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#123456")]);
+        let (stream, _) = author_request(&listener);
+        let nodes: Vec<_> = (0..132)
+            .map(|i| {
+                json!({
+                    "id":format!("row-{i:03}"),"name":"Stripe","parent":"card",
+                    "x":4,"y":i,"width":100,"height":1,"fill":"#00ffaa","z":i,
+                    "content":{"kind":"rectangle"}
+                })
+            })
+            .collect();
+        serve(stream, vec![tool("edit", json!({"changes":{"put":nodes}}))]);
+        let (stream, _) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool(
+                "edit",
+                json!({"changes":[{"id":"row-131","width":96}]}),
+            )],
+        );
+        let (stream, after) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
+        let (stream, follow_up) = author_request(&listener);
+        serve(stream, vec![answer("已调整末行。")]);
+        for ctx in [after, follow_up] {
+            assert_eq!(ctx["revision"], 3);
+            let nodes = ctx["nodes"].as_array().unwrap();
+            assert_eq!(nodes.len(), 120);
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["id"] == "row-131" && n["width"] == 96.0)
+            );
+            assert!(nodes.iter().any(|n| n["id"] == "card"));
+        }
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn covered_label_identifies_the_blocker_until_it_moves() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {

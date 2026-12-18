@@ -1,3 +1,4 @@
+use super::budget::{Budget, Read};
 use super::{End, Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{Answer, RunStart, ToolReceipt, WIRE_LIMIT, Worker};
@@ -17,12 +18,6 @@ const RESUME: &str =
 Continue from the committed canvas and last tool result. Do not repeat completed edits or narration.
 For design work, plan only the next small part and submit one complete edit of a few nodes now.
 Never append to partial JSON. If only text remains, finish the reply briefly without repeating it.";
-
-#[derive(Default)]
-struct Budget {
-    used: usize,
-    recovered_revision: Option<u64>,
-}
 
 async fn reply(
     stdin: &mut tokio::process::ChildStdin,
@@ -112,13 +107,13 @@ impl Process {
         )
         .await?;
         let mut observation = Some(self.observe(Step::Start).await?);
-        let mut budget = Budget::default();
+        let mut budget = Budget::new(max_turns);
         loop {
             let event = timeout(IPC_WAIT, receive(&mut reader))
                 .await
                 .context("Agent 进程 30 秒未响应，保留已提交内容")??;
             let step = match event {
-                Worker::Generate { instructions } if budget.used < max_turns => {
+                Worker::Generate { instructions } if budget.available() => {
                     let obs = observation.take().context("缺少工具执行结果")?;
                     let answer = self.generate(obs, &instructions, &mut budget).await?;
                     reply(&mut stdin, answer).await?;
@@ -129,15 +124,15 @@ impl Process {
                     return wait(child).await.map(|_| End::Finished);
                 }
                 Worker::BudgetReached | Worker::Generate { .. } => {
-                    return Ok(End::Paused(format!(
-                        "已达本次设计调用上限（{max_turns} 次），保留已提交内容"
-                    )));
+                    return Ok(End::Paused(budget.pause()));
                 }
                 Worker::Execute { operation } if observation.is_none() => Step::Execute(operation),
                 Worker::Retry { problem } if observation.is_none() => Step::Retry(problem),
                 _ => anyhow::bail!("Agent 消息顺序错误"),
             };
+            let read = Read::key(&step);
             let obs = self.execute(step).await?;
+            budget.record(read, &obs.context)?;
             reply(
                 &mut stdin,
                 ToolReceipt {
@@ -177,11 +172,9 @@ impl Process {
         budget: &mut Budget,
     ) -> Result<Answer> {
         let revision = obs.context["revision"].as_u64().context("缺少画布版本")?;
-        budget.used += 1;
+        budget.begin(&mut obs.context);
         let result = self.request(&obs, instructions).await;
-        if budget.recovered_revision == Some(revision)
-            || budget.used == self.gateway.options().max_turns
-        {
+        if budget.recovered_revision == Some(revision) || !budget.available() {
             return result;
         }
         let limit = match result {
@@ -189,10 +182,10 @@ impl Process {
             Err(error) => error.downcast::<OutputLimit>()?,
         };
         budget.recovered_revision = Some(revision);
-        budget.used += 1;
         let previous = obs.context["last_tool_result"].take();
         drop(obs);
-        let next = self.observe(Step::Recover(limit, previous)).await?;
+        let mut next = self.observe(Step::Recover(limit, previous)).await?;
+        budget.begin(&mut next.context);
         self.request(&next, &format!("{instructions}\n{RESUME}"))
             .await
     }

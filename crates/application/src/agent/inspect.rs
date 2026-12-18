@@ -3,6 +3,53 @@ use std::collections::VecDeque;
 
 const READ_BUDGET: usize = 32 * 1024;
 
+pub(super) fn prior_edits(history: &[Message]) -> Vec<Value> {
+    let mut edits: Vec<_> = history
+        .iter()
+        .rev()
+        .skip_while(|m| m.role != "user")
+        .filter(|m| m.role == "edit" && m.revision.is_some())
+        .take(4)
+        .map(|m| json!({"revision":m.revision,"label":m.body}))
+        .collect();
+    edits.reverse();
+    edits
+}
+
+pub(super) fn recent_ids(edit: &Edit) -> Vec<String> {
+    edit.put
+        .iter()
+        .rev()
+        .take(64)
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+// Keep the bounded sample in stable ID order, but don't make a large document's
+// last edit invisible just because its IDs sort after the first page.
+pub(super) fn context_nodes<'a>(doc: &'a Document, recent: &[String]) -> Vec<&'a Node> {
+    const LIMIT: usize = 120;
+    let nodes = doc.nodes();
+    if nodes.len() <= LIMIT || recent.is_empty() {
+        return nodes.values().take(LIMIT).collect();
+    }
+    let mut sample = std::collections::BTreeMap::new();
+    for node in recent.iter().filter_map(|id| nodes.get(id)) {
+        sample.insert(&node.id, node);
+    }
+    let parents = recent.iter().filter_map(|id| {
+        let parent = nodes.get(id)?.parent.as_ref()?;
+        nodes.get(parent)
+    });
+    for node in parents.chain(nodes.values()) {
+        if sample.len() == LIMIT {
+            break;
+        }
+        sample.insert(&node.id, node);
+    }
+    sample.into_values().collect()
+}
+
 #[derive(Default)]
 pub(super) struct ReadHistory {
     entries: VecDeque<(usize, Value)>,

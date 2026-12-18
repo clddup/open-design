@@ -39,11 +39,8 @@ impl Workbench {
                         && state.preview.is_none();
                     if msg.role == "paused" {
                         resume |= feed.paused(ui, index, msg, last);
-                    } else if feed.failure(ui, index, msg, last) {
-                        recover = state.messages[..index]
-                            .iter()
-                            .rev()
-                            .find(|m| m.role == "user");
+                    } else {
+                        recover = feed.failure(ui, index, &state.messages, last, &mut resume);
                     }
                 } else if feed.item(ui, index, msg) {
                     preview = msg.revision;
@@ -77,8 +74,11 @@ impl Timeline {
 
     fn paused(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message, last: bool) -> bool {
         self.detail(ui, index, Icon::RotateCcw, "本轮已暂停", &msg.body);
-        last && ui
-            .button("继续生成")
+        last && Self::resume_button(ui)
+    }
+
+    fn resume_button(ui: &mut Ui<'_>) -> bool {
+        ui.button("继续生成")
             .small()
             .outline()
             .tooltip("用当前模型和选区分批续做，不发送输入框草稿")
@@ -294,10 +294,18 @@ impl Timeline {
         }
     }
 
-    fn failure(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message, last: bool) -> bool {
+    fn failure<'a>(
+        &mut self,
+        ui: &mut Ui<'_>,
+        index: usize,
+        messages: &'a [Message],
+        last: bool,
+        resume: &mut bool,
+    ) -> Option<&'a Message> {
+        let msg = &messages[index];
         if !last {
             self.detail(ui, index, Icon::Alert, "上次请求失败", &msg.body);
-            return false;
+            return None;
         }
         let danger = ui.theme().danger;
         ui.row().w_fill().items_center().gap(6).children(|ui| {
@@ -305,11 +313,26 @@ impl Timeline {
             ui.text("任务失败").text_color(danger).font_semibold();
         });
         ui.text(&msg.body).text_sm().selectable();
-        ui.button("重新编辑")
-            .small()
-            .outline()
-            .icon(Icon::Edit)
-            .clicked()
+        let prompt = messages[..index].iter().rposition(|m| m.role == "user")?;
+        let edited = messages[prompt + 1..index]
+            .iter()
+            .any(|m| m.role == "edit" && m.revision.is_some());
+        let mut recover = None;
+        ui.row().gap(6).children(|ui| {
+            if edited {
+                *resume |= Self::resume_button(ui);
+            }
+            if ui
+                .button("重新编辑")
+                .small()
+                .outline()
+                .icon(Icon::Edit)
+                .clicked()
+            {
+                recover = Some(&messages[prompt]);
+            }
+        });
+        recover
     }
 }
 

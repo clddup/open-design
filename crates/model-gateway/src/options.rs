@@ -23,7 +23,7 @@ impl Default for ModelOptions {
             effort: Effort::Default,
             window: 131072,
             max_output: None,
-            max_turns: 16,
+            max_turns: 32,
         }
     }
 }

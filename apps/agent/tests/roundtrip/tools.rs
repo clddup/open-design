@@ -341,6 +341,8 @@ fn continue_after_failure(host: &mut Host, listener: TcpListener) {
         assert_eq!(ctx["revision"], 1);
         assert_eq!(ctx["nodes"][0]["id"], "signup");
         assert_eq!(ctx["conversation"][1]["body"], "接着补完注册表单");
+        assert_eq!(ctx["prior_edits"][0]["revision"], 1);
+        assert_eq!(ctx["run_progress"]["recent_commits"], json!([]));
         assert!(ctx["last_tool_result"].is_null());
         serve(
             stream,

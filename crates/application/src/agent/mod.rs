@@ -1,3 +1,4 @@
+mod budget;
 mod icons;
 mod inspect;
 mod process;
@@ -67,6 +68,7 @@ struct Run {
     summary: bool,
     progress: Progress,
     reviewing: Option<u64>,
+    recent_ids: Vec<String>,
     reads: inspect::ReadHistory,
     last_error: Option<String>,
     worker: JoinHandle<()>,
@@ -238,6 +240,7 @@ impl Host {
             summary: false,
             progress: Progress::new(&process.model),
             reviewing: None,
+            recent_ids: Vec::new(),
             reads: Default::default(),
             last_error: None,
             worker: jobs.runtime.spawn(process.run()),
@@ -384,6 +387,7 @@ impl Run {
 
     fn context(&self, e: &Editor, store: &Store, result: &Value) -> Result<Observation> {
         let mut history = store.messages(&self.conversation.id)?;
+        let prior_edits = inspect::prior_edits(&history);
         history.retain(|m| m.role == "assistant" || m.role == "user");
         let selected: Vec<_> = self
             .selected
@@ -399,7 +403,7 @@ impl Run {
             .take(100)
             .map(|n| json!([n.id, n.name, n.width, n.height]))
             .collect();
-        let nodes: Vec<_> = e.doc.nodes().values().take(120).collect();
+        let nodes = inspect::context_nodes(&e.doc, &self.recent_ids);
         let mut images = Vec::new();
         if !e.scene.empty() {
             images.push(STANDARD.encode(e.scene.png(1440)?));
@@ -413,7 +417,7 @@ impl Run {
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
-            "recent_reads":self.reads.results(),
+            "recent_reads":self.reads.results(),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation {
@@ -424,7 +428,7 @@ impl Run {
     }
 
     fn perform(
-        &self,
+        &mut self,
         e: &mut Editor,
         store: &mut Store,
         step: Step,
@@ -464,7 +468,7 @@ impl Run {
     }
 
     fn apply_changes(
-        &self,
+        &mut self,
         e: &mut Editor,
         store: &mut Store,
         task: &str,
@@ -489,6 +493,7 @@ impl Run {
             selected,
         )?;
         e.record(task, inverse);
+        self.recent_ids = inspect::recent_ids(&changes);
         Ok(json!({"committed":e.doc.revision(),"label":label}))
     }
 }
