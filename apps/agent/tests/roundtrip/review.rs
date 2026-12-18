@@ -127,6 +127,8 @@ fn compare_reviews(domains: [&'static str; 2]) {
             assert_eq!(ctx.get("logo_proof").is_some(), domain == "logo");
             let layout = ctx["design_captures"][0].get("mobile_layout");
             assert_eq!(layout.is_some(), domain == "mobile");
+            let components = ctx["design_captures"][0].get("web_components");
+            assert_eq!(components.is_some(), domain == "web");
             let instructions = review["messages"][0].to_string();
             for (name, focus) in [
                 ("logo", "logo_proof"),
@@ -292,7 +294,7 @@ fn mobile_screen() -> Value {
     tool("edit", json!({"changes":{"put":nodes}}))
 }
 
-fn review_mobile(edit: Value, other: &'static str) -> Value {
+fn review_board(edit: Value, other: &'static str, domain: &'static str) -> Value {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {
         let (stream, _) = author_request(&listener);
@@ -302,7 +304,7 @@ fn review_mobile(edit: Value, other: &'static str) -> Value {
             stream,
             vec![tool(
                 "review",
-                json!({"ids":["screen",other],"domain":"mobile"}),
+                json!({"ids":["screen",other],"domain":domain}),
             )],
         );
         let (stream, review) = next_request(&listener);
@@ -320,7 +322,7 @@ fn review_mobile(edit: Value, other: &'static str) -> Value {
 
 #[test]
 fn mobile_review_measures_clipped_layout_only_on_the_requested_full_board() {
-    let ctx = review_mobile(mobile_screen(), "footer");
+    let ctx = review_board(mobile_screen(), "footer", "mobile");
     let captures = &ctx["design_captures"];
     let layout = &captures[0]["mobile_layout"];
     assert_eq!(
@@ -350,7 +352,11 @@ fn dense_mobile_sample_keeps_the_edges_and_skips_transformed_boards() {
                 "z":row,"content":{"kind":"rectangle"}}),
         );
     }
-    let ctx = review_mobile(tool("edit", json!({"changes":{"put":nodes}})), "tilt");
+    let ctx = review_board(
+        tool("edit", json!({"changes":{"put":nodes}})),
+        "tilt",
+        "mobile",
+    );
     let captures = &ctx["design_captures"];
     let layout = &captures[0]["mobile_layout"];
     let boxes = layout["boxes"].as_array().unwrap();
@@ -359,4 +365,45 @@ fn dense_mobile_sample_keeps_the_edges_and_skips_transformed_boards() {
     assert_eq!(boxes[0][2], 0.);
     assert_eq!(boxes[47][5], 0.);
     assert!(captures[1].get("mobile_layout").is_none());
+}
+
+fn web_screen(count: usize) -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../tests/fixtures/reusable.json")).unwrap();
+    let mut nodes = fixture["nodes"].as_object().unwrap().clone();
+    nodes["screen"]["x"] = json!(-170);
+    nodes["screen"]["y"] = json!(100);
+    nodes["screen"]["height"] = json!(count * 68 + 48);
+    for i in 2..count {
+        let mut row = nodes["secondary"].clone();
+        row["id"] = json!(format!("copy-{i}"));
+        row["z"] = json!(i + 1);
+        nodes.insert(format!("copy-{i}"), row);
+    }
+    let put: Vec<_> = nodes.into_values().collect();
+    tool("edit", json!({"changes":{"put":put}}))
+}
+
+#[test]
+fn web_review_groups_actual_component_placements_without_library_details() {
+    let ctx = review_board(web_screen(2), "primary", "web");
+    let captures = &ctx["design_captures"];
+    let layout = &captures[0]["web_components"];
+    assert_eq!(
+        layout["groups"],
+        json!([[[30., 24., 340., 56.], [30., 92., 340., 56.]]])
+    );
+    assert_eq!(layout["truncated"], false);
+    assert!(captures[1].get("web_components").is_none());
+    for private in ["private", "button", "secondary", "label"] {
+        assert!(!ctx.to_string().contains(private), "{private}");
+    }
+}
+
+#[test]
+fn dense_web_review_caps_component_boxes_and_marks_the_sample() {
+    let ctx = review_board(web_screen(55), "primary", "web");
+    let layout = &ctx["design_captures"][0]["web_components"];
+    assert_eq!(layout["truncated"], true);
+    assert_eq!(layout["groups"][0].as_array().unwrap().len(), 48);
 }

@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 #[path = "live_design/poster_checks.rs"]
 mod poster_checks;
+#[path = "live_design/web_checks.rs"]
+mod web_checks;
 
 struct Case {
     name: &'static str,
@@ -245,6 +247,7 @@ fn check_objects(file: &Path, case: &Case, expected: &str, state: &Snapshot) -> 
         .map(|(id, _)| id.clone())
         .context("未找到独立可编辑标题")?;
     match case.name {
+        "web" => web_checks::check(state)?,
         "mobile" => {
             ensure!(width == 390. && height == 844., "手机画板尺寸不符");
             check_mobile(state, nodes, &id)?;

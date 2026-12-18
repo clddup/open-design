@@ -146,21 +146,29 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
     Ok(())
 }
 
-fn trim_samples(value: &mut Value, available: usize) {
-    let oversized = tokens(&value.to_string()) > available;
-    if oversized
-        && let Some(captures) = value
-            .get_mut("design_captures")
-            .and_then(Value::as_array_mut)
+fn trim_review_samples(value: &mut Value) {
+    if let Some(captures) = value
+        .get_mut("design_captures")
+        .and_then(Value::as_array_mut)
     {
         for capture in captures {
-            if let Some(layout) = capture.get_mut("mobile_layout") {
-                *layout = json!({"boxes":[], "truncated":true});
-            }
-            if let Some(images) = capture.get_mut("poster_images") {
-                *images = json!({"items":[], "truncated":true});
+            for (field, rows) in [
+                ("web_components", "groups"),
+                ("mobile_layout", "boxes"),
+                ("poster_images", "items"),
+            ] {
+                if let Some(sample) = capture.get_mut(field) {
+                    *sample = json!({(rows):[], "truncated":true});
+                }
             }
         }
+    }
+}
+
+fn trim_samples(value: &mut Value, available: usize) {
+    let oversized = tokens(&value.to_string()) > available;
+    if oversized {
+        trim_review_samples(value);
     }
     if oversized
         && let Some(commits) = value
@@ -344,6 +352,21 @@ mod tests {
         assert_eq!(progress["reworked_ids"], json!(["title"]));
         assert_eq!(context["last_tool_result"]["layout"][0]["lines"], 1);
         assert_eq!(context["nodes"][0]["id"], "title");
+    }
+
+    #[test]
+    fn oversized_web_sample_preserves_the_review_target_and_brief() {
+        let mut review = json!({"user_brief":["check alignment"],"revision":9,
+            "design_captures":[{"id":"screen","image_number":1,
+                "web_components":{"groups":[vec![[20,40,150,30];48]]}}]});
+        compact(&mut review, 150, "user_brief").unwrap();
+        assert_eq!(review["user_brief"], json!(["check alignment"]));
+        let capture = &review["design_captures"][0];
+        assert_eq!(capture["id"], "screen");
+        assert_eq!(
+            capture["web_components"],
+            json!({"groups":[],"truncated":true})
+        );
     }
 
     #[test]

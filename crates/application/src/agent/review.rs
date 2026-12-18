@@ -9,15 +9,17 @@ pub(super) fn key(domain: Option<Domain>, ids: &[String]) -> Key {
 
 // Use the same clipped scene bounds as the capture, not authored coordinates
 // or a world-space query that could include a different, overlapping board.
+fn untransformed_board(e: &Editor, id: &str) -> Option<()> {
+    let board = e.doc.nodes().get(id)?;
+    (matches!(board.content, Content::Artboard)
+        && board.appearance.rotation == 0.
+        && board.appearance.affine.is_none())
+    .then_some(())
+}
+
 fn mobile_layout(e: &Editor, id: &str, [left, top, _, height]: [f32; 4]) -> Option<Value> {
     const LIMIT: usize = 48;
-    let board = e.doc.nodes().get(id)?;
-    if !matches!(board.content, Content::Artboard)
-        || board.appearance.rotation != 0.
-        || board.appearance.affine.is_some()
-    {
-        return None;
-    }
+    untransformed_board(e, id)?;
     let mut boxes = Vec::new();
     for node in e.doc.rendered(Some(id)) {
         let kind = match node.content {
@@ -45,6 +47,24 @@ pub(super) struct Ticket {
     revision: u64,
     ids: Vec<String>,
     domain: Option<Domain>,
+}
+
+fn web_components(e: &Editor, id: &str) -> Option<Value> {
+    untransformed_board(e, id)?;
+    let mut remaining = 48;
+    let mut groups = Vec::new();
+    let mut truncated = false;
+    for mut boxes in e.scene.repeated_components(id)? {
+        if remaining < 2 {
+            truncated = true;
+            break;
+        }
+        truncated |= boxes.len() > remaining;
+        boxes.truncate(remaining);
+        remaining -= boxes.len();
+        groups.push(boxes);
+    }
+    Some(json!({"groups":groups,"truncated":truncated}))
 }
 
 fn poster_images(e: &Editor, board: &str) -> Option<Value> {
@@ -79,6 +99,7 @@ impl Ticket {
     fn description(&self, e: &Editor, id: &str, area: [f32; 4], number: usize) -> Value {
         let mut capture = json!({"id":id,"image_number":number,"world_xywh":area});
         let (key, sample) = match self.domain {
+            Some(Domain::Web) => ("web_components", web_components(e, id)),
             Some(Domain::Mobile) => ("mobile_layout", mobile_layout(e, id, area)),
             Some(Domain::Poster) => ("poster_images", poster_images(e, id)),
             _ => return capture,

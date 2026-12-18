@@ -43,6 +43,8 @@ pub(super) struct Hit {
     pub text: Option<Box<typography::ShapedText>>,
     pub image: Option<Box<ImageMetrics>>,
     pub parent: Option<Arc<Hit>>,
+    component: Option<Box<str>>,
+    transparent: bool,
     stack: bool,
     in_flow: bool,
     pub bounds: Rect,
@@ -59,6 +61,17 @@ pub(super) struct Hit {
 }
 
 impl Hit {
+    fn component(n: &Node) -> Option<Box<str>> {
+        if n.id.contains('/') {
+            return None;
+        }
+        match &n.content {
+            Content::Component => Some(n.id.as_str().into()),
+            Content::Instance { component, .. } => Some(component.as_str().into()),
+            _ => None,
+        }
+    }
+
     pub fn new(n: &Node, parent: Option<Arc<Hit>>, world: &Matrix, bounds: Rect) -> Result<Self> {
         let mask = n.appearance.mask.as_deref().map(parse_path).transpose()?;
         let path = vector(n)?;
@@ -82,6 +95,9 @@ impl Hit {
         Ok(Self {
             id: n.id.clone(),
             name: n.name.clone(),
+            component: Self::component(n),
+            transparent: n.appearance.opacity == Some(0.)
+                || parent.as_ref().is_some_and(|p| p.transparent),
             text: None,
             image: None,
             opaque: false,
@@ -167,6 +183,43 @@ fn vector(n: &Node) -> Result<Option<Path>> {
 }
 
 impl Scene {
+    /// Groups of clipped, board-relative boxes for repeated authored components.
+    /// No source IDs or records from other boards are returned.
+    pub fn repeated_components(&self, board: &str) -> Option<Vec<Vec<[f32; 4]>>> {
+        let root = self.object(board)?;
+        if root.parent.is_some() {
+            return None;
+        }
+        let layer = &self.layers[self.board_index(board)?];
+        let origin = root.bounds;
+        let mut groups = BTreeMap::<&str, Vec<[f32; 4]>>::new();
+        for hit in &layer.hits {
+            let Some(key) = hit.component.as_deref() else {
+                continue;
+            };
+            if hit.transparent {
+                continue;
+            }
+            let b = hit.bounds;
+            groups.entry(key).or_default().push([
+                b.left - origin.left,
+                b.top - origin.top,
+                b.width(),
+                b.height(),
+            ]);
+        }
+        let mut repeated: Vec<_> = groups.into_values().filter(|g| g.len() > 1).collect();
+        for group in &mut repeated {
+            group.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+        }
+        // Prefer repeated rows and cards over tiny badges when the review is sampled.
+        repeated.sort_by_cached_key(|g| {
+            let area = g.iter().map(|b| b[2] * b[3]).sum::<f32>();
+            std::cmp::Reverse(area.to_bits())
+        });
+        Some(repeated)
+    }
+
     pub fn image_metrics(&self, id: &str) -> Option<&ImageMetrics> {
         self.object(id)?.image.as_deref()
     }
