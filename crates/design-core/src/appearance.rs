@@ -1,9 +1,41 @@
 use super::*;
 
+const MAX_BLUR: f32 = 128.;
+const MAX_OFFSET: f32 = 4096.;
+const MAX_ROTATION: f32 = 36000.;
+const MIN_STROKE: f32 = 0.01;
+const MAX_STROKE: f32 = 512.;
+
+#[derive(Debug)]
+pub struct AppearanceRange {
+    pub index: usize,
+    pub field: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub value: f32,
+}
+
+impl std::fmt::Display for AppearanceRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "第 {} 个对象的 {} 为 {}，可用范围 {}–{}",
+            self.index + 1,
+            self.field,
+            self.value,
+            self.min,
+            self.max
+        )
+    }
+}
+
+impl std::error::Error for AppearanceRange {}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Appearance {
     /// Clockwise degrees around the center of the object.
+    #[schemars(range(min = -MAX_ROTATION, max = MAX_ROTATION))]
     pub rotation: f32,
     /// Local [a,b,c,d,tx,ty] with x'=a*x+c*y+tx, y'=b*x+d*y+ty, before rotation.
     pub affine: Option<[f32; 6]>,
@@ -13,7 +45,10 @@ pub struct Appearance {
     pub gradient_to: Option<String>,
     pub stroke: Option<Stroke>,
     pub shadow: Option<Shadow>,
+    /// Gaussian sigma for this layer and its children, not a backdrop blur. Omit for sharp edges.
+    #[schemars(range(min = 0, max = MAX_BLUR))]
     pub blur: f32,
+    #[schemars(range(min = 0, max = 1))]
     pub opacity: Option<f32>,
     pub blend: Blend,
 }
@@ -23,14 +58,18 @@ pub struct Appearance {
 pub struct Stroke {
     pub color: String,
     /// Paths use a centered stroke; other objects draw inside their bounds.
+    #[schemars(range(min = MIN_STROKE, max = MAX_STROKE))]
     pub width: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Shadow {
+    #[schemars(range(min = -MAX_OFFSET, max = MAX_OFFSET))]
     pub x: f32,
+    #[schemars(range(min = -MAX_OFFSET, max = MAX_OFFSET))]
     pub y: f32,
+    #[schemars(range(min = 0, max = MAX_BLUR))]
     pub sigma: f32,
     pub color: String,
 }
@@ -63,8 +102,21 @@ pub fn valid_color(value: &str) -> bool {
 }
 
 impl Appearance {
-    pub(super) fn validate(&self) -> Result<()> {
-        ensure!(self.rotation.abs() <= 36000., "invalid angle");
+    pub(super) fn validate(&self, index: usize) -> Result<()> {
+        let check = |field, value, min, max| -> Result<()> {
+            ensure!(
+                (min..=max).contains(&value),
+                AppearanceRange {
+                    index,
+                    field,
+                    min,
+                    max,
+                    value
+                }
+            );
+            Ok(())
+        };
+        check("rotation", self.rotation, -MAX_ROTATION, MAX_ROTATION)?;
         if let Some([a, b, c, d, x, y]) = self.affine {
             ensure!(
                 [a, b, c, d].iter().all(|v| v.abs() <= 64.)
@@ -77,25 +129,19 @@ impl Appearance {
         if let Some(mask) = &self.mask {
             validate_path(mask)?;
         }
-        ensure!((0.0..=128.).contains(&self.blur), "invalid blur");
-        ensure!(
-            self.opacity.is_none_or(|v| (0.0..=1.).contains(&v)),
-            "invalid opacity"
-        );
+        check("blur", self.blur, 0., MAX_BLUR)?;
+        if let Some(alpha) = self.opacity {
+            check("opacity", alpha, 0., 1.)?;
+        }
         if let Some(s) = &self.stroke {
-            ensure!(
-                (0.01..=512.).contains(&s.width) && valid_color(&s.color),
-                "invalid stroke"
-            );
+            check("stroke.width", s.width, MIN_STROKE, MAX_STROKE)?;
+            ensure!(valid_color(&s.color), "invalid stroke color");
         }
         if let Some(s) = &self.shadow {
-            ensure!(
-                s.x.abs() <= 4096.
-                    && s.y.abs() <= 4096.
-                    && (0.0..=128.).contains(&s.sigma)
-                    && valid_color(&s.color),
-                "invalid shadow"
-            );
+            check("shadow.x", s.x, -MAX_OFFSET, MAX_OFFSET)?;
+            check("shadow.y", s.y, -MAX_OFFSET, MAX_OFFSET)?;
+            check("shadow.sigma", s.sigma, 0., MAX_BLUR)?;
+            ensure!(valid_color(&s.color), "invalid shadow color");
         }
         ensure!(
             self.gradient_to.as_deref().is_none_or(valid_color),

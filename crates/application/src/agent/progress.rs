@@ -39,6 +39,37 @@ impl Progress {
 }
 
 impl Run {
+    pub(super) fn retry(&mut self, store: &mut Store, error: anyhow::Error) -> Result<Value> {
+        let why = error.to_string();
+        let (key, feedback) = if let Some(e) = error.downcast_ref::<design_core::AppearanceRange>()
+        {
+            let path = format!("operation.changes.put[{}].appearance.{}", e.index, e.field);
+            let recovery = format!(
+                "Nothing committed. Resubmit the batch with {path} between {} and {} inclusive.",
+                e.min, e.max
+            );
+            (
+                format!("out_of_range:{path}"),
+                json!({
+                    "failed":why, "message":why, "code":"out_of_range","path":path,
+                    "expected":{"minimum":e.min,"maximum":e.max},"actual":e.value,"recovery":recovery
+                }),
+            )
+        } else {
+            (
+                why.clone(),
+                json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."}),
+            )
+        };
+        ensure!(
+            self.last_error.as_ref() != Some(&key),
+            "重复操作失败：{why}"
+        );
+        store.message(&self.conversation.id, "retry", &why)?;
+        self.last_error = Some(key);
+        Ok(feedback)
+    }
+
     pub(super) fn append(&mut self, store: &mut Store, summary: bool, delta: &str) -> Result<()> {
         if self.summary != summary {
             self.flush(store)?;

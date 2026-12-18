@@ -113,3 +113,45 @@ pub(super) fn check_preview(s: &application::Snapshot) {
     assert!(s.thumbnails[&image.digest].starts_with(b"\x89PNG"));
     assert!(s.attachments.is_empty());
 }
+
+#[test]
+fn blur_limit_is_advertised_and_recoverable_before_any_write() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let body = receive(&stream);
+        let params = &body["tools"][0]["function"]["parameters"];
+        let choices = params["properties"]["operation"]["oneOf"]
+            .as_array()
+            .unwrap();
+        let appearance = choices.iter().map(|c| &c["properties"]["changes"]["properties"]["put"]
+            ["items"]["properties"]["appearance"]["properties"]).find(|v| v.is_object()).unwrap();
+        assert_eq!(appearance["blur"]["maximum"].as_f64(), Some(128.));
+        assert_eq!(
+            appearance["shadow"]["properties"]["sigma"]["maximum"].as_f64(),
+            Some(128.)
+        );
+        let mut bad = edit("#123456");
+        let args = &mut bad["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"];
+        let mut input: Value = serde_json::from_str(args.as_str().unwrap()).unwrap();
+        input["operation"]["changes"]["put"][0]["appearance"] = json!({"blur":180});
+        *args = json!(input.to_string());
+        serve(stream, vec![bad]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 0);
+        let issue = &ctx["last_tool_result"];
+        assert_eq!(issue["code"], "out_of_range");
+        assert_eq!(issue["path"], "operation.changes.put[0].appearance.blur");
+        assert_eq!(issue["actual"].as_f64(), Some(180.));
+        assert_eq!(issue["expected"]["maximum"].as_f64(), Some(128.));
+        serve(stream, vec![edit("#123456")]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 1);
+        serve(stream, vec![answer("完成")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().revision, 1);
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}

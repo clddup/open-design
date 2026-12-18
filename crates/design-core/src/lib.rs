@@ -125,7 +125,7 @@ pub struct Document {
 }
 
 impl Node {
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, index: usize) -> Result<()> {
         ensure!(
             !self.id.is_empty()
                 && self.id.len() <= 128
@@ -151,7 +151,7 @@ impl Node {
             self.id
         );
         ensure!(valid_color(&self.fill), "{}: invalid fill", self.id);
-        self.appearance.validate()?;
+        self.appearance.validate(index)?;
         self.layout.validate(is_container(self))?;
         self.validate_links()?;
         ensure!(
@@ -203,9 +203,9 @@ impl Document {
     pub fn restore(revision: u64, nodes: BTreeMap<String, Node>) -> Result<Self> {
         ensure!(nodes.len() <= 100_000, "document limit");
         ensure!(revision > 0 || nodes.is_empty(), "invalid initial revision");
-        for (id, node) in &nodes {
+        for (index, (id, node)) in nodes.iter().enumerate() {
             ensure!(id == &node.id, "snapshot key differs from node id");
-            node.validate()?;
+            node.validate(index)?;
             check_ancestry(node, &|id| nodes.get(id))?;
         }
         let projection = projection::Projection::build(&nodes, None)?;
@@ -245,8 +245,8 @@ impl Document {
             ensure!(overlay.insert(id, None).is_none(), "duplicate id: {id}");
             undo.put.push(old.clone());
         }
-        for node in &edit.put {
-            node.validate()?;
+        for (index, node) in edit.put.iter().enumerate() {
+            node.validate(index)?;
             ensure!(
                 overlay.insert(&node.id, Some(node)).is_none(),
                 "duplicate id: {}",

@@ -345,16 +345,7 @@ impl Run {
                 self.last_error = None;
                 value
             }
-            Err(error) => {
-                let why = error.to_string();
-                ensure!(
-                    self.last_error.as_ref() != Some(&why),
-                    "重复操作失败：{why}"
-                );
-                store.message(&self.conversation.id, "retry", &why)?;
-                self.last_error = Some(why.clone());
-                json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."})
-            }
+            Err(error) => self.retry(store, error)?,
         };
         if self.base != e.doc.revision() {
             self.reads = Default::default();
