@@ -10,6 +10,42 @@ fn pick(view: &Snapshot) -> Selection {
     }
 }
 
+#[test]
+fn overlapping_selection_transforms_each_real_layer_only_once() -> Result<()> {
+    let (_dir, mut host) = setup()?;
+    let start = host.snapshot()?;
+    let original = start.scene.png(900)?;
+    for (action, boards) in [
+        (Action::Scale(2.), 2),
+        (Action::Copy, 4),
+        (Action::Delete, 0),
+    ] {
+        let selected = Selection {
+            ids: ["kit", "button", "label", "screen", "primary", "primary"]
+                .map(String::from)
+                .into(),
+            ..pick(&host.snapshot()?)
+        };
+        let scaling = matches!(action, Action::Scale(_));
+        host.handle(Command::Change(selected, action))?;
+        let current = host.snapshot()?;
+        assert_eq!(current.scene.board_count(), boards);
+        if scaling {
+            assert_eq!(
+                current.scene.focus(&["button".into()]),
+                Some([520., 48., 320., 112.])
+            );
+            assert_eq!(
+                current.scene.focus(&["primary".into()]),
+                Some([60., 48., 680., 112.])
+            );
+        }
+        host.handle(Command::Undo)?;
+        assert!(host.snapshot()?.scene.png(900)? == original);
+    }
+    Ok(())
+}
+
 fn setup() -> Result<(tempfile::TempDir, Host)> {
     let dir = tempfile::tempdir()?;
     let mut host = Host::open(dir.path())?;

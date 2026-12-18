@@ -326,17 +326,8 @@ impl Document {
 
     pub fn subtree(&self, id: &str) -> BTreeSet<String> {
         let mut ids = BTreeSet::from([id.to_owned()]);
-        loop {
-            let before = ids.len();
-            for node in self.nodes.values() {
-                if node.parent.as_ref().is_some_and(|p| ids.contains(p)) {
-                    ids.insert(node.id.clone());
-                }
-            }
-            if before == ids.len() {
-                return ids;
-            }
-        }
+        ids.extend(self.subtrees([id]).skip(1).map(|node| node.id.clone()));
+        ids
     }
 }
 

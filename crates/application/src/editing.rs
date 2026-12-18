@@ -131,7 +131,10 @@ impl Action {
     }
 
     fn subtrees(&self, doc: &Document, nodes: Vec<Node>) -> Result<(Edit, &'static str)> {
-        let ids: BTreeSet<_> = nodes.iter().flat_map(|n| doc.subtree(&n.id)).collect();
+        let ids: BTreeSet<_> = doc
+            .subtrees(nodes.iter().map(|n| n.id.as_str()))
+            .map(|n| n.id.clone())
+            .collect();
         if matches!(self, Self::Delete) {
             return Ok((
                 Edit {
@@ -279,15 +282,15 @@ fn rebase_spans(spans: &mut Vec<design_core::Span>, old: &str, new: &str) {
 
 fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
     ensure!(factor.is_finite() && factor > 0., "invalid scale");
-    let count = nodes.len();
-    for i in 0..count {
-        let root = nodes[i].id.clone();
-        for id in doc.subtree(&root).into_iter().filter(|id| *id != root) {
-            let mut node = doc.nodes()[&id].clone();
-            node.x *= factor;
-            node.y *= factor;
-            nodes.push(node);
-        }
+    let children: Vec<_> = doc
+        .subtrees(nodes.iter().map(|n| n.id.as_str()))
+        .skip(nodes.len())
+        .collect();
+    for child in children {
+        let mut node = child.clone();
+        node.x *= factor;
+        node.y *= factor;
+        nodes.push(node);
     }
     nodes.iter_mut().try_for_each(|n| scale_node(n, factor))
 }

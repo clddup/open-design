@@ -17,6 +17,38 @@ fn change(node: Node) -> Edit {
 }
 
 #[test]
+fn overlapping_roots_visit_source_layers_once_without_following_instances() -> Result<()> {
+    let mut doc = example()?;
+    let roots = [
+        "button",
+        "screen",
+        "primary",
+        "primary",
+        "gone",
+        "primary/label",
+    ];
+    let ids: Vec<_> = doc.subtrees(roots).map(|n| n.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["button", "screen", "primary", "dot", "label", "secondary"]
+    );
+    assert_eq!(doc.subtrees(["primary"]).count(), 1);
+    assert_eq!(doc.subtree("button").len(), 3);
+    let scope = ["screen".to_owned(), "primary".to_owned()];
+    let mut outside = doc.nodes()["label"].clone();
+    outside.fill = "#010203".into();
+    assert!(
+        doc.commit_scoped(1, &change(outside), Some(&scope), |_| Ok(()))
+            .is_err()
+    );
+    let mut inside = doc.nodes()["secondary"].clone();
+    inside.height = 44.;
+    doc.commit_scoped(1, &change(inside), Some(&scope), |_| Ok(()))?;
+    assert_eq!(doc.revision(), 2);
+    Ok(())
+}
+
+#[test]
 fn nested_layout_follows_master_and_style_changes_without_materializing_copies() -> Result<()> {
     let mut doc = example()?;
     assert_eq!(doc.rendered(Some("screen")).count(), 7);

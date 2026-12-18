@@ -22,6 +22,19 @@ struct Board {
 
 type Children<'a> = BTreeMap<&'a str, Vec<&'a Node>>;
 
+fn child_index(nodes: &BTreeMap<String, Node>) -> Children<'_> {
+    let mut children = Children::new();
+    for node in nodes.values() {
+        if let Some(id) = node.parent.as_deref() {
+            children.entry(id).or_default().push(node);
+        }
+    }
+    for list in children.values_mut() {
+        list.sort_by_key(|n| n.z);
+    }
+    children
+}
+
 impl Board {
     // Raw nodes have no computed value, so direct replacements cannot be detected by
     // comparing projections alone. A large change does not need a fine-grained change set.
@@ -42,21 +55,13 @@ impl Board {
 impl Projection {
     pub fn build(nodes: &BTreeMap<String, Node>, previous: Option<(&Self, &Edit)>) -> Result<Self> {
         let mut out = Self::default();
-        let mut children = Children::new();
+        let children = child_index(nodes);
         let mut count = 0;
         let mut bytes = 0;
         let touched = previous.map(|(_, e)| touched_ids(e)).unwrap_or_default();
         let writes = previous
             .map(|(_, e)| e.put.iter().map(|n| n.id.as_str()).collect())
             .unwrap_or_default();
-        for node in nodes.values() {
-            if let Some(id) = node.parent.as_deref() {
-                children.entry(id).or_default().push(node);
-            }
-        }
-        for list in children.values_mut() {
-            list.sort_by_key(|n| n.z);
-        }
         for root in nodes.values().filter(|n| n.parent.is_none()) {
             let prior = previous.and_then(|(p, _)| p.boards.get(&root.id));
             let board = if let Some(cached) = prior.filter(|b| b.dependencies.is_disjoint(&touched))
@@ -306,6 +311,32 @@ impl PartialEq for BoardKey {
 }
 
 impl Document {
+    /// Live source roots first, then descendants breadth-first in sibling paint order.
+    /// Do not traverse references to component masters or virtual instance children.
+    pub fn subtrees<'a, 'b>(
+        &'a self,
+        ids: impl IntoIterator<Item = &'b str>,
+    ) -> impl Iterator<Item = &'a Node> {
+        let mut roots = BTreeSet::new();
+        let mut queue: std::collections::VecDeque<_> = ids
+            .into_iter()
+            .filter_map(|id| self.nodes.get(id))
+            .filter(|node| roots.insert(node.id.as_str()))
+            .collect();
+        let mut children = if queue.iter().any(|node| is_container(node)) {
+            child_index(&self.nodes)
+        } else {
+            Children::new()
+        };
+        std::iter::from_fn(move || {
+            let node = queue.pop_front()?;
+            if let Some(items) = children.remove(node.id.as_str()) {
+                queue.extend(items.into_iter().filter(|n| !roots.contains(n.id.as_str())));
+            }
+            Some(node)
+        })
+    }
+
     /// Returning None means the caller must rebuild; a revision number alone cannot prove lineage.
     pub fn board_changes(&self, id: &str, from: &BoardKey) -> Option<&BTreeSet<String>> {
         let board = self.projection.boards.get(id)?;
@@ -347,10 +378,9 @@ pub(super) fn allowed_ids(
     selected: &[String],
     edit: &Edit,
 ) -> Result<BTreeSet<String>> {
-    let allowed: BTreeSet<_> = selected
-        .iter()
-        .filter(|id| doc.nodes().contains_key(*id))
-        .flat_map(|id| doc.subtree(id))
+    let allowed: BTreeSet<_> = doc
+        .subtrees(selected.iter().map(String::as_str))
+        .map(|n| n.id.clone())
         .collect();
     ensure!(
         edit.remove.iter().all(|id| allowed.contains(id)),
