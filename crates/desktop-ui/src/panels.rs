@@ -211,8 +211,25 @@ impl Workbench {
                 .muted();
         }
         let mut preview = None;
-        for msg in &self.state.messages {
-            if let Some(r) = msg.revision {
+        for (index, msg) in self.state.messages.iter().enumerate() {
+            if let Some(r) = msg.revision
+                && msg.role == "review"
+            {
+                let status = if r == self.state.revision {
+                    "当前版本"
+                } else {
+                    "历史版本"
+                };
+                ui.key((&self.state.current.id, index), |ui| {
+                    ui.collapsible(format!("视觉复核 · v{r} · {status}"))
+                        .children(|ui| {
+                            ui.text(&msg.body).text_sm().selectable();
+                            if ui.button("查看复核时的版本").ghost().small().clicked() {
+                                preview = Some(r);
+                            }
+                        });
+                });
+            } else if let Some(r) = msg.revision {
                 if ui
                     .button(format!("v{r}   {}", msg.body))
                     .small()
@@ -222,29 +239,16 @@ impl Workbench {
                     preview = Some(r);
                 }
             } else {
-                match msg.role.as_str() {
-                    "user" => {
-                        ui.column()
-                            .w_fill()
-                            .bg_muted()
-                            .p(10)
-                            .rounded(8)
-                            .children(|ui| {
-                                ui.text(&msg.body).selectable();
-                            });
-                    }
-                    "status" => {
-                        ui.text(&msg.body).muted().text_sm();
-                    }
-                    _ => {
-                        ui.text(&msg.body).selectable();
-                    }
-                }
+                conversation_text(ui, &msg.role, &msg.body);
             }
         }
         if self.state.activity.running.contains(&self.state.current.id) {
             ui.text(&self.state.activity.partial).selectable();
-            ui.text("正在生成…").muted().text_sm();
+            let status = match self.state.activity.reviewing {
+                Some(rev) => format!("正在独立复核 v{rev}…"),
+                None => "正在生成…".into(),
+            };
+            ui.text(status).muted().text_sm();
         }
         if let Some(r) = preview {
             self.send(ui, Command::Preview(Some(r)));
@@ -372,5 +376,26 @@ impl Workbench {
                 self.panels.edit_text = None;
             }
         });
+    }
+}
+
+fn conversation_text(ui: &mut Ui<'_>, role: &str, body: &str) {
+    match role {
+        "user" => {
+            ui.column()
+                .w_fill()
+                .bg_muted()
+                .p(10)
+                .rounded(8)
+                .children(|ui| {
+                    ui.text(body).selectable();
+                });
+        }
+        "status" => {
+            ui.text(body).muted().text_sm();
+        }
+        _ => {
+            ui.text(body).selectable();
+        }
     }
 }

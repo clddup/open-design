@@ -17,6 +17,7 @@ Windows 运行 `target\debug\od-desktop.exe`。不要只构建桌面包：同级
 - 工作区默认在 macOS 的 `~/Library/Application Support/OpenDesign` 或 Windows 的 `%LOCALAPPDATA%\OpenDesign`。可用 `OD_WORKSPACE` 指定独立目录。在备份时退出应用并备份整个目录。
 - 从右侧「模型设置」选择 OpenAI 兼容或 Anthropic，填写完整请求地址（含 `/v1/chat/completions` 或 `/v1/messages`）、模型名称与密钥。仅本次启动有效。也可在启动环境中提供 `OD_PROVIDER`（`openai` 或 `anthropic`）、`OD_API_URL`、`OD_MODEL`（逗号分隔）、`OD_API_KEY`。仅本机地址允许 HTTP 或空密钥。
 - 配置不会自动发送请求。发送消息会将会话上下文、设计结构、预览和当前引用的资料传给选定服务。需要支持流式工具调用与图片输入的模型。不要把密钥写进仓库或发到会话。
+- 设计 Agent 可按需调用同一模型做独立视觉复核，会产生额外请求。复核只看用户需求、参考资料和指定版本的截图，不能调用编辑工具。复核期间发生修改时会丢弃过期结果。会话中可展开复核意见并回看当时版本；意见不代表作品已验收。
 - 可先不配模型，点「＋ 画板」添加文字，选中后拖动或双击文字修改。圈定区域仅提供视觉上下文；选中对象并勾选「仅修改选区及其子对象」才会限制编辑范围。历史记录中的版本可预览和恢复。
 - PNG、SVG 及 `.opendesign` 导出使用新文件名，不覆盖已有文件。打开、拖入或将作品路径作为启动参数会**导入一份新作品**，不修改原文件，不导入历史、授权、会话或未使用的参考资料。
 
@@ -41,4 +42,4 @@ cargo run --release --locked -p desktop-ui --example stage_probe
 - Windows x64：安装 Python 3 和 Inno Setup 6 后，在 PowerShell 执行 `./packaging/windows.ps1`。目标是当前用户安装，卸载保留工作区。尚需 Windows 实机验证。
 - 两平台脚本都从本机构建产物收集第三方声明。CI 不替代真实的窗口合成、输入法、跨屏、性能与产品验收。
 
-当前阶段：已用独立进程和本机模拟模型测试生成、停止与只读交付；这不代表真实服务的设计质量验收。工作台框架待双平台验证。独立视觉复核、四类实作和真实编程 Agent 还原仍需验证或实现。见 [ADR-0001](docs/adr/0001-native-design-host.md)。
+当前阶段：已用独立进程和本机模拟模型测试生成、停止、按版本复核与只读交付。工作台框架待双平台验证。真实模型的四类作品质量和编程 Agent 的还原度尚未验收。见 [ADR-0001](docs/adr/0001-native-design-host.md)。

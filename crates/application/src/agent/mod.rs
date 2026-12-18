@@ -1,5 +1,6 @@
 mod inspect;
 mod process;
+mod review;
 
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -18,7 +19,13 @@ pub struct Request {
     pub model: String,
 }
 
+enum Feedback {
+    Data(Value),
+    Critique(Observation),
+}
+
 struct Observation {
+    review: Option<review::Ticket>,
     context: Value,
     images: Vec<String>,
 }
@@ -27,6 +34,7 @@ enum Step {
     Waiting,
     Execute(Tool),
     Retry(String),
+    Reviewed(review::Ticket, Result<String>),
 }
 enum Event {
     Observe(Step, oneshot::Sender<Result<Observation>>),
@@ -45,6 +53,7 @@ struct Run {
     region: Option<[f32; 4]>,
     restrict: bool,
     partial: String,
+    reviewing: Option<u64>,
     last_error: Option<String>,
     worker: JoinHandle<()>,
 }
@@ -64,6 +73,7 @@ pub struct Activity {
     pub models: Vec<String>,
     pub running: Vec<String>,
     pub partial: String,
+    pub reviewing: Option<u64>,
 }
 
 impl Jobs {
@@ -101,6 +111,7 @@ impl Jobs {
             a.running.push(job.conversation.id.clone());
             if job.conversation.id == session {
                 a.partial = job.partial.clone();
+                a.reviewing = job.reviewing;
             }
         }
         a
@@ -177,6 +188,7 @@ impl Host {
             region: r.region,
             restrict: r.restrict,
             partial: String::new(),
+            reviewing: None,
             last_error: None,
             worker: jobs.runtime.spawn(process.run()),
         };
@@ -251,8 +263,13 @@ impl Run {
         step: Step,
         task: &str,
     ) -> Result<Observation> {
+        self.reviewing = None;
         let result = match self.perform(e, store, step, task) {
-            Ok(value) => {
+            Ok(Feedback::Critique(capture)) => {
+                self.reviewing = Some(self.base);
+                return Ok(capture);
+            }
+            Ok(Feedback::Data(value)) => {
                 self.last_error = None;
                 value
             }
@@ -302,11 +319,25 @@ impl Run {
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
-        Ok(Observation { context, images })
+        Ok(Observation {
+            context,
+            images,
+            review: None,
+        })
     }
 
-    fn perform(&self, e: &mut Editor, store: &mut Store, step: Step, task: &str) -> Result<Value> {
+    fn perform(
+        &self,
+        e: &mut Editor,
+        store: &mut Store,
+        step: Step,
+        task: &str,
+    ) -> Result<Feedback> {
         match step {
+            Step::Execute(Tool::Review { ids }) => {
+                return self.capture(e, store, ids).map(Feedback::Critique);
+            }
+            Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
             Step::Start => Ok(Value::Null),
             Step::Waiting => anyhow::bail!("missing operation"),
             Step::Retry(problem) => anyhow::bail!("invalid input: {problem}"),
@@ -337,5 +368,6 @@ impl Run {
                 Ok(json!({"committed":e.doc.revision(),"label":label}))
             }
         }
+        .map(Feedback::Data)
     }
 }

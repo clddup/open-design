@@ -44,8 +44,7 @@ fn edit(color: &str) -> Value {
     let operation = json!({"action":"edit","label":"画板配色",
         "changes":{"remove":[],"put":[{"id":"card","name":"Morrow","x":0,"y":0,"width":256,"height":256,
         "z":0,"fill":color,"content":{"kind":"artboard"}}]}});
-    let args = json!({"operation":operation}).to_string();
-    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":args}}]},"finish_reason":"tool_calls"}]})
+    tool(operation)
 }
 
 fn create() -> (Host, TcpListener, PathBuf) {
@@ -216,6 +215,125 @@ fn agent_inspects_exact_resolved_instance_and_authored_source() {
         host.snapshot().unwrap().scene.text("primary"),
         Some("立即开始")
     );
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn answer(text: &str) -> Value {
+    json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]})
+}
+
+fn critique(listener: &TcpListener) -> TcpStream {
+    let (stream, _) = listener.accept().unwrap();
+    receive(&stream);
+    serve(stream, vec![edit("#ffff00")]);
+    let (stream, _) = listener.accept().unwrap();
+    receive(&stream);
+    let mut request = tool(json!({"action":"review","ids":["card"]}));
+    request["choices"][0]["delta"]["content"] = json!("作者自评：非常好");
+    serve(stream, vec![request]);
+    let (stream, _) = listener.accept().unwrap();
+    let body = receive(&stream);
+    assert!(body.get("tools").is_none());
+    assert!(!body.to_string().contains("作者自评"));
+    let content = &body["messages"][1]["content"];
+    let observation: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(observation["user_brief"][0], "请制作一张色卡");
+    assert_eq!(observation["revision"], 1);
+    assert_eq!(observation["design_captures"][0]["id"], "card");
+    assert!(
+        content[1]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBOR")
+    );
+    stream
+}
+
+fn after_critique(listener: &TcpListener) -> (TcpStream, Value) {
+    let (stream, _) = listener.accept().unwrap();
+    let body = receive(&stream);
+    assert!(body["tools"].is_array());
+    let context: Value =
+        serde_json::from_str(body["messages"][1]["content"][0]["text"].as_str().unwrap()).unwrap();
+    (stream, context)
+}
+
+#[test]
+fn isolated_visual_review_can_inform_a_real_refinement() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let stream = critique(&listener);
+        serve(stream, vec![answer("对比过强，建议压暗")]);
+        let (stream, ctx) = after_critique(&listener);
+        assert_eq!(ctx["last_tool_result"]["reviewed_revision"], 1);
+        assert_eq!(
+            ctx["last_tool_result"]["visual_review"],
+            "对比过强，建议压暗"
+        );
+        serve(stream, vec![edit("#dabb36")]);
+        let (stream, ctx) = after_critique(&listener);
+        assert_eq!(ctx["revision"], 2);
+        assert_eq!(ctx["nodes"][0]["fill"], "#dabb36");
+        serve(stream, vec![answer("已调整色卡。")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    let state = Host::open(&path).unwrap().snapshot().unwrap();
+    assert_eq!(state.revision, 2);
+    let review = state.messages.iter().find(|m| m.role == "review").unwrap();
+    assert_eq!(review.revision, Some(1));
+    assert!(review.body.contains("对比过强"));
+    assert_eq!(
+        state
+            .messages
+            .iter()
+            .filter(|m| m.role == "assistant")
+            .count(),
+        2
+    );
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn concurrent_human_edit_discards_review_of_stale_pixels() {
+    let (mut host, listener, path) = create();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let provider = thread::spawn(move || {
+        let stream = critique(&listener);
+        rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        serve(stream, vec![answer("不要转发这次旧结论")]);
+        let (stream, ctx) = after_critique(&listener);
+        assert_eq!(ctx["revision"], 2);
+        assert!(
+            ctx["last_tool_result"]["failed"]
+                .as_str()
+                .unwrap()
+                .contains("stale review")
+        );
+        assert!(!ctx.to_string().contains("不要转发这次旧结论"));
+        serve(stream, vec![answer("已看到新版本。")]);
+    });
+    until(&mut host, |h| {
+        h.snapshot().unwrap().activity.reviewing == Some(1)
+    });
+    let s = host.snapshot().unwrap();
+    host.handle(Command::Change(
+        Selection {
+            design: s.current.design,
+            base: 1,
+            ids: vec![],
+        },
+        application::Action::AddText("用户加入的标题".into()),
+    ))
+    .unwrap();
+    tx.send(()).unwrap();
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    let current = host.snapshot().unwrap();
+    assert_eq!(current.revision, 2);
+    assert!(current.messages.iter().all(|m| m.role != "review"));
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }

@@ -20,6 +20,8 @@ pub enum Tool {
     Inspect { ids: Vec<String> },
     /// Browse a page of up to 64 nodes by stable ID order. Use next_offset to continue.
     Browse { offset: usize },
+    /// Request an independent visual critique of 1-4 visible boards or objects at the observed revision.
+    Review { ids: Vec<String> },
     /// Load focused creative guidance if useful. This does not change the design.
     Guidance { domain: Domain },
     /// Commit a batch. Include complete objects only for new or changed IDs.

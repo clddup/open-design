@@ -89,6 +89,27 @@ impl Gateway {
     }
 
     pub async fn generate(&self, prompt: Prompt<'_>, on_text: impl FnMut(&str)) -> Result<Answer> {
+        self.request(prompt, true, on_text).await
+    }
+
+    /// Separate turn with no design tools, author transcript or streaming UI messages.
+    pub async fn review(&self, prompt: Prompt<'_>) -> Result<String> {
+        let answer = self.request(prompt, false, |_| {}).await?;
+        ensure!(
+            answer.arguments.is_none()
+                && !answer.text.trim().is_empty()
+                && answer.text.len() <= 16384,
+            "无效的视觉复核结果"
+        );
+        Ok(answer.text)
+    }
+
+    async fn request(
+        &self,
+        prompt: Prompt<'_>,
+        tools: bool,
+        on_text: impl FnMut(&str),
+    ) -> Result<Answer> {
         ensure!(
             self.models.iter().any(|m| m == prompt.model),
             "未配置的模型"
@@ -96,9 +117,7 @@ impl Gateway {
         let mut request = self.client.post(self.endpoint.clone());
         let mut content =
             vec![json!({"type":"text","text":serde_json::to_string(prompt.context)?})];
-        let schema = tool_schema();
-        let description = "Inspect, learn a design method, or edit the current work.";
-        let body = match self.provider {
+        let mut body = match self.provider {
             Provider::OpenAi => {
                 if !self.key.is_empty() {
                     request = request.bearer_auth(&self.key);
@@ -106,9 +125,8 @@ impl Gateway {
                 for png in prompt.images {
                     content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}));
                 }
-                json!({"model":prompt.model,"stream":true,"parallel_tool_calls":false,
-                    "messages":[{"role":"system","content":prompt.instructions},{"role":"user","content":content}],
-                    "tools":[{"type":"function","function":{"name":"design","description":description,"parameters":schema}}]})
+                json!({"model":prompt.model,"stream":true,
+                    "messages":[{"role":"system","content":prompt.instructions},{"role":"user","content":content}]})
             }
             Provider::Anthropic => {
                 request = request
@@ -118,13 +136,30 @@ impl Gateway {
                     content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}));
                 }
                 json!({"model":prompt.model,"stream":true,"max_tokens":16000,
-                    "system":prompt.instructions,"messages":[{"role":"user","content":content}],
-                    "tool_choice":{"type":"auto","disable_parallel_tool_use":true},
-                    "tools":[{"name":"design","description":description,"input_schema":schema}]})
+                    "system":prompt.instructions,"messages":[{"role":"user","content":content}]})
             }
         };
+        if tools {
+            self.add_tools(&mut body);
+        }
         let response = request.json(&body).send().await?.error_for_status()?;
         stream::read(response, self.provider, on_text).await
+    }
+
+    fn add_tools(&self, body: &mut Value) {
+        let schema = tool_schema();
+        let description = "Inspect, review, learn a design method, or edit the current work.";
+        match self.provider {
+            Provider::OpenAi => {
+                body["parallel_tool_calls"] = json!(false);
+                body["tools"] = json!([{"type":"function","function":{"name":"design","description":description,"parameters":schema}}]);
+            }
+            Provider::Anthropic => {
+                body["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});
+                body["tools"] =
+                    json!([{"name":"design","description":description,"input_schema":schema}]);
+            }
+        }
     }
 }
 

@@ -177,6 +177,17 @@ impl Store {
         Ok(())
     }
 
+    pub fn review(&self, id: &str, revision: u64, body: &str) -> Result<()> {
+        let changed = self.db.execute(
+            "INSERT INTO messages(conversation,role,body,revision)
+             SELECT c.id,'review',?,d.revision FROM conversations c
+             JOIN designs d ON c.design=d.id WHERE c.id=? AND d.revision=?",
+            params![body, id, i64::try_from(revision)?],
+        )?;
+        ensure!(changed == 1, "stale review: design revision changed");
+        Ok(())
+    }
+
     pub fn revision(&self, design: &str) -> Result<u64> {
         self.db
             .query_row("SELECT revision FROM designs WHERE id=?", [design], |r| {

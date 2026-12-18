@@ -79,11 +79,25 @@ impl Process {
         }
     }
 
-    async fn generate(&self, step: Step, instructions: &str) -> Result<Vec<u8>> {
+    async fn observe(&self, step: Step) -> Result<super::Observation> {
         ensure!(!matches!(step, Step::Waiting), "missing operation");
         let (tx, rx) = oneshot::channel();
         self.send(Event::Observe(step, tx))?;
-        let obs = rx.await.context("任务已停止")??;
+        rx.await.context("任务已停止")?
+    }
+
+    async fn generate(&self, step: Step, instructions: &str) -> Result<Vec<u8>> {
+        let mut obs = self.observe(step).await?;
+        if let Some(ticket) = obs.review.take() {
+            let prompt = Prompt {
+                model: &self.model,
+                instructions: include_str!("../../../../skills/review.md"),
+                context: &obs.context,
+                images: &obs.images,
+            };
+            let verdict = self.gateway.review(prompt).await;
+            obs = self.observe(Step::Reviewed(ticket, verdict)).await?;
+        }
         let request = Prompt {
             model: &self.model,
             instructions,
