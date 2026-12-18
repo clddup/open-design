@@ -209,7 +209,7 @@ fn edit_text(scene: &Scene, nodes: &mut [Node], value: String) -> Result<()> {
             text, typography, ..
         } => {
             if *text != value {
-                typography.spans.clear();
+                rebase_spans(&mut typography.spans, text, &value);
                 *text = value;
             }
         }
@@ -230,6 +230,46 @@ fn edit_text(scene: &Scene, nodes: &mut [Node], value: String) -> Result<()> {
         _ => anyhow::bail!("请选择文字"),
     }
     Ok(())
+}
+
+// The text field submits one replacement, not a stream of cursor operations.
+// Only a style covering the whole replaced range can extend to the new text.
+fn rebase_spans(spans: &mut Vec<design_core::Span>, old: &str, new: &str) {
+    if spans.is_empty() {
+        return;
+    }
+    let prefix = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_len = old.chars().count();
+    let new_len = new.chars().count();
+    let suffix = old
+        .chars()
+        .rev()
+        .zip(new.chars().rev())
+        .take(old_len.min(new_len) - prefix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_end = old_len - suffix;
+    let new_end = new_len - suffix;
+    spans.retain_mut(|span| {
+        if span.end <= prefix {
+            return true;
+        }
+        if span.start >= old_end {
+            span.start = new_end + (span.start - old_end);
+        } else if span.start > prefix {
+            span.start = new_end;
+        }
+        span.end = if span.end >= old_end {
+            new_end + (span.end - old_end)
+        } else {
+            prefix
+        };
+        span.start < span.end
+    });
 }
 
 fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
