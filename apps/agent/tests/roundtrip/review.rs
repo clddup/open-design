@@ -7,8 +7,12 @@ fn next_request(listener: &TcpListener) -> (TcpStream, Value) {
 }
 
 fn image(body: &Value, number: usize) -> &str {
-    body["messages"][1]["content"][number]["image_url"]["url"]
-        .as_str()
+    body["messages"][1]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|part| part["image_url"]["url"].as_str())
+        .nth(number - 1)
         .unwrap()
 }
 
@@ -76,6 +80,17 @@ fn check_proof(author: &Value, review: &Value, repeated: &Value) {
         json!({"image_number":2,"long_edges_px":[32,64,128]})
     );
     assert_eq!(ctx["reference_material"][0]["image_number"], 3);
+    for (request, first_reference) in [(author, 2), (review, 3), (repeated, 2)] {
+        let parts = &request["messages"][1]["content"];
+        let divider = parts[first_reference]["text"]
+            .as_str()
+            .expect("missing image boundary");
+        assert!(divider.contains("revision 1"));
+        assert!(divider.contains(&format!("Image {first_reference}")));
+        assert!(divider.contains("reference"));
+        assert_eq!(parts[first_reference - 1]["type"], "image_url");
+        assert_eq!(parts[first_reference + 1]["type"], "image_url");
+    }
     assert!(image(review, 1) == image(author, 1));
     assert!(image(review, 2).starts_with("data:image/png;base64,iVBOR"));
     assert!(image(review, 2) != image(review, 1));

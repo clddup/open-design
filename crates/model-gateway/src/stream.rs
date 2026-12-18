@@ -47,7 +47,13 @@ impl Gateway {
         let specs = tools.then(|| TOOLS.as_slice());
         let (text, compressed) = options.context(prompt, specs)?;
         let mut parts = vec![UserContent::text(text)];
-        for image in prompt.images {
+        let boundary = prompt.reference_boundary();
+        for (index, image) in prompt.images.iter().enumerate() {
+            if let Some((at, label)) = &boundary
+                && index == *at
+            {
+                parts.push(UserContent::text(label.clone()));
+            }
             parts.push(UserContent::Image(Image {
                 media_type: Some(ImageMediaType::PNG),
                 data: DocumentSourceKind::Base64(image.clone()),

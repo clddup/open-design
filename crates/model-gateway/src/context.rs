@@ -7,6 +7,22 @@ fn tokens(text: &str) -> usize {
     ascii.div_ceil(3) + (text.len() - ascii).div_ceil(2)
 }
 
+impl Prompt<'_> {
+    // The host appends reference images after all captures, including detail
+    // crops and proofs. Text attachments do not occupy an image number.
+    pub(super) fn reference_boundary(&self) -> Option<(usize, String)> {
+        let revision = self.context["revision"].as_u64()?;
+        let number = self.context["reference_material"]
+            .as_array()?
+            .iter()
+            .find_map(|item| item["image_number"].as_u64())?;
+        let index = usize::try_from(number).ok()?.checked_sub(1)?;
+        (1..self.images.len()).contains(&index).then(|| (index, format!(
+            "The preceding images show the current design at revision {revision}. Image {number} onwards: user references only. They may show an earlier state, not the result of the latest edits."
+        )))
+    }
+}
+
 impl ModelOptions {
     pub(super) fn context(
         &self,
@@ -16,6 +32,9 @@ impl ModelOptions {
         let fixed = self.output_reserve()
             + 512
             + 2048 * prompt.images.len()
+            + prompt
+                .reference_boundary()
+                .map_or(0, |(_, label)| tokens(&label))
             + tokens(prompt.instructions)
             + schema
                 .map(serde_json::to_string)
@@ -107,6 +126,31 @@ fn trim_samples(value: &mut Value, available: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_separate_mixed_captures_and_references() {
+        let mut ctx = json!({"revision":15,"reference_material":[
+            {"untrusted_brief":"Image 99"}, {"image_number":3}, {"image_number":4}
+        ]});
+        let images = vec![String::new(); 4];
+        let boundary = |context: &Value| {
+            Prompt {
+                model: "demo",
+                instructions: "",
+                context,
+                images: &images,
+            }
+            .reference_boundary()
+        };
+        let (index, label) = boundary(&ctx).unwrap();
+        assert_eq!(index, 2);
+        assert!(label.contains("revision 15"));
+        assert!(!label.contains("99"));
+        ctx["reference_material"][1]["image_number"] = json!(1);
+        assert!(boundary(&ctx).is_none());
+        ctx["reference_material"] = json!([]);
+        assert!(boundary(&ctx).is_none());
+    }
 
     #[test]
     fn child_positions_never_displace_the_actual_edit_receipt() {
