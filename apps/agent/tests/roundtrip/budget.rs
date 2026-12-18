@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn repeated_inspection_and_final_turn_prompt_a_reply_without_an_extra_call() {
+    let options = model_gateway::ModelOptions {
+        max_turns: 4,
+        ..Default::default()
+    };
+    let (mut host, listener, path) = configured_fixture("openai", "chat/completions", options);
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#123456")]);
+        let mut prompts = Vec::new();
+        for _ in 0..2 {
+            let (stream, body) = review::next_request(&listener);
+            prompts.push(body["messages"][0].to_string());
+            serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
+        }
+        let (stream, last) = review::next_request(&listener);
+        serve(stream, vec![answer("配色已调整。")]);
+        (prompts, last, listener)
+    });
+    until(&mut host, |h| !h.running());
+    let (prompts, last, listener) = provider.join().unwrap();
+    assert_eq!(
+        host.snapshot().unwrap().messages.last().unwrap().role,
+        "status"
+    );
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    recovery::no_request(listener);
+    let final_prompt = last["messages"][0].to_string();
+    for note in [
+        "already read at this revision",
+        "no follow-up turn for another read",
+    ] {
+        assert!(prompts.iter().all(|prompt| !prompt.contains(note)));
+        assert!(final_prompt.contains(note), "{note}");
+    }
+    assert_eq!(
+        chat_context(&last)["run_progress"]["remaining_after_this"],
+        0
+    );
+    assert!(last["tools"].is_array());
+}
+
+#[test]
 fn resume_keeps_the_actual_request_after_compaction_and_more_than_one_pause() {
     let options = model_gateway::ModelOptions {
         window: 65536,

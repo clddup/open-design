@@ -1,4 +1,4 @@
-use super::{Step, Tool};
+use super::{Step, Tool, review};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -10,7 +10,7 @@ pub(super) const RECENT_COMMITS: usize = 6;
 #[derive(PartialEq)]
 pub(super) enum Read {
     Inspect(Vec<String>),
-    Review(Vec<String>),
+    Review(review::Key),
     Browse(usize),
 }
 
@@ -25,7 +25,9 @@ impl Read {
     pub fn key(step: &Step) -> Option<Self> {
         match step {
             Step::Execute(Tool::Inspect { ids }) => Some(Self::Inspect(targets(ids))),
-            Step::Execute(Tool::Review { ids, .. }) => Some(Self::Review(targets(ids))),
+            Step::Execute(Tool::Review { ids, domain }) => {
+                Some(Self::Review(review::key(*domain, ids)))
+            }
             Step::Execute(Tool::Browse { offset }) => Some(Self::Browse(*offset)),
             _ => None,
         }
@@ -111,6 +113,30 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviews_compare_both_domain_and_targets_before_pausing() -> Result<()> {
+        use design_api::Domain::{Mobile, Web};
+        let mut budget = Budget::new(16);
+        let mut context = json!({"revision":1,"last_tool_result":{"reviewed_revision":1}});
+        for (index, domain) in [None, Some(Web), Some(Mobile), Some(Web), Some(Web)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut ids = vec!["a".into(), "b".into()];
+            if index == 3 {
+                ids.reverse();
+            }
+            let read = Read::key(&Step::Execute(Tool::Review { ids, domain }));
+            budget.record(read, &context)?;
+            assert_eq!(budget.available(), index < 4);
+            if budget.available() {
+                budget.begin(&mut context);
+                assert_eq!(context["run_progress"]["repeated_read"], index == 3);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn another_writer_or_a_rejected_edit_never_extends_the_window() -> Result<()> {

@@ -3,6 +3,10 @@ use design_api::Domain;
 
 pub(super) type Key = (Option<Domain>, Vec<String>);
 
+pub(super) fn key(domain: Option<Domain>, ids: &[String]) -> Key {
+    (domain, budget::targets(ids))
+}
+
 // Use the same clipped scene bounds as the capture, not authored coordinates
 // or a world-space query that could include a different, overlapping board.
 fn mobile_layout(e: &Editor, id: &str, [left, top, _, height]: [f32; 4]) -> Option<Value> {
@@ -86,7 +90,7 @@ impl Ticket {
     }
 
     fn key(&self) -> Key {
-        (self.domain, budget::targets(&self.ids))
+        key(self.domain, &self.ids)
     }
 
     pub fn instructions(&self) -> String {

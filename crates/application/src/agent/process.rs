@@ -13,6 +13,27 @@ use tokio::{
 
 const IPC_WAIT: Duration = Duration::from_secs(30);
 
+fn focus(instructions: &str, progress: &serde_json::Value) -> String {
+    let mut prompt = instructions.to_owned();
+    if progress["reworked_ids"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty())
+    {
+        prompt.push('\n');
+        prompt.push_str(include_str!("../../../../skills/rework.md"));
+    }
+    if progress["repeated_read"] == true {
+        prompt.push_str("\nThese targets were already read at this revision. Use the returned evidence. \
+            If the request is satisfied, reply now without a tool. Otherwise make the specific missing change.");
+    }
+    if progress["remaining_after_this"] == 0 {
+        prompt.push_str("\nThere is no follow-up turn for another read or review. \
+            Use the current canvas to answer briefly or submit a necessary, self-contained edit now. \
+            State any unresolved work honestly. Do not promise a later step.");
+    }
+    prompt
+}
+
 const RESUME: &str =
     "The previous response hit its output limit. No operation from that response ran.
 Continue from the committed canvas and last tool result. Do not repeat completed edits or narration.
@@ -191,18 +212,10 @@ impl Process {
     }
 
     async fn request(&self, obs: &super::Observation, instructions: &str) -> Result<Answer> {
-        let focused = obs.context["run_progress"]["reworked_ids"]
-            .as_array()
-            .filter(|ids| !ids.is_empty())
-            .map(|_| {
-                format!(
-                    "{instructions}\n{}",
-                    include_str!("../../../../skills/rework.md")
-                )
-            });
+        let focused = focus(instructions, &obs.context["run_progress"]);
         let request = Prompt {
             model: &self.model,
-            instructions: focused.as_deref().unwrap_or(instructions),
+            instructions: &focused,
             context: &obs.context,
             images: &obs.images,
         };
