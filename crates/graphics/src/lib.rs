@@ -1,4 +1,6 @@
 mod geometry;
+mod icons;
+pub use icons::icon_path;
 mod layers;
 pub use layers::MotionCache;
 use std::sync::Arc;

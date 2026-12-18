@@ -835,6 +835,7 @@ name = "design-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cpui-icons",
  "design-core",
  "schemars",
  "serde",
@@ -1309,6 +1310,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
+ "cpui-icons",
  "design-core",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

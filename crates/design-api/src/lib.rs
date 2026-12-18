@@ -1,6 +1,8 @@
 //! Wire values only. The worker has no way to supply a path, URL, token, or target design.
 mod changes;
 pub use changes::Changes;
+mod icons;
+pub use icons::{IconPlacement, MAX_ICONS};
 use schemars::JsonSchema;
 mod tools;
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,10 @@ pub enum Tool {
         label: Option<String>,
         /// Use one format per call. Omit unchanged properties in adjustments and unused lists in batches.
         changes: Changes,
+        /// Optional line icons, converted to editable paths in this same batch. Use changes:{} for icons alone.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = MAX_ICONS))]
+        icons: Vec<IconPlacement>,
     },
 }
 

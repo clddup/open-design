@@ -1,3 +1,4 @@
+mod icons;
 mod inspect;
 mod process;
 mod progress;
@@ -425,8 +426,14 @@ impl Run {
                 store.message(&self.conversation.id, "inspect", &names)?;
                 Ok(data)
             }
-            Step::Execute(Tool::Edit { label, changes }) => {
-                self.apply_changes(e, store, task, label, changes)
+            Step::Execute(Tool::Edit {
+                label,
+                changes,
+                icons,
+            }) => {
+                let mut edit = changes.into_edit(&e.doc)?;
+                icons::append(&mut edit, icons)?;
+                self.apply_changes(e, store, task, label, edit)
             }
         }
         .map(Feedback::Data)
@@ -438,9 +445,8 @@ impl Run {
         store: &mut Store,
         task: &str,
         label: Option<String>,
-        changes: design_api::Changes,
+        changes: Edit,
     ) -> Result<Value> {
-        let changes = changes.into_edit(&e.doc)?;
         let label = label.unwrap_or_else(|| {
             format!("编辑了 {} 个对象", changes.put.len() + changes.remove.len())
         });

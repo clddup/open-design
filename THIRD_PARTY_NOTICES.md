@@ -8,6 +8,7 @@
 | 直接依赖 | 固定版本 | 许可 |
 |---|---|---|
 | cpui | 0.4.0 | Apache-2.0，包含源自 Winc 的绘制层，保留 NOTICE |
+| [cpui-icons](https://crates.io/crates/cpui-icons/0.4.0) | 0.4.0 | Apache-2.0，保留 LICENSE 与 NOTICE；内置线形图标由宿主转换为填充路径 |
 | skia-safe | 0.159.0 | MIT；Skia 本体以 LICENSE_SKIA 为准 |
 | raw-window-handle | 0.6.2 | MIT / Apache-2.0 / Zlib |
 | objc2 | 0.6.5 | MIT |

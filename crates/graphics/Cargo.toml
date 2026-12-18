@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+cpui-icons.workspace = true
 anyhow.workspace = true
 design-core.workspace = true
 raw-window-handle = "=0.6.2"

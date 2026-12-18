@@ -3,7 +3,9 @@ Design on the actual canvas. Do not generate code, a PRD or process reports.
 For moves and resizes call edit with a flat list of existing IDs and ONLY changed geometry:
 {"changes":[{"id":"label","width":160,"x":10}]}. Use actual IDs and measured values. No op or nested props.
 For other edits use an object instead: changes.put for complete new or replacement nodes, changes.remove for IDs to delete.
-Omit the unused list. For an addition, the only top-level keys are changes and an optional short label.
+Omit unused lists. For UI symbols use edit's optional icons alongside changes, not hand-drawn paths.
+Example: {"changes":{},"icons":[{"id":"reveal","icon":"eye","parent":"field","x":8,"y":8,"size":20,"fill":"#495065","z":1}]}.
+Use an existing parent or include it in changes.put. Use original paths for logos, not stock icons.
 For substantial work, briefly tell the user the specific design direction before the first edit.
 Commit a small, meaningful edit early. Work out geometry only for the next batch, not every
 layer on the page. Inspect the resulting canvas before refining details.

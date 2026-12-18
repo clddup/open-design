@@ -56,7 +56,7 @@ impl Run {
         &mut self,
         store: &mut Store,
         error: anyhow::Error,
-        node_list: &str,
+        node_list: NodeList,
     ) -> Result<Value> {
         let why = error.to_string();
         let (key, feedback) = diagnostic(&error, &why, node_list);
@@ -95,14 +95,43 @@ impl Run {
     }
 }
 
+pub(super) struct NodeList {
+    prefix: &'static str,
+    icon_start: usize,
+}
+
+impl NodeList {
+    fn path(&self, error: &design_core::NodeRangeError) -> String {
+        let (prefix, index) = match error.index.checked_sub(self.icon_start) {
+            Some(index) => ("edit.icons", index),
+            None => (self.prefix, error.index),
+        };
+        format!("{prefix}[{index}].{}", error.field)
+    }
+}
+
 impl Step {
-    pub(super) fn node_list(&self) -> &'static str {
+    pub(super) fn node_list(&self) -> NodeList {
+        use design_api::Changes;
         match self {
             Self::Execute(Tool::Edit {
-                changes: design_api::Changes::Adjust(_),
+                changes: Changes::Adjust(items),
                 ..
-            }) => "edit.changes",
-            _ => "edit.changes.put",
+            }) => NodeList {
+                prefix: "edit.changes",
+                icon_start: items.len(),
+            },
+            Self::Execute(Tool::Edit {
+                changes: Changes::Batch(batch),
+                ..
+            }) => NodeList {
+                prefix: "edit.changes.put",
+                icon_start: batch.put.len(),
+            },
+            _ => NodeList {
+                prefix: "edit.changes.put",
+                icon_start: usize::MAX,
+            },
         }
     }
 
@@ -137,7 +166,7 @@ pub(super) fn object_name(doc: &Document, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-fn diagnostic(error: &anyhow::Error, why: &str, node_list: &str) -> (String, Value) {
+fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String, Value) {
     if let Some(e) = error.downcast_ref::<design_api::InputError>() {
         issue(
             why,
@@ -159,7 +188,7 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: &str) -> (String, Val
             "Send a nonempty adjustment list, complete nodes in put or existing IDs in remove. Split oversized batches.",
         )
     } else if let Some(e) = error.downcast_ref::<design_core::NodeRangeError>() {
-        let path = format!("{node_list}[{}].{}", e.index, e.field);
+        let path = node_list.path(e);
         issue(
             why,
             "out_of_range",

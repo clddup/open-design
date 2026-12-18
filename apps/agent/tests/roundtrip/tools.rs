@@ -11,6 +11,84 @@ fn form() -> Value {
 }
 
 #[test]
+fn icons_land_with_their_parent_as_editable_vectors_or_not_at_all() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (mut stream, _) = author_request(&listener);
+        let mut batch = json!({"changes":{"put":[signup(),form()]},"icons":[
+            {"icon":"mail","id":"address","parent":"form","x":12,"y":12,"z":2,"size":20,"fill":"#ffffff"},
+            {"icon":"unknown","id":"secret","parent":"form","x":12,"y":48,"z":2,"size":24,"fill":"#ff9900"}
+        ]});
+        for (symbol, size, x, field) in [
+            ("unknown", 24, 12, "icon"),
+            ("lock", 0, 12, "size"),
+            ("lock", 24, 1_000_001, "x"),
+        ] {
+            batch["icons"][1]["icon"] = json!(symbol);
+            batch["icons"][1]["size"] = json!(size);
+            batch["icons"][1]["x"] = json!(x);
+            serve(stream, vec![tool("edit", batch.clone())]);
+            let (next, ctx) = author_request(&listener);
+            assert_eq!(ctx["revision"], 0);
+            assert_eq!(
+                ctx["last_tool_result"]["path"],
+                format!("edit.icons[1].{field}")
+            );
+            stream = next;
+        }
+        batch["icons"][1]["x"] = json!(12);
+        serve(stream, vec![tool("edit", batch)]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 1, "{}", ctx["last_tool_result"]);
+        let nodes = ctx["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 4);
+        let lock = nodes.iter().find(|n| n["id"] == "secret").unwrap();
+        assert_eq!(lock["parent"], "form");
+        assert_eq!(lock["content"]["kind"], "path");
+        let d = lock["content"]["d"].as_str().unwrap();
+        assert!(d.starts_with('M') && d.len() < 2048);
+        serve(stream, vec![answer("完成")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    check_icon_history(host, path);
+}
+
+fn check_icon_history(mut host: Host, path: PathBuf) {
+    let original = host.snapshot().unwrap().scene;
+    assert!(String::from_utf8_lossy(&original.svg()).contains("<path"));
+    host.handle(Command::Undo).unwrap();
+    assert!(host.snapshot().unwrap().scene.empty());
+    host.handle(Command::Redo).unwrap();
+    drop(host);
+    let mut host = Host::open(&path).unwrap();
+    let reopened = host.snapshot().unwrap();
+    assert_eq!(reopened.revision, 3);
+    assert_eq!(reopened.scene.png(512).unwrap(), original.png(512).unwrap());
+    host.handle(Command::Mcp(true)).unwrap();
+    let view = host.snapshot().unwrap();
+    let access = &view.grants[0];
+    let config: Value = serde_json::from_str(&access.configuration().unwrap()).unwrap();
+    let request = json!({
+        "capability":config["mcpServers"]["opendesign"]["env"]["OD_MCP_CAPABILITY"],
+        "read":{"name":"get_asset","arguments":{
+            "design_id":view.current.design,"revision":view.revision,"id":"secret"
+        }}
+    });
+    let mut stream = TcpStream::connect(("127.0.0.1", access.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    writeln!(stream, "{request}").unwrap();
+    let response: Value = serde_json::from_reader(stream).unwrap();
+    let asset = &response["structuredContent"];
+    assert_eq!(asset["mimeType"], "image/svg+xml");
+    assert!(asset["svg"].as_str().unwrap().contains("<path"));
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn adjust_button_label_without_replacing_its_text_or_style() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {
