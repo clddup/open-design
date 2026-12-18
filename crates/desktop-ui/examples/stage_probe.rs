@@ -43,6 +43,7 @@ fn tile(i: i32) -> Node {
                 text: "字 A".into(),
                 size: 10.,
                 bold: true,
+                typography: Default::default(),
             }
         }
         5..=9 => node.content = Content::Ellipse,

@@ -99,8 +99,14 @@ fn page(doc: &Document, a: &Page, project: impl Fn(&Node) -> Option<Value>) -> R
 
 fn style(n: &Node) -> Value {
     let mut value = json!({"id":n.id,"fill":n.fill,"radius":n.radius,"appearance":n.appearance});
-    if let Content::Text { size, bold, .. } = n.content {
-        value["text"] = json!({"size":size,"bold":bold});
+    if let Content::Text {
+        size,
+        bold,
+        typography,
+        ..
+    } = &n.content
+    {
+        value["text"] = json!({"size":size,"bold":bold,"typography":typography});
     }
     value
 }

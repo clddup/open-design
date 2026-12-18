@@ -1,10 +1,12 @@
 //! The document owns geometry and paint order. No UI or renderer handles live here.
 mod appearance;
+mod typography;
 use anyhow::{Result, ensure};
 pub use appearance::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use typography::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
@@ -23,6 +25,8 @@ pub enum Content {
         size: f32,
         #[serde(default)]
         bold: bool,
+        #[serde(default)]
+        typography: Typography,
     },
     /// SVG path data in local coordinates, not a full SVG document.
     Path {
@@ -106,11 +110,19 @@ impl Node {
                 asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit()),
                 "invalid asset id"
             ),
-            Content::Text { text, size, .. } => ensure!(
-                (1.0..=2048.).contains(size) && text.len() <= 16384,
-                "{}: invalid text",
-                self.id
-            ),
+            Content::Text {
+                text,
+                size,
+                typography,
+                ..
+            } => {
+                typography.validate(text)?;
+                ensure!(
+                    (1.0..=2048.).contains(size) && text.len() <= 16384,
+                    "{}: invalid text",
+                    self.id
+                )
+            }
             Content::Path { d } => ensure!(
                 d.starts_with(['M', 'm']) && d.len() <= 65536 && !d.contains('\0'),
                 "{}: invalid path",

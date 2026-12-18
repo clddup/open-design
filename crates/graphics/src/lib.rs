@@ -1,11 +1,12 @@
 mod paint;
+mod typography;
 use anyhow::{Context, Result, ensure};
 use design_core::{Content, Document, Node};
 pub use paint::normalize;
-use skia_safe::textlayout::{FontCollection, ParagraphBuilder, ParagraphStyle, TextStyle};
+use skia_safe::textlayout::FontCollection;
 use skia_safe::{
-    Canvas, Color, Contains, EncodedImageFormat, FontMgr, FontStyle, Paint, Path, Picture,
-    PictureRecorder, Rect, surfaces, svg,
+    Canvas, Color, Contains, EncodedImageFormat, FontMgr, Paint, Path, Picture, PictureRecorder,
+    Rect, surfaces, svg,
 };
 use std::collections::BTreeMap;
 
@@ -60,6 +61,7 @@ pub struct Scene {
     picture: Picture,
     bounds: Rect,
     hits: Vec<(String, Rect)>,
+    overflow: Vec<String>,
 }
 
 type Children<'a> = BTreeMap<Option<&'a str>, Vec<&'a Node>>;
@@ -100,6 +102,7 @@ impl Scene {
         fonts.set_default_font_manager(FontMgr::new(), None);
         let mut recorder = PictureRecorder::new();
         let mut hits = Vec::new();
+        let mut overflow = Vec::new();
         let canvas = recorder.begin_recording(bounds, true);
         let mut painter = Painter {
             canvas,
@@ -107,6 +110,7 @@ impl Scene {
             children,
             images,
             hits: &mut hits,
+            overflow: &mut overflow,
         };
         painter.branch(None, bounds, (0., 0.))?;
         let picture = recorder
@@ -116,9 +120,13 @@ impl Scene {
             picture,
             bounds,
             hits,
+            overflow,
         })
     }
 
+    pub fn text_overflow(&self) -> &[String] {
+        &self.overflow
+    }
     pub fn hit(&self, point: (f32, f32)) -> Option<&str> {
         self.hits
             .iter()
@@ -236,6 +244,7 @@ struct Painter<'a, 'b> {
     fonts: FontCollection,
     children: Children<'b>,
     hits: &'a mut Vec<(String, Rect)>,
+    overflow: &'a mut Vec<String>,
 }
 
 impl<'b> Painter<'_, 'b> {
@@ -256,7 +265,7 @@ impl<'b> Painter<'_, 'b> {
         Ok(())
     }
 
-    fn draw(&self, n: &Node) -> Result<()> {
+    fn draw(&mut self, n: &Node) -> Result<()> {
         let c = self.canvas;
         let rect = Rect::from_wh(n.width, n.height);
         let p = paint::fill(n)?;
@@ -270,7 +279,7 @@ impl<'b> Painter<'_, 'b> {
             Content::Ellipse => {
                 c.draw_oval(rect, &p);
             }
-            Content::Text { text, size, bold } => self.text(text, *size, *bold, n.width, &p),
+            Content::Text { .. } => self.text(n, &p)?,
             Content::Path { d } => {
                 c.draw_path(&parse_path(d)?, &p);
             }
@@ -302,27 +311,12 @@ impl<'b> Painter<'_, 'b> {
         }
         Ok(())
     }
+}
 
-    fn text(&self, text: &str, size: f32, bold: bool, width: f32, paint: &Paint) {
-        let mut style = TextStyle::new();
-        style
-            .set_foreground_paint(paint)
-            .set_font_size(size)
-            .set_font_families(&[
-                "Helvetica Neue",
-                "Segoe UI",
-                "PingFang SC",
-                "Microsoft YaHei",
-            ]);
-        if bold {
-            style.set_font_style(FontStyle::bold());
-        }
-        let mut builder = ParagraphBuilder::new(&ParagraphStyle::new(), self.fonts.clone());
-        builder.push_style(&style).add_text(text);
-        let mut paragraph = builder.build();
-        paragraph.layout(width);
-        paragraph.paint(self.canvas, (0., 0.));
-    }
+pub fn scale_path(data: &str, factor: f32) -> Result<String> {
+    let p = parse_path(data)?.make_transform(&skia_safe::Matrix::scale((factor, factor)));
+    ensure!(p.is_finite(), "path overflow");
+    Ok(p.to_svg())
 }
 
 pub fn parse_path(d: &str) -> Result<Path> {
@@ -330,3 +324,6 @@ pub fn parse_path(d: &str) -> Result<Path> {
         .filter(|p| p.is_finite() && !p.is_empty())
         .context("invalid SVG path")
 }
+
+#[cfg(test)]
+mod tests;

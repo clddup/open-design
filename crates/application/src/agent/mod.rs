@@ -279,7 +279,7 @@ impl Run {
         let refs = assets::references(store, &self.conversation.id, &mut images)?;
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"only_edit_selection":self.restrict,"nodes":nodes,
-            "total_nodes":e.doc.nodes().len(),"last_tool_result":result});
+            "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation { context, images })
     }
 

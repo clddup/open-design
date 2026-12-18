@@ -79,11 +79,16 @@ impl Action {
                 "左对齐"
             }
             Self::Text(value) => {
-                let Some(Content::Text { text, .. }) = nodes.first_mut().map(|n| &mut n.content)
+                let Some(Content::Text {
+                    text, typography, ..
+                }) = nodes.first_mut().map(|n| &mut n.content)
                 else {
                     anyhow::bail!("请选择文字")
                 };
-                *text = value;
+                if *text != value {
+                    typography.spans.clear();
+                    *text = value;
+                }
                 "编辑文字"
             }
             Self::Move(dx, dy) => {
@@ -94,7 +99,7 @@ impl Action {
                 "移动"
             }
             Self::Scale(factor) => {
-                scale(doc, &mut nodes, factor);
+                scale(doc, &mut nodes, factor)?;
                 "缩放"
             }
         };
@@ -139,7 +144,8 @@ impl Action {
     }
 }
 
-fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) {
+fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
+    ensure!(factor.is_finite() && factor > 0., "invalid scale");
     let count = nodes.len();
     for i in 0..count {
         let root = nodes[i].id.clone();
@@ -154,10 +160,32 @@ fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) {
         n.width *= factor;
         n.height *= factor;
         n.radius *= factor;
-        if let Content::Text { size, .. } = &mut n.content {
-            *size *= factor;
+        if let Some(s) = &mut n.appearance.stroke {
+            s.width *= factor;
+        }
+        if let Some(shadow) = &mut n.appearance.shadow {
+            shadow.x *= factor;
+            shadow.y *= factor;
+            shadow.sigma *= factor;
+        }
+        n.appearance.blur *= factor;
+        match &mut n.content {
+            Content::Text {
+                size, typography, ..
+            } => {
+                *size *= factor;
+                typography.tracking *= factor;
+                for s in &mut typography.spans {
+                    if let Some(size) = &mut s.size {
+                        *size *= factor;
+                    }
+                }
+            }
+            Content::Path { d } => *d = graphics::scale_path(d, factor)?,
+            _ => {}
         }
     }
+    Ok(())
 }
 
 fn artboard(doc: &Document) -> Node {
@@ -211,6 +239,7 @@ fn heading(doc: &Document, node: Option<&Node>, text: String) -> Result<Node> {
             text,
             size: 36.,
             bold: true,
+            typography: Default::default(),
         },
     })
 }
