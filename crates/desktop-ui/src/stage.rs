@@ -417,10 +417,7 @@ mod tests {
     fn check(width: f32, height: f32, scale: f32, dark: bool) -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut app = workbench(Host::open(root.path())?)?;
-        app.state.activity = application::Activity {
-            service: "请配置模型服务".into(),
-            ..Default::default()
-        };
+        app.state.activity = application::Activity::default();
         let mut target = Offscreen::new(width, height, scale).unwrap();
         let mut context = Context::new(if dark { Theme::dark() } else { Theme::light() });
         for _ in 0..3 {

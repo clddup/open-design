@@ -136,12 +136,7 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
     let before = host.snapshot()?;
     host.handle(Command::Send(Request {
         conversation: before.current.id,
-        model: before
-            .activity
-            .models
-            .first()
-            .context("未配置模型")?
-            .clone(),
+        model: before.activity.first_model().context("未配置模型")?,
         region: None,
         restrict: !ids.is_empty(),
         scope: Selection {

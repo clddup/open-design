@@ -204,7 +204,6 @@ impl Workbench {
                 }
                 Ok(bridge::Response::Configured) => {
                     self.panels.settings = None;
-                    self.composer.reset_model();
                     self.notice.clear();
                 }
                 Ok(bridge::Response::Sent(id, text)) => self.composer.accepted(&id, &text),

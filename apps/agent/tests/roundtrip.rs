@@ -92,7 +92,7 @@ fn configured_fixture(
         restrict: false,
         region: None,
         text: "请制作一张色卡".into(),
-        model: "fixture".into(),
+        model: s.activity.first_model().unwrap(),
     }))
     .unwrap();
     (host, listener, path)
@@ -382,7 +382,7 @@ fn redirect(host: &Host, id: &str, base: u64) -> Command {
             restrict: true,
             region: None,
             text: "这张色卡保留，只换成绿色".into(),
-            model: "fixture".into(),
+            model: host.snapshot().unwrap().activity.first_model().unwrap(),
         },
     )
 }
@@ -461,3 +461,5 @@ mod observations;
 mod activity;
 #[path = "roundtrip/responses.rs"]
 mod responses;
+#[path = "roundtrip/services.rs"]
+mod services;

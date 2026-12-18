@@ -12,7 +12,7 @@ mod options;
 pub use options::{Effort, ModelOptions};
 mod stream;
 mod transport;
-pub use catalog::Provider;
+pub use catalog::{Model, Provider};
 pub use stream::Update;
 
 #[derive(Clone)]
@@ -22,7 +22,7 @@ pub struct Gateway {
     base: Url,
     key: String,
     client: Client,
-    pub models: Vec<String>,
+    pub models: std::sync::Arc<[Model]>,
 }
 
 pub struct Prompt<'a> {

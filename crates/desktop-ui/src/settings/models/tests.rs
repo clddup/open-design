@@ -9,10 +9,26 @@ fn enter(
     context: &mut Context,
     target: &mut Offscreen,
     app: &mut Workbench,
-    point: (f32, f32),
+    label: &str,
     text: &str,
 ) {
-    context.input.pointer = Some(point);
+    let nodes = context.accessibility().nodes;
+    let b = nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(label))
+        .unwrap_or_else(|| {
+            panic!(
+                "missing {label} {:?}",
+                nodes
+                    .iter()
+                    .filter_map(|(_, n)| n.label())
+                    .collect::<Vec<_>>()
+            )
+        })
+        .1
+        .bounds()
+        .unwrap();
+    context.input.pointer = Some(((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.));
     context.input.pressed = true;
     context.frame(target, app);
     context.input.released = true;
@@ -29,12 +45,15 @@ fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> 
     let mut app = workbench(Host::open(dir.path())?)?;
     app.panels.settings = Some(Settings::default());
     let mut target = Offscreen::new(1060., 720., 1.).unwrap();
-    let mut context = Context::new(Theme::light());
+    let mut context = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
     for _ in 0..3 {
         context.frame(&mut target, &mut app);
     }
-    enter(&mut context, &mut target, &mut app, (520., 168.), &endpoint);
-    enter(&mut context, &mut target, &mut app, (520., 218.), "fixture");
+    enter(&mut context, &mut target, &mut app, "API 地址", &endpoint);
+    enter(&mut context, &mut target, &mut app, "API Key", "fixture");
     let form = &mut app.panels.settings.as_mut().unwrap().models;
     assert_eq!(form.endpoint, endpoint);
     assert_eq!(form.key, "fixture");
@@ -51,22 +70,42 @@ fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> 
         std::thread::sleep(Duration::from_millis(10));
     }
     provider.join().unwrap();
-    assert!(current(&app).selection().is_empty());
-    enter(&mut context, &mut target, &mut app, (510., 268.), "tw");
-    stage::save_capture(&target, "search-models", &app)?;
-    enter(&mut context, &mut target, &mut app, (510., 306.), "");
-    assert_eq!(current(&app).selection(), "two,one");
-    enter(&mut context, &mut target, &mut app, (432., 573.), "");
-    assert!(!current(&app).options.compression);
-    enter(&mut context, &mut target, &mut app, (916., 636.), "");
+    context.frame(&mut target, &mut app);
+    choose(&mut context, &mut target, &mut app)?;
     while app.panels.settings.is_some() {
         context.frame(&mut target, &mut app);
-        assert!(start.elapsed() < Duration::from_secs(5), "apply timeout");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "apply timeout: {}",
+            app.notice
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     app.drain();
-    assert!(!app.state.activity.options.compression);
-    assert_eq!(app.state.activity.models, ["two", "one"]);
+    check_selection(&app);
+    Ok(())
+}
+
+fn check_selection(app: &Workbench) {
+    let enabled = &app.state.activity.services.last().unwrap().models;
+    assert_eq!(enabled.len(), 2);
+    assert_eq!(enabled[0].id, "two");
+    assert_eq!(enabled[0].window, Some(1000000));
+    assert_eq!(enabled[1].id, "vision");
+}
+
+fn choose(context: &mut Context, target: &mut Offscreen, app: &mut Workbench) -> Result<()> {
+    assert!(!current(app).models.iter().any(|(_, on)| *on));
+    enter(context, target, app, "vision", "");
+    enter(context, target, app, "two", "");
+    stage::save_capture(target, "model-list", app)?;
+    enter(context, target, app, "搜索模型", "tw");
+    enter(context, target, app, "全不选", "");
+    assert!(!current(app).models[1].1 && current(app).models[2].1);
+    enter(context, target, app, "全选", "");
+    stage::save_capture(target, "search-models", app)?;
+    assert!(!current(app).models[0].1);
+    enter(context, target, app, "应用", "");
     Ok(())
 }
 
@@ -83,7 +122,7 @@ fn respond(listener: TcpListener) {
             .take_while(|line| !line.is_empty())
             .any(|line| line.to_lowercase() == "authorization: bearer fixture")
     );
-    let body = r#"{"data":[{"id":"one"},{"id":"two"}]}"#;
+    let body = r#"{"data":[{"id":"one","context_length":65536},{"id":"two","context_window":1000000},{"id":"vision","context_length":200000}]}"#;
     write!(
         socket,
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",

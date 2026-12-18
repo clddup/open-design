@@ -23,10 +23,6 @@ impl ModelOptions {
         if tokens(&raw) <= available {
             return Ok((raw, false));
         }
-        ensure!(
-            self.compression,
-            "预计超出上下文窗口，请开启自动压缩或增大窗口"
-        );
         let mut value = prompt.context.clone();
         if value["conversation"].is_array() {
             compact(&mut value, available, "conversation")?;
@@ -36,7 +32,7 @@ impl ModelOptions {
         let packed = serde_json::to_string(&value)?;
         ensure!(
             tokens(&packed) <= available,
-            "当前请求、设计和参考资料超出窗口，请增大上下文或降低输出上限"
+            "当前请求、设计和参考资料超出窗口，请减少引用或切换更大窗口的模型"
         );
         Ok((packed, true))
     }
@@ -110,7 +106,7 @@ mod tests {
             context: &input,
             images: &["abc".into()],
         };
-        let mut options = ModelOptions {
+        let options = ModelOptions {
             window: 32768,
             ..Default::default()
         };
@@ -130,10 +126,7 @@ mod tests {
         assert_eq!(out["conversation"][1]["body"], "改标题");
         assert_eq!(out["conversation"][2]["body"], "收到");
         assert_eq!(input["conversation"].as_array().unwrap().len(), 4);
-        options.compression = false;
-        assert!(options.context(&prompt, None).is_err());
         let huge = json!({"conversation":[{"role":"user","body":"需求".repeat(50000)}]});
-        options.compression = true;
         assert!(
             options
                 .context(

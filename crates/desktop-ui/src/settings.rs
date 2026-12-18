@@ -20,10 +20,7 @@ impl Workbench {
     pub(super) fn open_settings(&mut self, ui: &mut Ui<'_>) {
         self.canvas.cancel();
         self.cancel_movement(ui);
-        self.panels.settings = Some(Settings {
-            models: models::Form::open(self),
-            ..Default::default()
-        });
+        self.panels.settings = Some(Settings::default());
         ui.request_repaint();
     }
 }
@@ -123,20 +120,18 @@ mod tests {
     fn protocol_and_model_are_selectable() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut host = Host::open(dir.path())?;
-        host.handle(Command::Configure {
-            options: Default::default(),
-            provider: "responses".into(),
+        host.handle(Command::Configure(application::Configuration {
+            id: None,
+            name: "Studio".into(),
+            provider: application::Provider::Responses,
             endpoint: "https://api.openai.com/v1".into(),
-            models: "design-large,design-small".into(),
+            models: vec!["design-large".into(), "design-small".into()],
             key: "fixture".into(),
-        })?;
+        }))?;
         let mut app = workbench(host)?;
-        app.panels.settings = Some(Settings {
-            models: models::Form::open(&app),
-            ..Default::default()
-        });
+        app.panels.settings = Some(Settings::default());
         let labels = render(&mut app, "model-settings")?;
-        for label in ["API 格式", "选择模型", "应用"] {
+        for label in ["添加服务", "编辑 Studio", "启用 Studio"] {
             assert!(labels.iter().any(|s| s == label), "{labels:?}");
         }
         assert!(!labels.iter().any(|s| s.contains("fixture")));

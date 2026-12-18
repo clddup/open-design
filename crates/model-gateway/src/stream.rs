@@ -27,7 +27,7 @@ pub enum Update {
 impl Gateway {
     fn build(&self, prompt: &Prompt<'_>, tools: bool) -> Result<(CompletionRequest, bool)> {
         ensure!(
-            self.models.iter().any(|m| m == prompt.model),
+            self.models.iter().any(|m| m.id == prompt.model),
             "未配置的模型"
         );
         let schema = tools.then(tool_schema);

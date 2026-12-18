@@ -158,7 +158,7 @@ fn dispatch(
         Command::View(..) | Command::PreviewMove(..) | Command::CancelMove
     );
     let ack = match &cmd {
-        Command::Configure { .. } => Some(Response::Configured),
+        Command::Configure(_) => Some(Response::Configured),
         Command::Send(r) | Command::Redirect(_, r) => {
             Some(Response::Sent(r.conversation.clone(), r.text.clone()))
         }

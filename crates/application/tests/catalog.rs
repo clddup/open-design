@@ -11,7 +11,7 @@ use std::{
 fn host_fetches_and_deduplicates_models_without_overwriting_the_active_service() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = Host::open(dir.path()).unwrap();
-    let previous = host.snapshot().unwrap().activity.models;
+    let previous = host.snapshot().unwrap().activity.services;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!(
         "http://{}/proxy/v1/responses",
@@ -30,7 +30,7 @@ fn host_fetches_and_deduplicates_models_without_overwriting_the_active_service()
                 .iter()
                 .any(|s| s.to_lowercase() == "authorization: bearer fixture")
         );
-        let body = r#"{"data":[{"id":"two"},{"id":"one"},{"id":"one"}]}"#;
+        let body = r#"{"data":[{"id":"two","context_length":1000000},{"id":"one"},{"id":"one"}]}"#;
         write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
@@ -41,16 +41,18 @@ fn host_fetches_and_deduplicates_models_without_overwriting_the_active_service()
     });
     let (reply, rx) = mpsc::channel();
     host.handle(Command::Discover {
+        id: None,
         provider: Provider::Responses,
         endpoint,
         key: "fixture".into(),
         reply,
     })
     .unwrap();
-    assert_eq!(
-        rx.recv_timeout(Duration::from_secs(4)).unwrap().unwrap(),
-        ["one", "two"]
-    );
+    let models = rx.recv_timeout(Duration::from_secs(4)).unwrap().unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0], application::Model::from("one"));
+    assert_eq!(models[1].id, "two");
+    assert_eq!(models[1].window, Some(1000000));
     provider.join().unwrap();
-    assert_eq!(host.snapshot().unwrap().activity.models, previous);
+    assert_eq!(host.snapshot().unwrap().activity.services, previous);
 }

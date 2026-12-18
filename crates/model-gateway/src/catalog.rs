@@ -1,7 +1,7 @@
 use super::*;
 use reqwest::{RequestBuilder, StatusCode};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_MODELS: usize = 2048;
 
@@ -78,15 +78,50 @@ fn local(url: &Url) -> bool {
 
 #[derive(Deserialize)]
 struct Page {
-    data: Vec<Model>,
+    data: Vec<Entry>,
     #[serde(default)]
     has_more: bool,
     last_id: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    pub id: String,
+    pub window: Option<usize>,
+}
+
+impl From<&str> for Model {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            window: None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
-struct Model {
+struct Entry {
     id: String,
+    #[serde(default)]
+    context_length: Value,
+    #[serde(default)]
+    context_window: Value,
+    #[serde(default)]
+    max_context_tokens: Value,
+}
+
+impl Entry {
+    fn window(&self) -> Option<usize> {
+        [
+            &self.context_length,
+            &self.context_window,
+            &self.max_context_tokens,
+        ]
+        .into_iter()
+        .filter_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .find(|n| (1024..=16_777_216).contains(n))
+        .map(|n| n as usize)
+    }
 }
 
 impl Gateway {
@@ -119,7 +154,7 @@ impl Gateway {
             base,
             key,
             client,
-            models: Vec::new(),
+            models: Default::default(),
             options: Default::default(),
         })
     }
@@ -144,20 +179,25 @@ impl Gateway {
         }
     }
 
-    pub async fn discover(&self) -> Result<Vec<String>> {
-        let mut models = BTreeSet::new();
+    pub async fn discover(&self) -> Result<Vec<Model>> {
+        let mut models = BTreeMap::new();
         let mut url = self.base.join("models")?;
         for _ in 0..32 {
             let page = self.page(url.clone()).await?;
             let before = models.len();
             for model in page.data {
                 ensure!(valid_id(&model.id), "模型名称无效");
-                models.insert(model.id);
+                let window = model.window();
+                let existing = models.entry(model.id).or_insert(None);
+                *existing = existing.or(window);
             }
             ensure!(models.len() <= MAX_MODELS, "模型列表过长");
             if !page.has_more {
                 ensure!(!models.is_empty(), "未找到模型");
-                return Ok(models.into_iter().collect());
+                return Ok(models
+                    .into_iter()
+                    .map(|(id, window)| Model { id, window })
+                    .collect());
             }
             ensure!(models.len() > before, "模型列表分页重复");
             let cursor = page.last_id.context("模型列表缺少分页标识")?;
@@ -191,18 +231,28 @@ impl Gateway {
         serde_json::from_slice(&data).context("无法识别模型列表")
     }
 
-    pub fn with_models(mut self, models: &str) -> Result<Self> {
-        self.models = models
-            .split(',')
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(str::to_owned)
-            .collect();
-        ensure!(!self.models.is_empty(), "请选择模型");
+    pub fn with_models(self, models: &str) -> Result<Self> {
+        self.enable(
+            models
+                .split(',')
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(Model::from)
+                .collect(),
+        )
+    }
+
+    pub fn enable(mut self, models: Vec<Model>) -> Result<Self> {
+        ensure!(!models.is_empty(), "请选择模型");
+        let mut seen = BTreeSet::new();
         ensure!(
-            self.models.len() <= MAX_MODELS && self.models.iter().all(|m| valid_id(m)),
+            models.len() <= MAX_MODELS
+                && models.iter().all(|m| valid_id(&m.id)
+                    && seen.insert(&m.id)
+                    && m.window.is_none_or(|n| (1024..=16_777_216).contains(&n))),
             "模型列表无效"
         );
+        self.models = models.into();
         Ok(self)
     }
 }

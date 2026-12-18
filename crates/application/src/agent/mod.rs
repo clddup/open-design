@@ -2,7 +2,9 @@ mod inspect;
 mod process;
 mod progress;
 mod review;
+mod services;
 pub use progress::{Phase, Progress};
+pub use services::*;
 
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -18,7 +20,7 @@ pub struct Request {
     pub restrict: bool,
     pub region: Option<[f32; 4]>,
     pub text: String,
-    pub model: String,
+    pub model: Choice,
 }
 
 enum Feedback {
@@ -63,7 +65,8 @@ struct Run {
 }
 
 pub(super) struct Jobs {
-    gateway: Result<Gateway>,
+    services: Vec<Connection>,
+    config_error: Option<String>,
     discovery: Option<JoinHandle<()>>,
     executable: PathBuf,
     pub(super) runtime: Runtime,
@@ -72,10 +75,8 @@ pub(super) struct Jobs {
 
 #[derive(Default)]
 pub struct Activity {
-    pub options: ModelOptions,
-    pub service: String,
-    pub connection: Option<(Provider, String, bool)>,
-    pub models: Vec<String>,
+    pub services: Vec<Service>,
+    pub config_error: Option<String>,
     pub running: Vec<String>,
     pub current_run: Option<String>,
     pub partial: String,
@@ -86,42 +87,20 @@ pub struct Activity {
 }
 
 impl Jobs {
-    pub(super) fn connect(&self, provider: &str, endpoint: &str, key: String) -> Result<Gateway> {
-        Gateway::connect(provider, endpoint, key, self.gateway.as_ref().ok())
-    }
-
-    pub(super) fn discover(
-        &mut self,
-        provider: Provider,
-        endpoint: String,
-        key: String,
-        reply: mpsc::Sender<Result<Vec<String>>>,
-    ) {
-        if let Some(previous) = self.discovery.take() {
-            previous.abort();
-        }
-        let service = self.connect(provider.name(), &endpoint, key);
-        self.discovery = Some(self.runtime.spawn(async move {
-            let result = async {
-                tokio::time::timeout(std::time::Duration::from_secs(12), service?.discover())
-                    .await
-                    .context("获取模型超时")?
-            }
-            .await;
-            // Closing or changing the form drops the receiver for this exact query.
-            let _ = reply.send(result);
-        }));
-    }
-
-    pub(super) fn set_gateway(&mut self, gateway: Gateway) {
-        self.gateway = Ok(gateway);
-    }
-
     pub(super) fn new() -> Result<Self> {
         let executable = std::env::current_exe()?
             .with_file_name(format!("od-agent{}", std::env::consts::EXE_SUFFIX));
+        let (services, config_error) = if std::env::var_os("OD_API_URL").is_some() {
+            match Gateway::from_env() {
+                Ok(g) => (vec![Connection::new(g, String::new())], None),
+                Err(e) => (Vec::new(), Some(format!("OD_API_URL · {e}"))),
+            }
+        } else {
+            (Vec::new(), None)
+        };
         Ok(Self {
-            gateway: Gateway::from_env(),
+            services,
+            config_error,
             discovery: None,
             executable,
             runtime: tokio::runtime::Builder::new_multi_thread()
@@ -133,16 +112,11 @@ impl Jobs {
     }
 
     pub(super) fn activity(&self, session: &str) -> Activity {
-        let mut a = Activity::default();
-        match &self.gateway {
-            Ok(g) => {
-                a.service = g.label();
-                a.options = g.options();
-                a.connection = Some(g.settings());
-                a.models = g.models.clone();
-            }
-            Err(e) => a.service = e.to_string(),
-        }
+        let mut a = Activity {
+            config_error: self.config_error.clone(),
+            services: self.services.iter().map(|s| s.info.clone()).collect(),
+            ..Default::default()
+        };
         for (id, job) in &self.active {
             a.running.push(job.conversation.id.clone());
             if job.conversation.id == session {
@@ -161,7 +135,7 @@ impl Jobs {
 impl Host {
     /// Install a host-owned provider. The worker never receives the credentials.
     pub fn configure(&mut self, gateway: Gateway, executable: PathBuf) {
-        self.jobs.gateway = Ok(gateway);
+        self.jobs.services = vec![Connection::new(gateway, String::new())];
         self.jobs.executable = executable;
     }
 
@@ -205,12 +179,7 @@ impl Host {
             .find(|(_, run)| run.conversation.id == r.conversation)
             .map(|(id, _)| id.as_str());
         ensure!(active == replacing, "当前任务已经变化，请重新发送");
-        let gateway = jobs
-            .gateway
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .clone();
-        ensure!(gateway.models.contains(&r.model), "模型未配置");
+        let gateway = jobs.resolve(&r.model)?;
         if let Some(id) = replacing {
             self.stop(id)?;
         }
@@ -221,7 +190,7 @@ impl Host {
         let process = process::Process {
             path: jobs.executable.clone(),
             prompt: r.text,
-            model: r.model,
+            model: r.model.key.id,
             gateway,
             sender,
         };

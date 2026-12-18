@@ -1,12 +1,14 @@
 use super::*;
-use application::Request;
+mod models;
+use application::{Choice, Request};
 use cpui::{IconName as Icon, Key, Shortcut};
+pub(crate) use models::window_label;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Composer {
     drafts: HashMap<String, String>,
-    model: usize,
+    picker: models::Picker,
     restrict: bool,
     focused: bool,
     refocus: bool,
@@ -25,14 +27,6 @@ impl Composer {
         if self.drafts.get(id).is_some_and(|draft| draft == text) {
             self.drafts.remove(id);
         }
-    }
-
-    pub(super) fn selected_model(&self) -> usize {
-        self.model
-    }
-
-    pub(super) fn reset_model(&mut self) {
-        self.model = 0;
     }
 }
 
@@ -109,7 +103,7 @@ impl Workbench {
 
     fn send_controls(&mut self, ui: &mut Ui<'_>, empty: bool, shortcut: bool) {
         let run = self.state.activity.current_run.clone();
-        let model = self.state.activity.models.get(self.composer.model);
+        let model = self.composer.picker.choice(&self.state.activity);
         let can_send = !empty && model.is_some();
         let stopping = run.is_some() && !can_send;
         let (label, icon, hint) = if stopping {
@@ -145,12 +139,12 @@ impl Workbench {
             && (clicked || shortcut)
             && let Some(model) = model
         {
-            self.submit_prompt(ui, model.clone(), run);
+            self.submit_prompt(ui, model, run);
             self.composer.refocus = clicked;
         }
     }
 
-    fn submit_prompt(&mut self, ui: &Ui<'_>, model: String, run: Option<String>) {
+    fn submit_prompt(&mut self, ui: &Ui<'_>, model: Choice, run: Option<String>) {
         let conversation = self.state.current.id.clone();
         let request = Request {
             text: self.composer.drafts[&conversation].clone(),
@@ -227,49 +221,6 @@ impl Workbench {
         self.composer.restrict = false;
         self.panels.edit_text = None;
         self.text.clear();
-    }
-
-    fn model_picker(&mut self, ui: &mut Ui<'_>) {
-        let activity = &self.state.activity;
-        if activity.models.is_empty() {
-            if ui
-                .button("配置模型")
-                .icon(Icon::Cpu)
-                .ghost()
-                .small()
-                .clicked()
-            {
-                self.open_settings(ui);
-            }
-            ui.spacer();
-        } else {
-            let hint = match &activity.progress {
-                Some(progress) => format!("当前任务 · {}", progress.model),
-                None => format!("{} · 会话、参考资料和画布预览", activity.service),
-            };
-            let options = activity.models.iter().enumerate().collect::<Vec<_>>();
-            let theme = ui.theme();
-            ui.spacer();
-            let width = self.panels.right.min(ui.window_size().0 * 0.43) - 124.;
-            ui.with_theme(
-                cpui::Theme {
-                    border: theme.background,
-                    surface: theme.background,
-                    ..theme
-                },
-                |ui| {
-                    let picker = ui
-                        .combobox(&mut self.composer.model, &options)
-                        .aria_label("切换模型")
-                        .small()
-                        .w(width.min(176.))
-                        .response();
-                    ui.tooltip_with(&picker, hint)
-                        .side(cpui::Side::Top)
-                        .align(cpui::Align::End);
-                },
-            );
-        }
     }
 }
 

@@ -1,5 +1,6 @@
 use super::*;
-use application::{Effort, ModelOptions, Provider};
+use application::{Configuration, Model, Provider, Service, ServiceId};
+mod picker;
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
@@ -13,166 +14,218 @@ const PROTOCOLS: [(Provider, &str); 3] = [
 
 #[derive(Default)]
 pub(super) struct Form {
+    editing: bool,
+    id: Option<ServiceId>,
+    name: String,
     provider: Provider,
-    options: ModelOptions,
     endpoint: String,
     key: String,
-    models: Vec<String>,
-    selected: usize,
+    models: Vec<(Model, bool)>,
+    query: String,
     manual: Option<String>,
     fetch_at: Option<Instant>,
-    pending: Option<Receiver<Result<Vec<String>>>>,
+    pending: Option<Receiver<Result<Vec<Model>>>>,
     error: String,
+    deleting: bool,
 }
 
 impl Form {
-    pub(super) fn open(app: &Workbench) -> Self {
-        let activity = &app.state.activity;
-        let Some((provider, endpoint, _)) = &activity.connection else {
-            return Self::default();
-        };
+    fn edit(service: &Service) -> Self {
         Self {
-            provider: *provider,
-            options: activity.options,
-            endpoint: endpoint.clone(),
-            models: activity.models.clone(),
-            selected: app.composer.selected_model(),
+            editing: true,
+            id: Some(service.id),
+            provider: service.provider,
+            name: service.name.clone(),
+            endpoint: service.endpoint.clone(),
+            models: service.models.iter().cloned().map(|m| (m, true)).collect(),
             ..Self::default()
         }
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui<'_>, app: &mut Workbench) {
-        ui.text("模型服务").text_size(21).font_semibold();
+        if let Some(message) = &app.state.activity.config_error {
+            let danger = ui.theme().danger;
+            ui.text(message).text_color(danger).text_sm();
+        }
+        if !self.editing && !app.state.activity.services.is_empty() {
+            self.services(ui, app);
+            return;
+        }
+        self.heading(ui, app);
         ui.separator();
         self.connection(ui, app);
         self.poll(ui, app);
+        ui.separator();
         self.picker(ui, app);
-        ui.separator();
-        self.generation(ui);
-        ui.separator();
-        let busy = !app.state.activity.running.is_empty();
-        let has_selection = self
-            .manual
-            .as_ref()
-            .map_or(self.selected < self.models.len(), |m| !m.trim().is_empty());
-        let error = self.options.validate().err();
-        let mut apply = false;
+        self.apply(ui, app);
+    }
+
+    fn heading(&mut self, ui: &mut Ui<'_>, app: &mut Workbench) {
         ui.row().w_fill().items_center().children(|ui| {
-            if let Some(error) = &error {
-                let danger = ui.theme().danger;
-                ui.text(error.to_string())
-                    .text_color(danger)
+            if !app.state.activity.services.is_empty()
+                && ui
+                    .button("服务列表")
+                    .icon(IconName::ArrowLeft)
+                    .tooltip("服务列表")
+                    .icon_only()
+                    .ghost()
+                    .clicked()
+            {
+                *self = Self::default();
+            }
+            ui.text(if self.id.is_some() {
+                "编辑服务"
+            } else {
+                "添加模型服务"
+            })
+            .text_size(20)
+            .font_semibold();
+            ui.spacer();
+            if let Some(id) = self.id {
+                if self.deleting && ui.button("取消").small().ghost().clicked() {
+                    self.deleting = false;
+                }
+                if ui
+                    .button(if self.deleting {
+                        "确认删除"
+                    } else {
+                        "删除服务"
+                    })
+                    .small()
+                    .ghost()
+                    .clicked()
+                {
+                    if self.deleting {
+                        app.send(ui, Command::RemoveService(id));
+                        *self = Self::default();
+                    } else {
+                        self.deleting = true;
+                    }
+                }
+            }
+        });
+    }
+
+    fn services(&mut self, ui: &mut Ui<'_>, app: &mut Workbench) {
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text("模型服务").text_size(20).font_semibold();
+            ui.spacer();
+            if ui
+                .button("添加服务")
+                .icon(IconName::Plus)
+                .primary()
+                .small()
+                .clicked()
+            {
+                *self = Self {
+                    editing: true,
+                    ..Self::default()
+                };
+            }
+        });
+        let mut toggle = None;
+        ui.column()
+            .w_fill()
+            .rounded(12)
+            .bg_muted()
+            .px(14)
+            .gap(0)
+            .children(|ui| {
+                for (i, s) in app.state.activity.services.iter().enumerate() {
+                    if i > 0 {
+                        ui.separator();
+                    }
+                    ui.key(s.id, |ui| {
+                        self.service_row(ui, s, &mut toggle);
+                    });
+                }
+            });
+        if let Some(cmd) = toggle {
+            app.send(ui, cmd);
+        }
+    }
+
+    fn service_row(&mut self, ui: &mut Ui<'_>, s: &Service, toggle: &mut Option<Command>) {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .py(10)
+            .gap(10)
+            .children(|ui| {
+                ui.icon(IconName::Cpu).size(16);
+                ui.column().w_fill().gap(3).children(|ui| {
+                    ui.text(&s.name).font_medium().truncate();
+                    let protocol = PROTOCOLS.iter().find(|p| p.0 == s.provider).unwrap().1;
+                    ui.text(format!(
+                        "{}   ·   {} 个模型   ·   {}",
+                        protocol,
+                        s.models.len(),
+                        s.endpoint
+                    ))
+                    .muted()
                     .text_sm()
                     .truncate();
-            } else if busy {
-                ui.text("任务结束后可切换模型").muted().text_sm();
-            }
+                });
+                let mut enabled = s.enabled;
+                if ui
+                    .switch(&mut enabled, "")
+                    .aria_label(format!("启用 {}", s.name))
+                    .changed()
+                {
+                    *toggle = Some(Command::EnableService(s.id, enabled));
+                }
+                if ui
+                    .button(format!("编辑 {}", s.name))
+                    .icon(IconName::ChevronRight)
+                    .tooltip("编辑服务")
+                    .icon_only()
+                    .ghost()
+                    .clicked()
+                {
+                    *self = Self::edit(s);
+                }
+            });
+    }
+
+    fn apply(&self, ui: &mut Ui<'_>, app: &mut Workbench) {
+        ui.row().w_fill().items_center().children(|ui| {
             ui.spacer();
-            apply = ui
+            let empty = !self.models.iter().any(|(_, checked)| *checked);
+            if ui
                 .button("应用")
                 .primary()
                 .w(86)
                 .tooltip("本次启动有效")
-                .disabled(
-                    error.is_some() || busy || self.endpoint.trim().is_empty() || !has_selection,
-                )
-                .clicked();
+                .disabled(self.endpoint.trim().is_empty() || empty || self.pending.is_some())
+                .clicked()
+            {
+                app.send(
+                    ui,
+                    Command::Configure(Configuration {
+                        id: self.id,
+                        name: self.name.clone(),
+                        provider: self.provider,
+                        endpoint: self.endpoint.trim().into(),
+                        key: self.key.clone(),
+                        models: self
+                            .models
+                            .iter()
+                            .filter(|(_, on)| *on)
+                            .map(|(m, _)| m.clone())
+                            .collect(),
+                    }),
+                );
+            }
         });
-        if apply {
-            app.send(
-                ui,
-                Command::Configure {
-                    provider: self.provider.name().into(),
-                    endpoint: self.endpoint.trim().into(),
-                    key: self.key.clone(),
-                    models: self.selection(),
-                    options: self.options,
-                },
-            );
-        }
-    }
-
-    fn generation(&mut self, ui: &mut Ui<'_>) {
-        let options = &mut self.options;
-        line(ui, "思考强度", |ui| {
-            ui.select(
-                &mut options.effort,
-                &[
-                    (Effort::Default, "模型默认"),
-                    (Effort::Low, "低"),
-                    (Effort::Medium, "中"),
-                    (Effort::High, "高"),
-                ],
-            )
-            .aria_label("思考强度")
-            .w_fill();
-        });
-        self.context_fields(ui);
-    }
-
-    fn context_fields(&mut self, ui: &mut Ui<'_>) {
-        let options = &mut self.options;
-        line(ui, "上下文窗口", |ui| {
-            ui.select(
-                &mut options.window,
-                &[
-                    (32768, "32K"),
-                    (65536, "64K"),
-                    (131072, "128K"),
-                    (262144, "256K"),
-                    (524288, "512K"),
-                    (1048576, "1M"),
-                ],
-            )
-            .aria_label("上下文窗口")
-            .w_fill();
-        });
-        line(ui, "输出上限", |ui| {
-            ui.select(
-                &mut options.max_output,
-                &[
-                    (4096, "4,096 tokens"),
-                    (8192, "8,192 tokens"),
-                    (16000, "16,000 tokens"),
-                    (32768, "32,768 tokens"),
-                ],
-            )
-            .aria_label("输出上限")
-            .w_fill();
-        });
-        line(ui, "调用上限", |ui| {
-            ui.select(
-                &mut options.max_turns,
-                &[(8, "8 次"), (16, "16 次"), (32, "32 次"), (64, "64 次")],
-            )
-            .aria_label("调用上限")
-            .w_fill();
-        });
-        line(ui, "上下文压缩", |ui| {
-            ui.switch(&mut options.compression, "自动")
-                .aria_label("自动压缩上下文");
-        });
-    }
-
-    fn selection(&self) -> String {
-        if let Some(custom) = &self.manual {
-            return custom.trim().into();
-        }
-        let Some(chosen) = self.models.get(self.selected) else {
-            return String::new();
-        };
-        std::iter::once(chosen.as_str())
-            .chain(
-                self.models
-                    .iter()
-                    .filter(|m| *m != chosen)
-                    .map(String::as_str),
-            )
-            .collect::<Vec<_>>()
-            .join(",")
     }
 
     fn connection(&mut self, ui: &mut Ui<'_>, app: &Workbench) {
+        line(ui, "名称", |ui| {
+            ui.text_input(&mut self.name)
+                .aria_label("服务名称")
+                .placeholder("可选，默认使用服务地址")
+                .w_fill();
+        });
         let previous = self.provider;
         line(ui, "API 格式", |ui| {
             ui.select(&mut self.provider, &PROTOCOLS)
@@ -189,6 +242,7 @@ impl Form {
             address_changed = ui
                 .text_input(&mut self.endpoint)
                 .w_fill()
+                .aria_label("API 地址")
                 .placeholder(hint)
                 .changed();
         });
@@ -197,6 +251,7 @@ impl Form {
         line(ui, "API Key", |ui| {
             key_changed = ui
                 .text_input(&mut self.key)
+                .aria_label("API Key")
                 .password()
                 .w_fill()
                 .placeholder(if saved {
@@ -207,34 +262,42 @@ impl Form {
                 .changed();
         });
         if address_changed || key_changed || previous != self.provider {
-            let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
-                .iter()
-                .any(|s| self.endpoint.starts_with(s));
-            let auto = saved
-                || (local && self.key.is_empty())
-                || (!self.key.is_empty() && !address_changed);
-            self.reset(auto && !self.endpoint.trim().is_empty());
+            self.changed(saved, address_changed, previous);
             ui.request_repaint();
         }
     }
 
-    fn saved_key(&self, app: &Workbench) -> bool {
-        app.state
-            .activity
-            .connection
-            .as_ref()
-            .is_some_and(|(p, url, has_key)| {
-                *has_key
-                    && url == self.endpoint.trim_end_matches('/')
-                    && (*p == Provider::Anthropic) == (self.provider == Provider::Anthropic)
-            })
+    fn changed(&mut self, saved: bool, address_changed: bool, previous: Provider) {
+        if address_changed {
+            self.key.clear();
+        }
+        let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+            .iter()
+            .any(|s| self.endpoint.starts_with(s));
+        let auto =
+            saved || (local && self.key.is_empty()) || (!self.key.is_empty() && !address_changed);
+        self.reset(
+            auto && !self.endpoint.trim().is_empty(),
+            address_changed || previous != self.provider,
+        );
     }
 
-    fn reset(&mut self, automatic: bool) {
+    fn saved_key(&self, app: &Workbench) -> bool {
+        app.state.activity.services.iter().any(|s| {
+            Some(s.id) == self.id
+                && s.has_key
+                && s.endpoint == self.endpoint.trim_end_matches('/')
+                && (s.provider == Provider::Anthropic) == (self.provider == Provider::Anthropic)
+        })
+    }
+
+    fn reset(&mut self, automatic: bool, clear: bool) {
         self.pending = None;
         self.error.clear();
-        self.models.clear();
-        self.selected = 0;
+        if clear {
+            self.models.clear();
+            self.query.clear();
+        }
         self.fetch_at = automatic.then(|| Instant::now() + Duration::from_millis(650));
     }
 
@@ -246,6 +309,7 @@ impl Form {
         app.send(
             ui,
             Command::Discover {
+                id: self.id,
                 provider: self.provider,
                 endpoint: self.endpoint.trim().into(),
                 key: self.key.clone(),
@@ -272,79 +336,9 @@ impl Form {
             }
             Err(TryRecvError::Disconnected) => self.error = "获取已中断".into(),
             Ok(Err(e)) => self.error = e.to_string(),
-            Ok(Ok(models)) => {
-                self.selected = self
-                    .models
-                    .get(self.selected)
-                    .and_then(|name| models.iter().position(|m| m == name))
-                    .unwrap_or(usize::MAX);
-                self.models = models;
-                if self.models.len() == 1 {
-                    self.selected = 0;
-                }
-            }
+            Ok(Ok(models)) => self.refresh(models),
         }
         self.pending = None;
-    }
-
-    fn picker(&mut self, ui: &mut Ui<'_>, app: &mut Workbench) {
-        let loading = self.pending.is_some();
-        line(ui, "模型", |ui| {
-            if let Some(model) = &mut self.manual {
-                ui.text_input(model).placeholder("模型 ID").w_fill();
-            } else {
-                let options = self.models.iter().enumerate().collect::<Vec<_>>();
-                ui.combobox(&mut self.selected, &options)
-                    .aria_label("选择模型")
-                    .w_fill()
-                    .placeholder(if loading {
-                        "正在获取…"
-                    } else if options.is_empty() {
-                        "选择模型"
-                    } else {
-                        "搜索模型"
-                    })
-                    .disabled(options.is_empty());
-                if ui
-                    .button("刷新模型")
-                    .icon(IconName::Refresh)
-                    .icon_only()
-                    .outline()
-                    .tooltip("获取模型列表")
-                    .disabled(loading || self.endpoint.trim().is_empty())
-                    .clicked()
-                {
-                    self.fetch(ui, app);
-                }
-            }
-        });
-        self.model_options(ui);
-    }
-
-    fn model_options(&mut self, ui: &mut Ui<'_>) {
-        ui.row().w_fill().items_center().children(|ui| {
-            ui.spacer();
-            if !self.error.is_empty() && self.manual.is_none() {
-                let danger = ui.theme().danger;
-                ui.text(&self.error).text_color(danger).text_sm().truncate();
-            } else if !self.models.is_empty() && self.manual.is_none() {
-                ui.text(format!("{} 个模型", self.models.len()))
-                    .muted()
-                    .text_sm();
-            }
-            let label = if self.manual.is_none() {
-                "手动输入"
-            } else {
-                "从列表选择"
-            };
-            if ui.button(label).small().ghost().clicked() {
-                self.manual = if self.manual.is_none() {
-                    Some(String::new())
-                } else {
-                    None
-                };
-            }
-        });
     }
 }
 

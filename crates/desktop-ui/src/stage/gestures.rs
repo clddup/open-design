@@ -19,13 +19,14 @@ impl Desk {
             include_bytes!("../../../../tests/fixtures/reusable.json"),
         )?;
         host.handle(Command::Import(path))?;
-        host.handle(Command::Configure {
-            options: Default::default(),
-            provider: "responses".into(),
+        host.handle(Command::Configure(application::Configuration {
+            id: None,
+            name: "Studio".into(),
+            provider: application::Provider::Responses,
             endpoint: "http://127.0.0.1:1/v1".into(),
-            models: "design-vision,design-small".into(),
+            models: vec!["design-vision".into(), "design-small".into()],
             key: String::new(),
-        })?;
+        }))?;
         let mut desk = Self {
             app: workbench(host)?,
             context: Context::new(Theme {
@@ -130,7 +131,7 @@ fn selection_follows_the_prompt_and_can_be_dismissed() -> Result<()> {
     let (_, Command::Send(request), _) = requests.try_recv()? else {
         panic!("missing send")
     };
-    assert_eq!(request.model, "design-vision");
+    assert_eq!(request.model.key.id, "design-vision");
     assert_eq!(request.scope.ids, ["primary"]);
     assert_eq!(request.scope.base, 1);
     assert!(request.restrict && request.region.is_none());
@@ -495,5 +496,5 @@ fn composer_swaps_one_action_in_place_and_enter_never_stops() -> Result<()> {
     assert!(requests.try_recv().is_err());
     Ok(())
 }
-
+mod models;
 mod navigation;

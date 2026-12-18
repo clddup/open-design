@@ -15,8 +15,10 @@ mod assets;
 mod package;
 pub use assets::Reference;
 mod share;
-pub use agent::{Activity, Phase, Progress, Request};
-pub use model_gateway::{Effort, ModelOptions, Provider};
+pub use agent::{
+    Activity, Choice, Configuration, ModelKey, Phase, Progress, Request, Service, ServiceId, Tuning,
+};
+pub use model_gateway::{Effort, Model, Provider};
 pub use share::Access;
 mod editing;
 pub use editing::{Action, Selection};
@@ -34,18 +36,15 @@ fn text_layout(m: &graphics::TextMetrics) -> serde_json::Value {
 
 pub enum Command {
     Discover {
+        id: Option<ServiceId>,
         provider: Provider,
         endpoint: String,
         key: String,
-        reply: std::sync::mpsc::Sender<Result<Vec<String>>>,
+        reply: std::sync::mpsc::Sender<Result<Vec<Model>>>,
     },
-    Configure {
-        options: ModelOptions,
-        provider: String,
-        endpoint: String,
-        models: String,
-        key: String,
-    },
+    Configure(Configuration),
+    EnableService(ServiceId, bool),
+    RemoveService(ServiceId),
     Reference(String, Reference),
     Grant {
         design: String,
@@ -238,21 +237,18 @@ impl Host {
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
         match cmd {
             Command::Discover {
+                id,
                 provider,
                 endpoint,
                 key,
                 reply,
             } => {
-                self.jobs.discover(provider, endpoint, key, reply);
+                self.jobs.discover(id, provider, endpoint, key, reply);
                 Ok(())
             }
-            Command::Configure {
-                options,
-                provider,
-                endpoint,
-                models,
-                key,
-            } => self.replace_service(&provider, &endpoint, key, &models, options),
+            Command::Configure(config) => self.jobs.configure(config),
+            Command::EnableService(id, enabled) => self.jobs.enable(id, enabled),
+            Command::RemoveService(id) => self.jobs.remove(id),
             Command::Reference(id, r) => self.reference(&id, r),
             Command::Grant {
                 design,
@@ -284,24 +280,6 @@ impl Host {
             Command::Export(path, format) => self.export(path, format),
             Command::Import(path) => self.import(&path),
         }
-    }
-
-    fn replace_service(
-        &mut self,
-        provider: &str,
-        endpoint: &str,
-        key: String,
-        models: &str,
-        options: ModelOptions,
-    ) -> Result<()> {
-        ensure!(!self.running(), "请等待任务结束再切换服务");
-        let service = self
-            .jobs
-            .connect(provider, endpoint, key)?
-            .with_models(models)?
-            .with_options(options)?;
-        self.jobs.set_gateway(service);
-        Ok(())
     }
 
     fn change(&mut self, s: Selection, a: Action) -> Result<()> {

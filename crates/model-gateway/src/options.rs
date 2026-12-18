@@ -14,7 +14,6 @@ pub struct ModelOptions {
     pub effort: Effort,
     pub window: usize,
     pub max_output: usize,
-    pub compression: bool,
     pub max_turns: usize,
 }
 
@@ -24,7 +23,6 @@ impl Default for ModelOptions {
             effort: Effort::Default,
             window: 131072,
             max_output: 16000,
-            compression: true,
             max_turns: 16,
         }
     }
@@ -37,12 +35,12 @@ impl ModelOptions {
             "调用上限应在 1–64 次之间"
         );
         ensure!(
-            (32768..=1048576).contains(&self.window),
-            "上下文窗口应在 32K–1M 之间"
+            (1024..=16_777_216).contains(&self.window),
+            "上下文窗口超出范围"
         );
         ensure!(
-            (1024..=131072).contains(&self.max_output) && self.max_output + 8192 <= self.window,
-            "请为输入保留至少 8K 上下文，或减小输出上限"
+            (1024..=131072).contains(&self.max_output) && self.max_output < self.window,
+            "上下文不足，请选择更大的模型窗口"
         );
         Ok(())
     }

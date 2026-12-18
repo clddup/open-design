@@ -253,12 +253,15 @@ fn delayed_actions_cannot_target_a_different_session_or_revision() -> Result<()>
 fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> Result<()> {
     let dir = Temp::new();
     let mut host = Host::open(&dir.0)?;
-    let configure = |endpoint: &str| Command::Configure {
-        options: Default::default(),
-        provider: "anthropic".into(),
-        endpoint: endpoint.into(),
-        key: String::new(),
-        models: "local-one, local-two".into(),
+    let configure = |endpoint: &str| {
+        Command::Configure(application::Configuration {
+            id: None,
+            name: String::new(),
+            provider: application::Provider::Anthropic,
+            endpoint: endpoint.into(),
+            key: String::new(),
+            models: vec!["local-one".into(), "local-two".into()],
+        })
     };
     host.handle(configure("http://127.0.0.1:8080/v1/messages"))?;
     for url in [
@@ -269,8 +272,17 @@ fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> 
         assert!(host.handle(configure(url)).is_err());
     }
     let view = host.snapshot()?;
-    assert_eq!(view.activity.service, "http://127.0.0.1:8080");
-    assert_eq!(view.activity.models, ["local-one", "local-two"]);
+    assert_eq!(
+        view.activity.services.last().unwrap().name,
+        "http://127.0.0.1:8080"
+    );
+    assert_eq!(
+        view.activity.services.last().unwrap().models.as_ref(),
+        [
+            application::Model::from("local-one"),
+            application::Model::from("local-two")
+        ]
+    );
     assert!(view.messages.is_empty());
     assert!(
         !fs::read(dir.0.join("workspace.sqlite"))?

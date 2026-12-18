@@ -54,7 +54,7 @@ fn example() -> Result<(tempfile::TempDir, Workbench)> {
 fn running(app: &mut Workbench, id: &str) {
     app.state.activity.current_run = Some("example".into());
     app.state.activity.running.push(id.to_owned());
-    app.state.activity.models = vec!["design-vision".into()];
+    fixture_model(app);
     app.state.activity.progress = Some(Progress {
         compacted: false,
         started: Instant::now() - Duration::from_secs(24),
@@ -115,7 +115,7 @@ fn failure_can_be_edited_without_an_automatic_retry() -> Result<()> {
     store.message(&id, "assistant", "我先安排表单和标题。")?;
     store.message(&id, "failed", "等待模型服务超时")?;
     let mut app = workbench(host)?;
-    app.state.activity.models = vec!["design-vision".into()];
+    fixture_model(&mut app);
     let mut target = Offscreen::new(750., 500., 1.).unwrap();
     let mut context = Context::new(Theme {
         motion: 0.,
@@ -162,4 +162,16 @@ fn thinking_preview_is_live_and_can_expand_without_hiding_the_reply() -> Result<
     assert!(!app.panels.timeline.show_thinking);
     assert_eq!(app.state.activity.partial, "正在调整统计卡片。");
     Ok(())
+}
+
+fn fixture_model(app: &mut Workbench) {
+    app.state.activity.services = vec![application::Service {
+        id: application::ServiceId::new_v4(),
+        name: "Demo".into(),
+        provider: application::Provider::OpenAi,
+        endpoint: "http://localhost".into(),
+        has_key: false,
+        enabled: true,
+        models: vec!["design-vision".into()].into(),
+    }];
 }
