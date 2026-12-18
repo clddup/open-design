@@ -5,7 +5,7 @@
 
 ## 启动
 
-需要 Rust 2024 工具链及系统的 C++ 构建环境（macOS 上使用 Xcode 工具，Windows 上使用 MSVC 与 Windows SDK）。开发使用 Rust 1.94.1。首次构建会下载依赖与 Skia 预编译库。
+需要 Rust 2024 工具链及系统的 C++ 构建环境（macOS 上使用 Xcode 工具，Windows 上使用 MSVC 与 Windows SDK）。开发使用 Rust 1.97.1，项目根目录运行 `mise install`；未启用 shell 集成时使用 `mise exec -- cargo …`。首次构建会下载依赖与 Skia 预编译库。
 
 ```sh
 cargo build --workspace --locked
