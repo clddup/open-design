@@ -22,6 +22,7 @@ pub struct Appearance {
 #[serde(deny_unknown_fields)]
 pub struct Stroke {
     pub color: String,
+    /// Paths use a centered stroke; other objects draw inside their bounds.
     pub width: f32,
 }
 

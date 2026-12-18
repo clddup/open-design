@@ -53,7 +53,7 @@ impl Hit {
             (Some(p), Some(stroke)) => {
                 let mut pen = Paint::default();
                 pen.set_style(skia_safe::paint::Style::Stroke)
-                    .set_stroke_width(2. * stroke.width);
+                    .set_stroke_width(stroke.width);
                 let mut builder = skia_safe::PathBuilder::new();
                 skia_safe::path_utils::fill_path_with_paint(p, &pen, &mut builder, None, None);
                 Some(builder.detach())

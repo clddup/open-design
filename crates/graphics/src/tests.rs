@@ -129,6 +129,52 @@ fn holes_rounding_and_parent_masks_reject_hit_tests() -> Result<()> {
 }
 
 #[test]
+fn path_stroke_matches_declared_width_in_pixels_hit_testing_and_svg() -> Result<()> {
+    let mut line = child(Content::Path {
+        d: "M2 20 H78".into(),
+        combine: vec![],
+    });
+    line.fill = "#00000000".into();
+    line.appearance.stroke = Some(design_core::Stroke {
+        width: 4.,
+        color: "#000000".into(),
+    });
+    let scene = scene(vec![board(), line])?;
+    let mut surface = surfaces::raster_n32_premul((400, 300)).context("test surface")?;
+    let canvas = surface.canvas();
+    scene.paint(canvas, View::default(), Overlay::default(), false, None);
+    let pixels = canvas.peek_pixels().context("pixels")?;
+    let ink: Vec<_> = (110..130)
+        .filter(|&y| pixels.get_color((90, y)) == Color::BLACK)
+        .collect();
+    assert_eq!(ink, [118, 119, 120, 121]);
+    assert_eq!(scene.hit((90., 121.)), Some("object"));
+    assert_eq!(scene.hit((90., 123.)), Some("board"));
+    assert!(String::from_utf8(scene.svg())?.contains(r#"stroke-width="4""#));
+    Ok(())
+}
+
+#[test]
+fn ellipse_stroke_stays_inside_the_hit_shape() -> Result<()> {
+    let mut circle = child(Content::Ellipse);
+    circle.width = 96.;
+    circle.appearance.stroke = Some(design_core::Stroke {
+        width: 8.,
+        color: "#000000".into(),
+    });
+    let scene = scene(vec![board(), circle])?;
+    let mut surface = surfaces::raster_n32_premul((400, 300)).context("test surface")?;
+    let canvas = surface.canvas();
+    scene.paint(canvas, View::default(), Overlay::default(), false, None);
+    let pixels = canvas.peek_pixels().context("pixels")?;
+    // At 45 degrees the bounding box alone would leave outside ink visible.
+    assert_eq!(pixels.get_color((61, 111)), Color::WHITE);
+    assert_eq!(scene.hit((61., 111.)), Some("board"));
+    assert_eq!(pixels.get_color((66, 116)), Color::BLACK);
+    Ok(())
+}
+
+#[test]
 fn nested_rotation_and_affine_move_match_visible_geometry() -> Result<()> {
     let mut group = child(Content::Frame);
     group.appearance.rotation = 90.;

@@ -350,10 +350,14 @@ impl<'b> Painter<'_, 'b> {
                 .set_anti_alias(true)
                 .set_color(paint::color(&stroke.color)?)
                 .set_style(skia_safe::paint::Style::Stroke)
-                .set_stroke_width(stroke.width * 2.);
+                .set_stroke_width(stroke.width);
             if let Some(path) = &mut hit.path {
                 c.draw_path(path.drawing(), &outline);
             } else {
+                if matches!(n.content, Content::Ellipse) && n.radius == 0. {
+                    c.clip_rrect(hit.shape, None, true);
+                }
+                outline.set_stroke_width(stroke.width * 2.);
                 c.draw_rrect(hit.shape, &outline);
             }
         }
