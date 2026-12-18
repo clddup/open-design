@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use application::{Command, Host, Snapshot, Target};
+use application::{Action, Command, Host, Snapshot, Target};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 type Request = (Target, Command, cpui::Waker);
@@ -7,6 +7,7 @@ type Request = (Target, Command, cpui::Waker);
 pub enum Response {
     Configured,
     Sent(String, String),
+    TextSaved(Result<()>),
     State(Box<Snapshot>),
 }
 
@@ -158,6 +159,12 @@ fn dispatch(
         Command::View(..) | Command::PreviewMove(..) | Command::CancelMove
     );
     let ack = match &cmd {
+        Command::Change(_, Action::Text(_) | Action::AddText(_)) => {
+            events
+                .send(Ok(Response::TextSaved(host.dispatch(target, cmd))))
+                .ok()?;
+            return Some(true);
+        }
         Command::Configure(_) => Some(Response::Configured),
         Command::Send(r) | Command::Redirect(_, r) => {
             Some(Response::Sent(r.conversation.clone(), r.text.clone()))

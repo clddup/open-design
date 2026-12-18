@@ -233,8 +233,7 @@ impl Workbench {
         self.canvas.selected.clear();
         self.canvas.cancel();
         self.composer.restrict = false;
-        self.panels.edit_text = None;
-        self.text.clear();
+        self.close_text();
     }
 }
 

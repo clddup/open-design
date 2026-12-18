@@ -80,7 +80,11 @@ struct Workbench {
 
 enum TextTarget {
     Add,
-    Replace(String),
+    Replace {
+        id: String,
+        field: String,
+        original: String,
+    },
 }
 
 #[derive(Default)]
@@ -94,6 +98,7 @@ struct Panels {
     search: String,
     rename: Option<String>,
     edit_text: Option<TextTarget>,
+    saving_text: bool,
     exporting: bool,
     pending_export: Option<(application::Target, Format)>,
     timeline: timeline::Timeline,
@@ -210,6 +215,7 @@ impl Workbench {
                     self.notice.clear();
                 }
                 Ok(bridge::Response::Sent(id, text)) => self.composer.accepted(&id, &text),
+                Ok(bridge::Response::TextSaved(result)) => self.text_saved(result),
                 Ok(bridge::Response::State(state)) => {
                     let switched = state.current.id != self.state.current.id;
                     let preview = state.preview != self.state.preview;

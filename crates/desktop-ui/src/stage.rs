@@ -211,15 +211,8 @@ impl Workbench {
             return;
         }
         self.update_movement(ui);
-        if r.double_clicked()
-            && !panning
-            && self.state.preview.is_none()
-            && let [id] = self.canvas.selected.as_slice()
-            && let Some(value) = self.state.scene.text(id)
-        {
-            self.text = value.to_owned();
-            self.panels.edit_text = Some(TextTarget::Replace(id.clone()));
-            self.panels.show_details();
+        if r.double_clicked() && !panning && self.state.preview.is_none() {
+            self.edit_selected_text();
         }
         if r.focused() && self.state.preview.is_none() {
             self.shortcuts(ui);
