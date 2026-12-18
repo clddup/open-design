@@ -81,6 +81,37 @@ pub struct Scene {
 
 type Children<'a> = BTreeMap<Option<&'a str>, Vec<&'a Node>>;
 
+fn empty_grid(c: &Canvas, view: View, dark: bool) {
+    use skia_safe::{Point, canvas::PointMode, paint::Cap};
+    let Some(bounds) = c.local_clip_bounds() else {
+        return;
+    };
+    let mut paint = Paint::default();
+    paint
+        .set_color(if dark {
+            Color::from_rgb(61, 63, 67)
+        } else {
+            Color::from_rgb(210, 213, 218)
+        })
+        .set_anti_alias(true)
+        .set_stroke_cap(Cap::Round)
+        .set_stroke_width(1.6);
+    let pitch = 20. * view.zoom.log2().rem_euclid(1.).exp2();
+    let mut row = Vec::new();
+    let mut x = view.x.rem_euclid(pitch);
+    while x < bounds.right() {
+        row.push(Point::new(x, 0.));
+        x += pitch;
+    }
+    c.save();
+    c.translate((0., view.y.rem_euclid(pitch)));
+    for _ in 0..(bounds.bottom() / pitch).ceil() as u32 {
+        c.draw_points(PointMode::Points, &row, &paint);
+        c.translate((0., pitch));
+    }
+    c.restore();
+}
+
 impl Scene {
     pub fn new(doc: &Document) -> Result<Self> {
         Self::with_assets(doc, |_| anyhow::bail!("missing asset resolver"))
@@ -140,6 +171,9 @@ impl Scene {
         } else {
             Color::from_rgb(241, 242, 244)
         });
+        if self.empty() {
+            empty_grid(c, view, dark);
+        }
         c.save();
         c.translate((view.x, view.y));
         c.scale((view.zoom, view.zoom));
@@ -153,7 +187,11 @@ impl Scene {
             .set_style(skia_safe::paint::Style::Stroke)
             .set_stroke_width(1.5 / view.zoom);
         if let Some([(x, y), (u, v)]) = marquee {
-            c.draw_rect(Rect::new(x.min(u), y.min(v), x.max(u), y.max(v)), &p);
+            let region = Rect::new(x.min(u), y.min(v), x.max(u), y.max(v));
+            let mut tint = Paint::default();
+            tint.set_color(Color::from_argb(26, 36, 120, 255));
+            c.draw_rect(region, &tint);
+            c.draw_rect(region, &p);
         }
         if !selected.is_empty() {
             c.translate(delta);
