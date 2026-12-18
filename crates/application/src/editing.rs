@@ -10,6 +10,7 @@ pub struct Selection {
 pub enum Action {
     Artboard,
     AddText(String),
+    Image(String),
     Move(f32, f32),
     Scale(f32),
     Align,
@@ -42,6 +43,24 @@ impl Action {
             Self::Artboard => {
                 nodes = vec![artboard(doc)];
                 "新建画板"
+            }
+            Self::Image(asset) => {
+                ensure!(nodes.len() <= 1, "请选择单个目标");
+                if !nodes
+                    .first()
+                    .is_some_and(|n| matches!(n.content, Content::Image { .. }))
+                {
+                    let mut node = heading(doc, nodes.first(), String::new())?;
+                    node.name = "图片".into();
+                    node.width = node.width.min(360.);
+                    node.height = 240.;
+                    nodes = vec![node];
+                }
+                nodes[0].content = Content::Image {
+                    asset,
+                    fit: design_core::Fit::Cover,
+                };
+                "放置图片"
             }
             Self::AddText(text) => {
                 nodes = vec![heading(doc, nodes.first(), text)?];
@@ -159,6 +178,7 @@ fn artboard(doc: &Document) -> Node {
         z: 0,
         radius: 0.,
         fill: "#ffffff".into(),
+        appearance: Default::default(),
         content: Content::Artboard,
     }
 }
@@ -186,6 +206,7 @@ fn heading(doc: &Document, node: Option<&Node>, text: String) -> Result<Node> {
         z: 100,
         radius: 0.,
         fill: "#18181b".into(),
+        appearance: Default::default(),
         content: Content::Text {
             text,
             size: 36.,

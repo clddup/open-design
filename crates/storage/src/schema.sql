@@ -20,5 +20,9 @@ CREATE TABLE IF NOT EXISTS edits(
     design TEXT NOT NULL REFERENCES designs(id), revision INTEGER NOT NULL, body TEXT NOT NULL,
     task TEXT NOT NULL, PRIMARY KEY(design,revision)
 );
+CREATE TABLE IF NOT EXISTS attachments(
+    conversation TEXT NOT NULL REFERENCES conversations(id), digest TEXT NOT NULL,
+    name TEXT NOT NULL, image INTEGER NOT NULL, PRIMARY KEY(conversation,digest)
+);
 PRAGMA user_version=1;
 COMMIT;

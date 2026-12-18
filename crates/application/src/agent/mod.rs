@@ -21,7 +21,7 @@ pub struct Request {
 
 struct Observation {
     context: Value,
-    png: Option<String>,
+    images: Vec<String>,
 }
 enum Step {
     Start,
@@ -268,15 +268,15 @@ impl Run {
             .map(|n| json!([n.id, n.name, n.width, n.height]))
             .collect();
         let nodes: Vec<_> = e.doc.nodes().values().take(120).collect();
-        let context = json!({"conversation":history,"revision":self.base,"artboards":summary,
+        let mut images = Vec::new();
+        if !e.scene.empty() {
+            images.push(STANDARD.encode(e.scene.png(1440)?));
+        }
+        let refs = assets::references(store, &self.conversation.id, &mut images)?;
+        let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"only_edit_selection":self.restrict,"nodes":nodes,
             "total_nodes":e.doc.nodes().len(),"last_tool_result":result});
-        let png = if e.scene.empty() {
-            None
-        } else {
-            Some(STANDARD.encode(e.scene.png(1440)?))
-        };
-        Ok(Observation { context, png })
+        Ok(Observation { context, images })
     }
 
     fn perform(&self, e: &mut Editor, store: &mut Store, step: Step, task: &str) -> Result<Value> {
@@ -298,6 +298,7 @@ impl Run {
                     !label.trim().is_empty() && label.len() <= 512,
                     "invalid edit label"
                 );
+                assets::authorize(&e.doc, store, &self.conversation.id, &changes)?;
                 if self.restrict {
                     check_scope(&e.doc, &self.selected, &changes)?;
                 }

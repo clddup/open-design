@@ -1,5 +1,7 @@
 //! The document owns geometry and paint order. No UI or renderer handles live here.
+mod appearance;
 use anyhow::{Result, ensure};
+pub use appearance::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +13,11 @@ pub enum Content {
     Frame,
     Rectangle,
     Ellipse,
+    Image {
+        asset: String,
+        #[serde(default)]
+        fit: Fit,
+    },
     Text {
         text: String,
         size: f32,
@@ -43,6 +50,8 @@ pub struct Node {
     #[serde(default)]
     pub radius: f32,
     pub content: Content,
+    #[serde(default)]
+    pub appearance: Appearance,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -85,19 +94,18 @@ impl Node {
             "{}: invalid bounds",
             self.id
         );
-        ensure!(
-            matches!(self.fill.len(), 7 | 9)
-                && self.fill.starts_with('#')
-                && self.fill[1..].bytes().all(|c| c.is_ascii_hexdigit()),
-            "{}: invalid fill",
-            self.id
-        );
+        ensure!(valid_color(&self.fill), "{}: invalid fill", self.id);
+        self.appearance.validate()?;
         ensure!(
             matches!(self.content, Content::Artboard) == self.parent.is_none(),
             "{}: only artboards may be roots",
             self.id
         );
         match &self.content {
+            Content::Image { asset, .. } => ensure!(
+                asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit()),
+                "invalid asset id"
+            ),
             Content::Text { text, size, .. } => ensure!(
                 (1.0..=2048.).contains(size) && text.len() <= 16384,
                 "{}: invalid text",
@@ -266,6 +274,7 @@ mod tests {
             fill: "#000000".into(),
             radius: 0.,
             parent: None,
+            appearance: Default::default(),
             content: Content::Artboard,
         }
     }

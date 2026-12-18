@@ -1,4 +1,6 @@
-//! Synchronous local storage. Only the host worker opens this connection.
+mod assets;
+pub use assets::Attachment;
+// Synchronous local storage. Only the host worker opens this connection.
 use anyhow::{Context, Result, ensure};
 use design_core::{Document, Edit};
 use rusqlite::{Connection, OptionalExtension, params};

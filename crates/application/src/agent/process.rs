@@ -88,7 +88,7 @@ impl Process {
             model: &self.model,
             instructions,
             context: &obs.context,
-            preview: obs.png.as_deref(),
+            images: &obs.images,
         };
         let answer = self
             .gateway

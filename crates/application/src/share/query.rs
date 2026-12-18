@@ -63,8 +63,8 @@ impl Scope {
             Read::Nodes(a) => page(&doc, &a, |n| Some(json!(n)))?,
             Read::Styles(a) => page(&doc, &a, |n| Some(style(n)))?,
             Read::Components(a) => page(&doc, &a, |_| None)?,
-            Read::Asset(a) => return vector(&doc, &a.id),
-            Read::Preview(_) => return preview(&doc),
+            Read::Asset(a) => return asset(store, &doc, &a.id),
+            Read::Preview(_) => return preview(store, &doc),
             Read::Changes(a) => {
                 ensure!(a.since <= revision, "invalid range");
                 let old = self.snapshot(store, a.since, None)?;
@@ -106,7 +106,7 @@ fn page(doc: &Document, a: &Page, project: impl Fn(&Node) -> Option<Value>) -> R
 }
 
 fn style(n: &Node) -> Value {
-    let mut value = json!({"id":n.id,"fill":n.fill,"radius":n.radius});
+    let mut value = json!({"id":n.id,"fill":n.fill,"radius":n.radius,"appearance":n.appearance});
     if let Content::Text { size, bold, .. } = n.content {
         value["text"] = json!({"size":size,"bold":bold});
     }
@@ -135,7 +135,21 @@ fn text(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
 }
 
-fn vector(doc: &Document, id: &str) -> Result<Value> {
+fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
+    for n in doc.nodes().values() {
+        if let Content::Image { asset, .. } = &n.content
+            && asset == id
+        {
+            let bytes = store.asset(asset)?;
+            ensure!(
+                bytes.len() < 8 * 1024 * 1024,
+                "asset exceeds transport limit"
+            );
+            return Ok(
+                json!({"content":[{"type":"image","mimeType":"image/png","data":STANDARD.encode(bytes)}]}),
+            );
+        }
+    }
     let n = doc.nodes().get(id).context("asset unavailable")?;
     ensure!(
         matches!(n.content, Content::Path { .. }),
@@ -163,8 +177,8 @@ fn vector(doc: &Document, id: &str) -> Result<Value> {
     ))
 }
 
-fn preview(doc: &Document) -> Result<Value> {
+fn preview(store: &Store, doc: &Document) -> Result<Value> {
     ensure!(!doc.nodes().is_empty(), "empty design");
-    let data = STANDARD.encode(Scene::new(doc)?.png(1920)?);
+    let data = STANDARD.encode(Scene::with_assets(doc, |id| store.asset(id))?.png(1920)?);
     Ok(json!({"content":[{"type":"image","mimeType":"image/png","data":data}]}))
 }

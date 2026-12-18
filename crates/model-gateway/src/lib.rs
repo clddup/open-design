@@ -25,7 +25,7 @@ pub struct Prompt<'a> {
     pub model: &'a str,
     pub instructions: &'a str,
     pub context: &'a Value,
-    pub preview: Option<&'a str>,
+    pub images: &'a [String],
 }
 
 impl Gateway {
@@ -101,7 +101,7 @@ impl Gateway {
                 if !self.key.is_empty() {
                     request = request.bearer_auth(&self.key);
                 }
-                if let Some(png) = prompt.preview {
+                for png in prompt.images {
                     content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}));
                 }
                 json!({"model":prompt.model,"stream":true,"parallel_tool_calls":false,
@@ -112,7 +112,7 @@ impl Gateway {
                 request = request
                     .header("x-api-key", &self.key)
                     .header("anthropic-version", "2023-06-01");
-                if let Some(png) = prompt.preview {
+                for png in prompt.images {
                     content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}));
                 }
                 json!({"model":prompt.model,"stream":true,"max_tokens":16000,

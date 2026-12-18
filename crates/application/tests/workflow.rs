@@ -95,3 +95,41 @@ fn stale_storage_commit_never_publishes_candidate() -> Result<()> {
     assert_eq!(loser.snapshot()?.revision, 1);
     Ok(())
 }
+
+#[test]
+fn references_do_not_grant_assets_to_other_designs_or_leak_into_export() -> Result<()> {
+    use application::Reference;
+    let dir = Temp::new();
+    let mut h = Host::open(&dir.0)?;
+    change(&mut h, Action::Artboard)?;
+    let s = h.snapshot()?;
+    let png = s.scene.png(128)?;
+    let attach = || Command::Reference(s.current.id.clone(), Reference::Clipboard(png.clone()));
+    h.handle(attach())?;
+    h.handle(attach())?;
+    let first = h.snapshot()?;
+    assert_eq!(first.attachments.len(), 1);
+    let digest = first.attachments[0].digest.clone();
+    let export = |h: &mut Host, stem: &str| -> Result<serde_json::Value> {
+        let path = dir.0.join(stem);
+        h.handle(Command::Export(path.clone(), Format::Design))?;
+        Ok(serde_json::from_slice(&fs::read(
+            path.with_extension("opendesign"),
+        )?)?)
+    };
+    assert_eq!(export(&mut h, "empty")?["assets"], serde_json::json!({}));
+    change(&mut h, Action::Image(digest.clone()))?;
+    h.handle(Command::Reference(
+        s.current.id.clone(),
+        Reference::Remove(digest.clone()),
+    ))?;
+    assert!(export(&mut h, "placed")?["assets"][&digest].is_string());
+    h.handle(Command::New { reuse: false })?;
+    change(&mut h, Action::Artboard)?;
+    assert!(change(&mut h, Action::Image(digest)).is_err());
+    h.handle(Command::Switch(s.current.id))?;
+    let before = h.snapshot()?.scene.png(960)?;
+    drop(h);
+    assert_eq!(Host::open(&dir.0)?.snapshot()?.scene.png(960)?, before);
+    Ok(())
+}

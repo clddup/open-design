@@ -1,6 +1,7 @@
 mod bridge;
 mod composer;
 mod panels;
+mod references;
 mod share;
 mod stage;
 use anyhow::Result;
@@ -67,6 +68,7 @@ impl Panels {
 impl App for Workbench {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.drain();
+        self.files(ui);
         self.header(ui);
         ui.separator();
         let (w, _) = ui.window_size();

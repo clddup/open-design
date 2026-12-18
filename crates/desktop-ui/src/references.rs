@@ -1,0 +1,107 @@
+use super::*;
+use application::Reference;
+use cpui::{FileDialog, FileDialogOutcome};
+
+impl Workbench {
+    pub(super) fn files(&mut self, ui: &mut Ui<'_>) {
+        let session = self.state.current.id.clone();
+        for path in ui.dropped_files().iter().take(6) {
+            self.send(
+                ui,
+                Command::Reference(session.clone(), Reference::File(path.clone())),
+            );
+        }
+        match ui.file_dialog_outcome("attach") {
+            Some(FileDialogOutcome::Chosen(paths)) => {
+                for path in paths.iter().take(6) {
+                    self.send(
+                        ui,
+                        Command::Reference(session.clone(), Reference::File(path.clone())),
+                    );
+                }
+            }
+            Some(FileDialogOutcome::Unavailable) => self.notice = "文件对话框不可用".into(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn references(&mut self, ui: &mut Ui<'_>) {
+        let session = self.state.current.id.clone();
+        let running = self.state.activity.running.contains(&session);
+        ui.row().gap(4).w_fill().items_center().children(|ui| {
+            if ui
+                .button("＋ 参考资料")
+                .small()
+                .outline()
+                .disabled(running)
+                .clicked()
+            {
+                ui.show_file_dialog(
+                    "attach",
+                    FileDialog::open_files()
+                        .filter("图片和需求文档", &["png", "jpg", "jpeg", "md", "txt"]),
+                );
+            }
+            if ui
+                .button("粘贴图片")
+                .small()
+                .ghost()
+                .disabled(running)
+                .clicked()
+            {
+                if let Some(image) = ui.clipboard_image() {
+                    self.send(
+                        ui,
+                        Command::Reference(
+                            session.clone(),
+                            Reference::Clipboard(image.png().to_vec()),
+                        ),
+                    );
+                } else {
+                    self.notice = "剪贴板没有可用图片".into();
+                }
+            }
+        });
+        if self.state.attachments.is_empty() {
+            return;
+        }
+        ui.text("下列资料随会话发送给模型，移除后停止引用")
+            .muted()
+            .text_sm();
+        ui.scroll()
+            .w_fill()
+            .h((self.state.attachments.len() as f32 * 34.).min(102.))
+            .children(|ui| {
+                for a in self.state.attachments.clone() {
+                    ui.key(&a.digest, |ui| {
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text(&a.name).text_sm().truncate();
+                            ui.spacer();
+                            if a.image
+                                && !self.state.scene.empty()
+                                && ui.button("放置 / 替换").small().ghost().clicked()
+                            {
+                                self.change(ui, Action::Image(a.digest.clone()));
+                            }
+                            if ui
+                                .button("×")
+                                .small()
+                                .ghost()
+                                .disabled(running)
+                                .tooltip("移除引用")
+                                .clicked()
+                            {
+                                self.send(
+                                    ui,
+                                    Command::Reference(
+                                        session.clone(),
+                                        Reference::Remove(a.digest.clone()),
+                                    ),
+                                );
+                            }
+                        });
+                    });
+                }
+            });
+    }
+}

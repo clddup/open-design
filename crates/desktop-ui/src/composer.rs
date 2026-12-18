@@ -11,6 +11,7 @@ pub(super) struct Composer {
 
 impl Workbench {
     pub(super) fn compose(&mut self, ui: &mut Ui<'_>) {
+        self.references(ui);
         let session = self.state.current.id.clone();
         let activity = &self.state.activity;
         let running = activity.running.contains(&session);

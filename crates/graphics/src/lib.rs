@@ -1,9 +1,11 @@
+mod paint;
 use anyhow::{Context, Result, ensure};
 use design_core::{Content, Document, Node};
+pub use paint::normalize;
 use skia_safe::textlayout::{FontCollection, ParagraphBuilder, ParagraphStyle, TextStyle};
 use skia_safe::{
     Canvas, Color, Contains, EncodedImageFormat, FontMgr, FontStyle, Paint, Path, Picture,
-    PictureRecorder, Rect, paint, surfaces, svg,
+    PictureRecorder, Rect, surfaces, svg,
 };
 use std::collections::BTreeMap;
 
@@ -64,8 +66,21 @@ type Children<'a> = BTreeMap<Option<&'a str>, Vec<&'a Node>>;
 
 impl Scene {
     pub fn new(doc: &Document) -> Result<Self> {
+        Self::with_assets(doc, |_| anyhow::bail!("missing asset resolver"))
+    }
+
+    pub fn with_assets(
+        doc: &Document,
+        mut load: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        let mut images = BTreeMap::new();
         let mut children = Children::new();
         for node in doc.nodes().values() {
+            if let Content::Image { asset, .. } = &node.content
+                && !images.contains_key(asset)
+            {
+                images.insert(asset.clone(), paint::decode(&load(asset)?)?);
+            }
             children
                 .entry(node.parent.as_deref())
                 .or_default()
@@ -90,6 +105,7 @@ impl Scene {
             canvas,
             fonts,
             children,
+            images,
             hits: &mut hits,
         };
         painter.branch(None, bounds, (0., 0.))?;
@@ -159,7 +175,7 @@ impl Scene {
         c.draw_picture(&self.picture, None, None);
         let mut p = Paint::default();
         p.set_color(Color::from_rgb(36, 120, 255))
-            .set_style(paint::Style::Stroke)
+            .set_style(skia_safe::paint::Style::Stroke)
             .set_stroke_width(1.5 / view.zoom);
         if let Some([(x, y), (u, v)]) = marquee {
             c.draw_rect(Rect::new(x.min(u), y.min(v), x.max(u), y.max(v)), &p);
@@ -216,6 +232,7 @@ impl Scene {
 
 struct Painter<'a, 'b> {
     canvas: &'a Canvas,
+    images: BTreeMap<String, skia_safe::Image>,
     fonts: FontCollection,
     children: Children<'b>,
     hits: &'a mut Vec<(String, Rect)>,
@@ -229,50 +246,67 @@ impl<'b> Painter<'_, 'b> {
                 continue;
             }
             self.hits.push((n.id.clone(), world));
-            self.canvas.save();
+            let count = self.canvas.save();
             self.canvas.translate((n.x, n.y));
+            paint::layer(self.canvas, &n.appearance)?;
             self.draw(n)?;
             self.branch(Some(&n.id), world, (x + n.x, y + n.y))?;
-            self.canvas.restore();
+            self.canvas.restore_to_count(count);
         }
         Ok(())
     }
 
     fn draw(&self, n: &Node) -> Result<()> {
         let c = self.canvas;
-        let fill = u32::from_str_radix(&n.fill[1..], 16)?;
-        let color = Color::from(if n.fill.len() == 7 {
-            fill | 0xff000000
-        } else {
-            fill.rotate_right(8)
-        });
         let rect = Rect::from_wh(n.width, n.height);
-        let mut p = Paint::default();
-        p.set_color(color).set_anti_alias(true);
+        let p = paint::fill(n)?;
         c.clip_rect(rect, None, false);
+        let r = skia_safe::RRect::new_rect_xy(rect, n.radius, n.radius);
         match &n.content {
+            Content::Image { asset, fit } => {
+                c.clip_rrect(r, None, true);
+                paint::image_rect(c, &self.images[asset], rect, *fit);
+            }
             Content::Ellipse => {
                 c.draw_oval(rect, &p);
             }
-            Content::Text { text, size, bold } => self.text(text, *size, *bold, n.width, color),
+            Content::Text { text, size, bold } => self.text(text, *size, *bold, n.width, &p),
             Content::Path { d } => {
                 c.draw_path(&parse_path(d)?, &p);
             }
             _ => {
-                let r = skia_safe::RRect::new_rect_xy(rect, n.radius, n.radius);
                 c.draw_rrect(r, &p);
                 if n.radius > 0. {
                     c.clip_rrect(r, None, true);
                 }
             }
         }
+        if let Some(stroke) = &n.appearance.stroke {
+            let mut outline = Paint::default();
+            outline
+                .set_anti_alias(true)
+                .set_color(paint::color(&stroke.color)?)
+                .set_style(skia_safe::paint::Style::Stroke)
+                .set_stroke_width(stroke.width * 2.);
+            match &n.content {
+                Content::Path { d } => {
+                    c.draw_path(&parse_path(d)?, &outline);
+                }
+                Content::Ellipse => {
+                    c.draw_oval(rect, &outline);
+                }
+                _ => {
+                    c.draw_rrect(r, &outline);
+                }
+            }
+        }
         Ok(())
     }
 
-    fn text(&self, text: &str, size: f32, bold: bool, width: f32, color: Color) {
+    fn text(&self, text: &str, size: f32, bold: bool, width: f32, paint: &Paint) {
         let mut style = TextStyle::new();
         style
-            .set_color(color)
+            .set_foreground_paint(paint)
             .set_font_size(size)
             .set_font_families(&[
                 "Helvetica Neue",

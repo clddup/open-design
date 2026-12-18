@@ -11,6 +11,8 @@ use storage::{Conversation, Message, Store};
 use uuid::Uuid;
 
 mod agent;
+mod assets;
+pub use assets::Reference;
 mod share;
 pub use agent::{Activity, Request};
 pub use share::Access;
@@ -18,6 +20,7 @@ mod editing;
 pub use editing::{Action, Selection};
 
 pub enum Command {
+    Reference(String, Reference),
     Grant {
         design: String,
         client: String,
@@ -48,6 +51,7 @@ pub enum Format {
 }
 
 pub struct Snapshot {
+    pub attachments: Vec<storage::Attachment>,
     pub grants: Vec<Access>,
     pub activity: Activity,
     pub conversations: Vec<Conversation>,
@@ -130,6 +134,7 @@ impl Host {
             .context("会话不存在")?
             .clone();
         Ok(Snapshot {
+            attachments: self.store.attachments(&current.id)?,
             grants: self.grants(),
             activity: self.jobs.activity(&self.current.id),
             messages: self.store.messages(&current.id)?,
@@ -148,6 +153,7 @@ impl Host {
 
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::Reference(id, r) => self.reference(&id, r),
             Command::Grant {
                 design,
                 client,
@@ -168,6 +174,7 @@ impl Host {
                 let doc = &self.editor().doc;
                 ensure!(doc.revision() == s.base, "设计版本已经变化，请重新选择");
                 let (edit, label) = a.build(doc, s.ids)?;
+                assets::authorize(doc, &self.store, &self.current.id, &edit)?;
                 self.edit(s.base, edit, label)
             }
             Command::Undo => self.history(true),
@@ -175,7 +182,10 @@ impl Host {
             Command::Preview(revision) => {
                 self.preview = if let Some(r) = revision {
                     let doc = self.store.load(&self.current.design, r)?;
-                    Some((r, Arc::new(Scene::new(&doc)?)))
+                    Some((
+                        r,
+                        Arc::new(Scene::with_assets(&doc, |id| self.store.asset(id))?),
+                    ))
                 } else {
                     None
                 };
@@ -213,12 +223,7 @@ impl Host {
         let (extension, bytes) = match format {
             Format::Png => ("png", e.scene.png(8192)?),
             Format::Svg => ("svg", e.scene.svg()),
-            Format::Design => (
-                "opendesign",
-                serde_json::to_vec(&serde_json::json!({
-                    "format":"opendesign","version":1,"nodes":e.doc.nodes()
-                }))?,
-            ),
+            Format::Design => ("opendesign", assets::package(&e.doc, &self.store)?),
         };
         use std::io::Write;
         let mut out = std::fs::File::create_new(path.with_extension(extension))?;
@@ -307,7 +312,7 @@ impl Editor {
 
     fn load(store: &Store, id: &str) -> Result<Self> {
         let doc = store.load(id, store.revision(id)?)?;
-        let scene = Arc::new(Scene::new(&doc)?);
+        let scene = Arc::new(Scene::with_assets(&doc, |id| store.asset(id))?);
         Ok(Self {
             doc,
             scene,
@@ -333,7 +338,7 @@ impl Editor {
             }
         }
         let (inverse, scene) = self.doc.commit(base, edit, |doc| {
-            let scene = Scene::new(doc)?;
+            let scene = Scene::with_assets(doc, |id| store.asset(id))?;
             store.append(session, base, edit, label, task)?;
             Ok(scene)
         })?;
