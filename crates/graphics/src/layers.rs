@@ -10,6 +10,7 @@ pub(super) struct Layer {
     bounds: Rect,
     picture: Picture,
     cacheable: bool,
+    damage: Option<(std::sync::Weak<Layer>, Rect)>,
     hits: Vec<Arc<Hit>>,
     overflow: Vec<String>,
 }
@@ -49,7 +50,10 @@ impl Scene {
             if let Some(layer) = cached.get(&n.id).filter(|l| l.key == key) {
                 layers.push(Arc::clone(layer));
             } else {
-                let layer = resources.record(doc, n, key, &mut load)?;
+                let mut layer = resources.record(doc, n, key, &mut load)?;
+                if let Some(old) = cached.get(&n.id) {
+                    layer.damage = layer.damage_after(old, doc);
+                }
                 layers.push(Arc::new(layer));
             }
         }
@@ -152,6 +156,7 @@ impl Resources {
             .context("record board")?;
         Ok(Layer {
             id: root.id.clone(),
+            damage: None,
             cacheable: matches!(root.content, Content::Artboard)
                 && root.fill.len() == 7
                 && root.radius == 0.

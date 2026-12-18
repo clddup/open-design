@@ -138,3 +138,28 @@ fn stack_distributes_remaining_space_after_limits_and_ignores_absolute_layers() 
     assert_eq!(doc.resolved("overlay").unwrap().x, 5.);
     Ok(())
 }
+
+#[test]
+fn board_change_hints_include_indirect_layout_and_style_dependents() -> Result<()> {
+    let mut doc = example()?;
+    let screen = |d: &Document| d.boards().find(|(root, _)| root.id == "screen").unwrap().1;
+    let original = screen(&doc);
+    let unrelated = screen(&example()?);
+    let mut ink = doc.nodes()["ink"].clone();
+    ink.fill = "#ffeedd".into();
+    doc.apply(1, &change(ink))?;
+    let changed = doc.board_changes("screen", &original).unwrap();
+    assert_eq!(changed.len(), 2);
+    assert!(changed.contains("primary/label"));
+    assert!(changed.contains("secondary/label"));
+    assert!(doc.board_changes("screen", &unrelated).is_none());
+    let intermediate = screen(&doc);
+    let mut master = doc.nodes()["button"].clone();
+    master.layout.stack.as_mut().unwrap().gap = 18.;
+    doc.apply(2, &change(master))?;
+    assert!(doc.board_changes("screen", &original).is_none());
+    let shifted = doc.board_changes("screen", &intermediate).unwrap();
+    assert!(shifted.contains("secondary/label"));
+    assert!(shifted.contains("primary/label"));
+    Ok(())
+}

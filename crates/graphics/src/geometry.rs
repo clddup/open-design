@@ -37,6 +37,7 @@ pub(super) struct Hit {
     pub text: Option<String>,
     pub parent: Option<Arc<Hit>>,
     pub bounds: Rect,
+    pub filtered: bool,
     inverse: Matrix,
     pub shape: RRect,
     pub mask: Option<SharedPath>,
@@ -72,6 +73,9 @@ impl Hit {
                 Content::Text { text, .. } => Some(text.clone()),
                 _ => None,
             },
+            filtered: n.appearance.blur > 0.
+                || n.appearance.shadow.is_some()
+                || parent.as_ref().is_some_and(|p| p.filtered),
             parent,
             bounds,
             inverse: world.invert().context("non-invertible world transform")?,

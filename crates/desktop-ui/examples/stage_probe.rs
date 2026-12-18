@@ -7,6 +7,8 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const WARMUP: usize = 30;
+// Let the compositor retire the final measured drawables before stopping submission.
+const DRAIN: usize = 3;
 
 fn board() -> Node {
     Node {
@@ -125,6 +127,7 @@ struct Probe {
     edits: Option<mpsc::Receiver<Result<Arc<Scene>>>>,
     applied: usize,
     samples: usize,
+    drained: usize,
     gpu_peak: usize,
     #[cfg(target_os = "macos")]
     output: Option<mpsc::Receiver<(usize, f64)>>,
@@ -185,6 +188,10 @@ impl Probe {
     }
 
     fn record_interval(&mut self, start: Instant, submit: f64) {
+        if self.intervals.len() == self.samples {
+            self.drained += 1;
+            return;
+        }
         if let Some(previous) = self.previous.replace(start) {
             if self.warmup < WARMUP {
                 self.warmup += 1;
@@ -206,7 +213,8 @@ fn percentile(samples: &mut [f64], p: usize) -> f64 {
 impl Probe {
     fn awaiting_display(&mut self) -> bool {
         if let Some(rx) = &self.output {
-            self.presented.extend(rx.try_iter());
+            self.presented
+                .extend(rx.try_iter().filter(|(i, _)| *i <= self.samples + WARMUP));
         }
         let complete = self.presented.len() == self.samples + WARMUP + 1;
         if !complete
@@ -216,6 +224,14 @@ impl Probe {
         {
             return true;
         }
+        println!(
+            "callbacks_missing={} skipped={}",
+            self.samples + WARMUP + 1 - self.presented.len(),
+            self.presented
+                .iter()
+                .filter(|(i, t)| *i >= WARMUP && *t == 0.)
+                .count()
+        );
         self.presented.sort_by_key(|(i, _)| *i);
         let times: Vec<_> = self
             .presented
@@ -243,7 +259,7 @@ impl Probe {
 
 impl App for Probe {
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        if self.intervals.len() == self.samples {
+        if self.drained == DRAIN {
             #[cfg(target_os = "macos")]
             if self.awaiting_display() {
                 ui.request_repaint_after(Duration::from_millis(8));
@@ -283,8 +299,9 @@ impl Probe {
         );
         if let Some(cache) = &self.cache {
             println!(
-                "reused={} texture_pixels={}",
+                "reused={} patched={} texture_pixels={}",
                 cache.reuses(),
+                cache.patches(),
                 cache.texture_pixels()
             );
         }
@@ -301,6 +318,7 @@ fn main() -> Result<()> {
     let long = std::env::args().any(|arg| arg == "--long");
     let live = std::env::args().any(|arg| arg == "--live-edits");
     let probe = Probe {
+        drained: 0,
         samples: if long { 3000 } else { 300 },
         edits: live.then(|| edit_stream(doc, scene.clone())),
         applied: 0,

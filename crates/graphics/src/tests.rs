@@ -275,7 +275,7 @@ fn overlapping_artboards_can_be_compared_without_color_bleed() -> Result<()> {
     Ok(())
 }
 
-fn dense(background: &str) -> Result<Scene> {
+fn dense_nodes(background: &str) -> Vec<Node> {
     let mut nodes = vec![Node {
         fill: background.into(),
         ..board()
@@ -288,13 +288,13 @@ fn dense(background: &str) -> Result<Scene> {
         y: (i / 32) as f32 * 8.,
         ..child(Content::Rectangle)
     }));
-    scene(nodes)
+    nodes
 }
 
 #[test]
 fn viewport_cache_respects_identity_scale_and_memory_limit() -> Result<()> {
-    let red = dense("#ff0000")?;
-    let blue = dense("#0000ff")?;
+    let red = scene(dense_nodes("#ff0000"))?;
+    let blue = scene(dense_nodes("#0000ff"))?;
     let mut cache = MotionCache::default();
     let mut surface = surfaces::raster_n32_premul((800, 600)).context("cache surface")?;
     let c = surface.canvas();
@@ -329,5 +329,61 @@ fn viewport_cache_respects_identity_scale_and_memory_limit() -> Result<()> {
         Some(&mut cache),
     );
     assert_eq!(cache.texture_pixels(), 0);
+    Ok(())
+}
+
+fn compare_cached_scene(scene: &Scene, cache: &mut MotionCache) -> Result<()> {
+    let mut surface = surfaces::raster_n32_premul((400, 300)).context("comparison surface")?;
+    let c = surface.canvas();
+    scene.paint(c, View::default(), Overlay::default(), false, Some(cache));
+    let actual = c
+        .peek_pixels()
+        .context("pixels")?
+        .bytes()
+        .context("bytes")?
+        .to_vec();
+    scene.paint(c, View::default(), Overlay::default(), false, None);
+    let expected = c.peek_pixels().context("pixels")?;
+    ensure!(
+        expected.bytes() == Some(&actual),
+        "cached result differs from full replay"
+    );
+    Ok(())
+}
+
+#[test]
+fn patches_cover_old_and_new_bounds_and_dependent_styles() -> Result<()> {
+    let mut doc = Document::default();
+    let mut nodes = dense_nodes("#ffffff");
+    nodes[2].styles.color_from = Some("cell0".into());
+    let edit = |put| Edit {
+        put,
+        remove: vec![],
+    };
+    doc.apply(0, &edit(nodes))?;
+    let mut cache = MotionCache::default();
+    let mut stage = Scene::new(&doc)?;
+    compare_cached_scene(&stage, &mut cache)?;
+    let mut cell = doc.nodes()["cell0"].clone();
+    cell.fill = "#884422".into();
+    cell.y = 224.;
+    doc.apply(1, &edit(vec![cell.clone()]))?;
+    stage = stage.updated(&doc, |_| anyhow::bail!("no assets"))?;
+    compare_cached_scene(&stage, &mut cache)?;
+    assert_eq!(cache.patches(), 1);
+    cell.x = 114.;
+    doc.apply(2, &edit(vec![cell.clone()]))?;
+    stage = stage.updated(&doc, |_| anyhow::bail!("no assets"))?;
+    // A dropped intermediate scene must never patch an older cached texture.
+    cell.x = 218.;
+    doc.apply(3, &edit(vec![cell.clone()]))?;
+    stage = stage.updated(&doc, |_| anyhow::bail!("no assets"))?;
+    compare_cached_scene(&stage, &mut cache)?;
+    assert_eq!(cache.patches(), 1);
+    cell.appearance.blur = 2.;
+    doc.apply(4, &edit(vec![cell]))?;
+    stage = stage.updated(&doc, |_| anyhow::bail!("no assets"))?;
+    compare_cached_scene(&stage, &mut cache)?;
+    assert_eq!(cache.patches(), 1);
     Ok(())
 }

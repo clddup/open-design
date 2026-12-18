@@ -15,10 +15,29 @@ struct Board {
     // None = source node, Some = computed geometry, resolved property or virtual instance child.
     values: BTreeMap<String, Option<Box<Node>>>,
     dependencies: BTreeSet<String>,
+    predecessor: std::sync::Weak<Board>,
+    changes: BTreeSet<String>,
     bytes: usize,
 }
 
 type Children<'a> = BTreeMap<&'a str, Vec<&'a Node>>;
+
+impl Board {
+    // Raw nodes have no computed value, so direct replacements cannot be detected by
+    // comparing projections alone. A large change does not need a fine-grained change set.
+    fn track(&mut self, old: &Arc<Self>, writes: &BTreeSet<&str>) {
+        for id in self.values.keys().chain(old.values.keys()) {
+            if writes.contains(id.as_str()) || self.values.get(id) != old.values.get(id) {
+                self.changes.insert(id.clone());
+                if self.changes.len() > 256 {
+                    self.changes.clear();
+                    return;
+                }
+            }
+        }
+        self.predecessor = Arc::downgrade(old);
+    }
+}
 
 impl Projection {
     pub fn build(nodes: &BTreeMap<String, Node>, previous: Option<(&Self, &Edit)>) -> Result<Self> {
@@ -27,6 +46,9 @@ impl Projection {
         let mut count = 0;
         let mut bytes = 0;
         let touched = previous.map(|(_, e)| touched_ids(e)).unwrap_or_default();
+        let writes = previous
+            .map(|(_, e)| e.put.iter().map(|n| n.id.as_str()).collect())
+            .unwrap_or_default();
         for node in nodes.values() {
             if let Some(id) = node.parent.as_deref() {
                 children.entry(id).or_default().push(node);
@@ -49,6 +71,9 @@ impl Projection {
                 };
                 let size = Box2::of(root).constrain(root);
                 builder.visit(root, size, None, None, 0)?;
+                if let Some(old) = prior {
+                    builder.board.track(old, &writes);
+                }
                 Arc::new(builder.board)
             };
             count += board.values.len();
@@ -281,6 +306,12 @@ impl PartialEq for BoardKey {
 }
 
 impl Document {
+    /// Returning None means the caller must rebuild; a revision number alone cannot prove lineage.
+    pub fn board_changes(&self, id: &str, from: &BoardKey) -> Option<&BTreeSet<String>> {
+        let board = self.projection.boards.get(id)?;
+        board.predecessor.ptr_eq(&from.0).then_some(&board.changes)
+    }
+
     pub fn boards(&self) -> impl Iterator<Item = (&Node, BoardKey)> {
         self.projection.boards.iter().map(|(id, board)| {
             let root = board.values[id]
