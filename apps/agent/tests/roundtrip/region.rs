@@ -113,3 +113,99 @@ fn dense_region_is_bounded_and_does_not_expand_edit_permissions() {
     assert!(rejected["last_tool_result"]["failed"].is_string());
     assert_eq!(rejected["revision"], 2);
 }
+
+#[test]
+fn selected_panel_includes_its_contents_before_any_inspection() {
+    let (mut host, listener, path) = setup();
+    let mut req = request(&host, "把选中的侧栏标题右移");
+    req.scope.ids.push("z-panel".into());
+    req.restrict = true;
+    host.handle(Command::Send(req)).unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, before) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":[{"id":"z-title","x":72}]}))],
+        );
+        let (stream, after) = author_request(&listener);
+        serve(stream, vec![answer("侧栏标题已右移。")]);
+        (before, after)
+    });
+    until(&mut host, |h| !h.running());
+    let (before, after) = provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().revision, 3);
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    for (ctx, x) in [(before, 10.), (after, 72.)] {
+        let nodes = ctx["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 120);
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n["id"] == "z-title" && n["content"]["text"] == "Nova")
+        );
+        assert_eq!(ctx["selected_ids"], json!(["z-panel"]));
+        assert_eq!(
+            ctx["selection_descendants"],
+            json!({"ids":["z-title"],"truncated":false})
+        );
+        let geometry = ctx["resolved_geometry"].as_array().unwrap();
+        let title = geometry.iter().find(|g| g["id"] == "z-title").unwrap();
+        assert_eq!(title["local_xywh"], json!([x, 12., 80., 24.]));
+    }
+}
+
+#[test]
+fn large_selection_retains_every_live_id_but_not_deleted_targets() {
+    let (mut host, listener, path) = setup();
+    let mut req = request(&host, "只删除最后一条");
+    let mut ids: Vec<_> = (0..130).map(|i| format!("line-{i:03}")).collect();
+    req.scope.ids = ids.clone();
+    req.restrict = true;
+    host.handle(Command::Send(req)).unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, before) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"remove":["line-129"]}}))],
+        );
+        let (stream, after) = author_request(&listener);
+        serve(stream, vec![answer("已删除。")]);
+        (before, after)
+    });
+    until(&mut host, |h| !h.running());
+    let (before, after) = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    assert_eq!(before["selected"].as_array().unwrap().len(), 64);
+    assert_eq!(before["selected_ids"], json!(ids));
+    ids.pop();
+    assert_eq!(after["selected_ids"], json!(ids));
+    assert_eq!(after["only_edit_selection"], true);
+    assert_eq!(after["revision"], 3);
+}
+
+#[test]
+fn selected_tree_distinguishes_live_roots_from_sampled_descendants() {
+    let (mut host, listener, path) = setup();
+    let mut req = request(&host, "看一下这里");
+    req.scope.ids = ["board", "line-001", "line-001"].map(String::from).into();
+    host.handle(Command::Send(req)).unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, ctx) = author_request(&listener);
+        serve(stream, vec![answer("已查看。")]);
+        ctx
+    });
+    until(&mut host, |h| !h.running());
+    let ctx = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    assert_eq!(ctx["selected_ids"], json!(["board", "line-001"]));
+    let descendants = &ctx["selection_descendants"];
+    assert_eq!(descendants["truncated"], true);
+    let ids = descendants["ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 64);
+    assert_eq!(ids[0], "line-000");
+    assert_eq!(ids[1], "line-002");
+    assert_eq!(ids[63], "line-064");
+}

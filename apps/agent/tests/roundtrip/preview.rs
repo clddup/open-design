@@ -141,3 +141,33 @@ fn selection_isolated_from_other_boards_but_drawn_region_keeps_all_layers() {
     assert!(image(&region, 2) == image(&blue, 1));
     assert!(chat_context(&region)["focus_artboard_id"].is_null());
 }
+
+#[test]
+fn removing_part_of_a_selection_keeps_the_survivor_on_its_own_artboard() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        exchange(&listener, edit("#ff0000"));
+        exchange(&listener, panels());
+        exchange(&listener, cover());
+        exchange(&listener, answer("已叠放。"));
+        exchange(
+            &listener,
+            tool("edit", json!({"changes":{"remove":["left"]}})),
+        );
+        exchange(&listener, answer("已删除左侧。"))
+    });
+    until(&mut host, |h| !h.running());
+    let mut req = request(&host, "只删左边");
+    req.scope.ids = vec!["left".into(), "right".into()];
+    req.restrict = true;
+    host.handle(Command::Send(req)).unwrap();
+    until(&mut host, |h| !h.running());
+    let body = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    let ctx = chat_context(&body);
+    assert_eq!(ctx["selected_ids"], json!(["right"]));
+    assert_eq!(ctx["focus_artboard_id"], "card");
+    assert_eq!(ctx["focus_source"], "selection");
+    assert_eq!(ctx["focus_world_xywh"], json!([128., 0., 128., 256.]));
+}

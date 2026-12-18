@@ -83,18 +83,62 @@ fn region_objects(e: &Editor, region: Option<[f32; 4]>) -> Result<(Vec<&Node>, V
     ))
 }
 
-// Reserve the sample for the user's focus and the last edit before adding
-// parents and filling the remaining slots in stable ID order.
-pub(super) fn context_nodes(e: &Editor, region: Option<[f32; 4]>) -> Result<(Vec<&Node>, Value)> {
+pub(super) struct Focus<'a> {
+    pub ids: Vec<&'a str>,
+    pub selected: Vec<&'a Node>,
+    descendants: Vec<&'a Node>,
+    truncated: bool,
+}
+
+impl<'a> Focus<'a> {
+    pub fn new(doc: &'a Document, selected: &[String]) -> Self {
+        let roots: HashSet<_> = selected.iter().map(String::as_str).collect();
+        let mut tree = doc.subtrees(selected.iter().map(String::as_str)).peekable();
+        let mut sample = Vec::new();
+        while let Some(root) = tree.next_if(|n| roots.contains(n.id.as_str())) {
+            sample.push(root);
+        }
+        let ids = sample.iter().map(|n| n.id.as_str()).collect();
+        sample.truncate(64);
+        Self {
+            ids,
+            selected: sample,
+            descendants: tree.by_ref().take(64).collect(),
+            truncated: tree.next().is_some(),
+        }
+    }
+
+    pub fn contents(&self) -> Value {
+        let ids: Vec<_> = self.descendants.iter().map(|node| &node.id).collect();
+        json!({"ids":ids, "truncated":self.truncated})
+    }
+}
+
+// Keep the existing source-node budget. Selected roots have their own sample.
+pub(super) fn context_nodes<'a>(
+    e: &'a Editor,
+    region: Option<[f32; 4]>,
+    focus: &Focus<'a>,
+) -> Result<(Vec<&'a Node>, Value)> {
     let nodes = e.doc.nodes();
     let (mut priority, objects) = region_objects(e, region)?;
-    if nodes.len() <= LIMIT || (priority.is_empty() && e.recent_ids.is_empty()) {
+    if nodes.len() <= LIMIT {
         return Ok((nodes.values().take(LIMIT).collect(), objects));
     }
     priority.extend(e.recent_ids.iter().filter_map(|id| nodes.get(id)));
+    priority.extend(focus.descendants.iter().copied());
+    priority.extend(
+        focus
+            .ids
+            .iter()
+            .skip(focus.selected.len())
+            .filter_map(|id| nodes.get(*id)),
+    );
     let mut sample = std::collections::BTreeMap::new();
-    let parents = priority
+    let parents = focus
+        .selected
         .iter()
+        .chain(&priority)
         .filter_map(|n| nodes.get(n.parent.as_ref()?));
     for node in priority
         .iter()
@@ -366,18 +410,31 @@ pub(super) fn receipt(
         "removed_ids":removed,"removed_count":edit.remove.len()})
 }
 
-pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {
-    let mut entries = Vec::new();
+pub(super) fn geometry(doc: &Document, focus: &Focus<'_>) -> Vec<Value> {
+    let ids = focus
+        .ids
+        .iter()
+        .copied()
+        .chain(focus.descendants.iter().map(|n| n.id.as_str()));
+    let mut entries: Vec<_> = ids
+        .clone()
+        .take(144)
+        .filter_map(|id| doc.resolved(id))
+        .map(local_geometry)
+        .collect();
+    let priority: HashSet<_> = ids.collect();
     for n in doc.rendered(None) {
-        let is_selected = selected
-            .iter()
-            .any(|id| id == n.id.split('/').next().unwrap_or_default());
-        if !is_selected && (entries.len() >= 80 || doc.nodes().get(&n.id) == Some(n)) {
+        if entries.len() == 144 || (priority.is_empty() && entries.len() >= 80) {
+            break;
+        }
+        if priority.contains(n.id.as_str()) {
             continue;
         }
-        entries.push(local_geometry(n));
-        if entries.len() == 144 {
-            break;
+        let instance =
+            n.id.split_once('/')
+                .is_some_and(|(owner, _)| priority.contains(owner));
+        if instance || (entries.len() < 80 && doc.nodes().get(&n.id) != Some(n)) {
+            entries.push(local_geometry(n));
         }
     }
     entries

@@ -187,6 +187,29 @@ fn trim_samples(value: &mut Value, available: usize) {
     {
         value["last_tool_result"]["child_layout"] = json!({"groups":{}, "truncated":true});
     }
+    if value["selected_ids"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty())
+    {
+        trim_selection_details(value, available);
+    }
+}
+
+// The complete list of current targets is independent of the potentially large
+// source nodes (paths, rich text) and the re-readable layout sample.
+fn trim_selection_details(value: &mut Value, available: usize) {
+    for field in ["selected", "resolved_geometry"] {
+        if tokens(&value.to_string()) <= available {
+            break;
+        }
+        if value[field]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            value[field] = json!([]);
+            value["compacted"]["selection_details"] = json!(true);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +274,37 @@ mod tests {
                 ..prompt
             };
             assert!(options.context(&scoped, None).is_err());
+        }
+    }
+
+    #[test]
+    fn selection_samples_can_yield_space_but_targets_and_last_receipt_cannot() {
+        let input = json!({
+            "conversation":[{"role":"user","body":"只移动这些图形"}],
+            "only_edit_selection":true, "selected_ids":["logo","nav"],
+            "selected":[{"id":"logo","content":{"kind":"path","d":"L1 2 ".repeat(9000)}}],
+            "selection_descendants":{"ids":["title"],"truncated":false},
+            "resolved_geometry":[{"id":"title","local_xywh":[0,0,48,16]}],
+            "last_tool_result":{"committed":3},"revision":3,"focus_image_number":2
+        });
+        let mut compacted = input.clone();
+        compact(&mut compacted, 300, "conversation").unwrap();
+        assert!(tokens(&compacted.to_string()) <= 300);
+        assert_eq!(compacted["selected"], json!([]));
+        assert_eq!(compacted["compacted"]["selection_details"], true);
+        assert_eq!(compacted["resolved_geometry"], input["resolved_geometry"]);
+        compacted["resolved_geometry"] = json!(vec!["large"; 500]);
+        compact(&mut compacted, 300, "conversation").unwrap();
+        assert_eq!(compacted["resolved_geometry"], json!([]));
+        for key in [
+            "selected_ids",
+            "selection_descendants",
+            "only_edit_selection",
+            "focus_image_number",
+            "last_tool_result",
+            "revision",
+        ] {
+            assert_eq!(compacted[key], input[key]);
         }
     }
 

@@ -375,11 +375,7 @@ impl Run {
             }
             Err(error) => self.retry(store, error, node_list)?,
         };
-        if self.base != e.doc.revision() {
-            self.reads = Default::default();
-            self.reviews.clear();
-            self.base = e.doc.revision();
-        }
+        self.sync_revision(&e.doc);
         let observation = self.context(e, store, &result)?;
         if is_read && self.last_error.is_none() {
             self.reads.remember(result)?;
@@ -387,15 +383,19 @@ impl Run {
         Ok(observation)
     }
 
+    fn sync_revision(&mut self, doc: &Document) {
+        if self.base != doc.revision() {
+            self.reads = Default::default();
+            self.reviews.clear();
+            self.selected.retain(|id| doc.nodes().contains_key(id));
+            self.base = doc.revision();
+        }
+    }
+
     fn context(&self, e: &Editor, store: &Store, result: &Value) -> Result<Observation> {
         let history = store.messages(&self.conversation.id)?;
         let (messages, prior_edits, resuming) = inspect::conversation(&history)?;
-        let selected: Vec<_> = self
-            .selected
-            .iter()
-            .filter_map(|id| e.doc.nodes().get(id))
-            .take(64)
-            .collect();
+        let focus = inspect::Focus::new(&e.doc, &self.selected);
         let summary: Vec<_> = e
             .doc
             .nodes()
@@ -404,11 +404,12 @@ impl Run {
             .take(100)
             .map(|n| json!([n.id, n.name, n.width, n.height]))
             .collect();
-        let (nodes, region_objects) = inspect::context_nodes(e, self.region)?;
+        let (nodes, region_objects) = inspect::context_nodes(e, self.region, &focus)?;
         let (issues, coverage, contrast) = inspect::text_issues(&e.scene);
         let mut context = json!({"conversation":messages,"resuming":resuming,"revision":self.base,"artboards":summary,
-            "selected":selected,"only_edit_selection":self.restrict,"nodes":nodes,
-            "region_objects":region_objects,"resolved_geometry":inspect::geometry(&e.doc,&self.selected),
+            "selected":focus.selected,"selected_ids":focus.ids,"selection_descendants":focus.contents(),
+            "only_edit_selection":self.restrict,"nodes":nodes,"region_objects":region_objects,
+            "resolved_geometry":inspect::geometry(&e.doc,&focus),
             "run_progress":{"reworked_ids":self.rework.ids(self.base)},
             "recent_reads":self.reads.previous(result),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,"text_contrast":contrast,

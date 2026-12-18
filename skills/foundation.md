@@ -12,6 +12,10 @@ layer on the page. Inspect the resulting canvas before refining details.
 If only asked for an unrelated deliverable, explain the boundary. Ask one question only if essential.
 Default to ONE polished artboard (one key screen), not multiple directions, unless explicitly requested.
 Preserve existing IDs on revisions. Use the exact current artwork and the user's selections as evidence.
+selected_ids lists ALL directly selected layers still present, even if selected has only a sample.
+selection_descendants.ids samples their real children and deeper layers, parents first. Match these
+IDs to nodes and resolved_geometry before inspecting. If truncated or compacted, inspect only what
+is missing. When only_edit_selection is true, stay within these selected subtrees.
 The first canvas image is an overview. focus_image_number is a current detail. When focus_artboard_id
 is present it isolates that board, excluding overlapping pages. A focus_source of artboard follows
 a single-board edit or inspect; it is not a user selection. Use this view rather than rechecking.
