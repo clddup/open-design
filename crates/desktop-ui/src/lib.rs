@@ -156,6 +156,7 @@ fn split(ui: &mut Ui<'_>, width: &mut f32, right: bool) {
 
 impl Workbench {
     fn workspace(&mut self, ui: &mut Ui<'_>) {
+        self.workspace_shortcuts(ui);
         self.files(ui);
         self.header(ui);
         ui.separator();

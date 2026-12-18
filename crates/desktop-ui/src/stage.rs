@@ -199,10 +199,13 @@ impl Workbench {
         if ui.take_key(Key::Redo) {
             self.send(ui, Command::Redo);
         }
-        if !self.canvas.selected.is_empty()
-            && (ui.take_key(Key::Delete) || ui.take_key(Key::Backspace))
-        {
+        if self.canvas.selected.is_empty() || self.canvas.dragging() {
+            return;
+        }
+        if ui.take_key(Key::Delete) || ui.take_key(Key::Backspace) {
             self.change(ui, Action::Delete);
+        } else if ui.shortcut_pressed(cpui::Shortcut::command('d')) {
+            self.change(ui, Action::Copy);
         }
     }
 

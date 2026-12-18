@@ -1,5 +1,5 @@
 use super::*;
-use cpui::{Align, FileDialog, FileDialogOutcome, IconName as Icon, Key};
+use cpui::{Align, FileDialog, FileDialogOutcome, IconName as Icon, Key, Shortcut};
 
 impl Workbench {
     pub(super) fn header(&mut self, ui: &mut Ui<'_>) {
@@ -135,31 +135,52 @@ impl Workbench {
             });
     }
 
+    pub(super) fn workspace_shortcuts(&mut self, ui: &mut Ui<'_>) {
+        if !ui.input().preedit.is_empty() {
+            return;
+        }
+        if ui.shortcut_pressed(Shortcut::command('n')) {
+            self.new_session(ui);
+        } else if ui.shortcut_pressed(Shortcut::command('o')) {
+            Self::open_design(ui);
+        }
+    }
+
+    fn new_session(&mut self, ui: &Ui<'_>) {
+        self.panels.show_details();
+        self.panels.archived = false;
+        self.panels.search.clear();
+        self.send(ui, Command::New { reuse: false });
+    }
+
+    fn open_design(ui: &mut Ui<'_>) {
+        ui.show_file_dialog(
+            "import",
+            FileDialog::open_file().filter("OpenDesign", &["opendesign"]),
+        );
+    }
+
     fn sidebar_actions(&mut self, ui: &mut Ui<'_>) {
         ui.row().w_fill().items_center().gap(6).children(|ui| {
             if ui
                 .button("新建会话")
                 .icon(Icon::Edit)
+                .tooltip(Shortcut::command('n').to_string())
                 .outline()
                 .w_fill()
                 .clicked()
             {
-                self.panels.archived = false;
-                self.panels.search.clear();
-                self.send(ui, Command::New { reuse: false });
+                self.new_session(ui);
             }
             if ui
                 .button("打开作品")
                 .icon(Icon::FolderOpen)
                 .icon_only()
                 .ghost()
-                .tooltip("打开作品…")
+                .tooltip(format!("打开作品… · {}", Shortcut::command('o')))
                 .clicked()
             {
-                ui.show_file_dialog(
-                    "import",
-                    FileDialog::open_file().filter("OpenDesign", &["opendesign"]),
-                );
+                Self::open_design(ui);
             }
         });
     }

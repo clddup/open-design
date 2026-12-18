@@ -61,8 +61,13 @@ impl Workbench {
                         "描述你想做的设计…"
                     } else {
                         "想怎么调整这里？"
-                    })
-                    .response();
+                    });
+                let input = if self.state.scene.empty() {
+                    input.autofocus()
+                } else {
+                    input
+                }
+                .response();
                 self.composer.focused = input.focused();
                 let shortcut = submit && input.focused();
                 let empty = text.trim().is_empty();

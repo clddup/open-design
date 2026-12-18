@@ -236,6 +236,66 @@ fn ime_and_plain_enter_do_not_send_but_the_button_sends_the_world_region() -> Re
 }
 
 #[test]
+fn new_conversation_shortcut_reveals_and_focuses_the_prompt_without_a_sidebar() -> Result<()> {
+    let mut desk = Desk::new(750., 500.)?;
+    desk.click("会话");
+    assert!(desk.app.panels.hide_right);
+    let previous = desk.app.state.current.id.clone();
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::command('n'));
+    desk.frame();
+    let start = Instant::now();
+    while desk.app.state.current.id == previous {
+        desk.frame();
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "missing new session"
+        );
+    }
+    assert!(desk.app.state.scene.empty());
+    desk.frame();
+    desk.context.input.text.push_str("新设计");
+    desk.frame();
+    let (bridge, requests) = Bridge::recording();
+    desk.app.bridge = bridge;
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::command(Key::Enter));
+    desk.frame();
+    let (_, Command::Send(request), _) = requests.try_recv()? else {
+        panic!("missing send")
+    };
+    assert_eq!(request.conversation, desk.app.state.current.id);
+    assert_eq!(request.text, "新设计");
+    Ok(())
+}
+
+#[test]
+fn duplicate_shortcut_is_scoped_to_canvas_focus() -> Result<()> {
+    let mut desk = Desk::new(1100., 700.)?;
+    let at = desk.point(130., 120.);
+    desk.drag(at, at);
+    let (bridge, requests) = Bridge::recording();
+    desk.app.bridge = bridge;
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::command('d'));
+    desk.frame();
+    let (_, Command::Change(scope, Action::Copy), _) = requests.try_recv()? else {
+        panic!("missing copy")
+    };
+    assert_eq!(scope.ids, ["secondary"]);
+    desk.click("设计需求");
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::command('d'));
+    desk.frame();
+    assert!(requests.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
 fn session_menu_can_rename_and_still_open_model_preferences() -> Result<()> {
     let mut desk = Desk::new(1000., 670.)?;
     desk.click("会话选项");
