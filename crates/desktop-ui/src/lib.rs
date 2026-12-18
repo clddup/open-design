@@ -174,6 +174,11 @@ impl Workbench {
         while let Ok(result) = self.bridge.rx.try_recv() {
             match result {
                 Err(e) => self.notice = format!("{e:#}"),
+                Ok(bridge::Response::Configured) => {
+                    self.panels.settings = None;
+                    self.composer.reset_model();
+                    self.notice.clear();
+                }
                 Ok(bridge::Response::Sent(id, text)) => self.composer.accepted(&id, &text),
                 Ok(bridge::Response::State(state)) => {
                     let switched = state.current.id != self.state.current.id;

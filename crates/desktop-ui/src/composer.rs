@@ -16,6 +16,10 @@ impl Composer {
         }
     }
 
+    pub(super) fn selected_model(&self) -> usize {
+        self.model
+    }
+
     pub(super) fn reset_model(&mut self) {
         self.model = 0;
     }
@@ -84,36 +88,28 @@ impl Workbench {
     }
     fn model_picker(&mut self, ui: &mut Ui<'_>) {
         let activity = &self.state.activity;
-        let ready = !activity.models.is_empty();
         let mut open = false;
         ui.separator();
-        ui.row().w_fill().items_center().children(|ui| {
-            if let Some(model) = activity.models.get(self.composer.model) {
-                if ui
-                    .button(model)
-                    .small()
-                    .ghost()
-                    .tooltip(&activity.service)
-                    .clicked()
-                {
-                    self.composer.model = (self.composer.model + 1) % activity.models.len();
-                }
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            if activity.models.is_empty() {
+                ui.text("未配置模型").muted();
+                ui.spacer();
+                open = ui.button("模型设置").small().outline().clicked();
             } else {
-                ui.text("未配置模型").font_medium();
+                let options = activity.models.iter().enumerate().collect::<Vec<_>>();
+                ui.combobox(&mut self.composer.model, &options)
+                    .aria_label("切换模型")
+                    .w_fill()
+                    .tooltip(format!("{} · 会话、参考资料和画布预览", activity.service));
+                open = ui
+                    .button("模型设置")
+                    .icon(cpui::IconName::Settings)
+                    .icon_only()
+                    .ghost()
+                    .tooltip("模型设置")
+                    .clicked();
             }
-            ui.spacer();
-            open = ui.button("模型设置").small().outline().clicked();
         });
-        if ready {
-            ui.text(format!(
-                "将向 {} 发送会话、设计结构、选区和预览",
-                activity.service
-            ))
-            .muted()
-            .text_sm();
-        } else {
-            ui.text(&activity.service).muted().text_sm();
-        }
         if open {
             self.open_settings(ui);
         }

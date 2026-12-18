@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 type Request = (Target, Command, cpui::Waker);
 
 pub enum Response {
+    Configured,
     Sent(String, String),
     State(Box<Snapshot>),
 }
@@ -106,6 +107,7 @@ fn dispatch(
 ) -> Option<bool> {
     let changed = !matches!(cmd, Command::View(..));
     let ack = match &cmd {
+        Command::Configure { .. } => Some(Response::Configured),
         Command::Send(r) | Command::Redirect(_, r) => {
             Some(Response::Sent(r.conversation.clone(), r.text.clone()))
         }
