@@ -176,6 +176,15 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
 }
 
 fn check_text(after: &Snapshot) -> Result<()> {
+    let contrast = after.scene.text_contrast();
+    println!(
+        "v{} 纯色文字对比度：已检查 {} / {}，低对比度 {}，达到检查预算：{}。仍需人工评审。",
+        after.revision,
+        contrast.pairs.len(),
+        contrast.total,
+        contrast.low_ids.len(),
+        contrast.limited
+    );
     ensure!(after.scene.text_overflow().is_empty(), "存在文字溢出");
     let coverage = after.scene.text_coverage();
     ensure!(

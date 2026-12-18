@@ -165,13 +165,24 @@ fn text_metrics(scene: &Scene, id: &str) -> Option<Value> {
     if let Some(cover) = scene.text_coverage().covered_by.get(id) {
         layout["covered_by"] = json!(cover);
     }
+    if let Some(pair) = scene.text_contrast().pairs.get(id) {
+        layout["contrast"] = json!({"background_id":pair.background_id,
+            "foreground":pair.foreground,"background":pair.background,
+            "ratio":pair.ratio,"low":pair.low()});
+    }
     Some(layout)
 }
 
-pub(super) fn text_issues(scene: &Scene) -> (Value, Value) {
+pub(super) fn text_issues(scene: &Scene) -> (Value, Value, Value) {
     let coverage = scene.text_coverage();
+    let contrast = scene.text_contrast();
     let mut issues = serde_json::Map::new();
-    for id in coverage.covered_by.keys().chain(scene.text_overflow()) {
+    for id in coverage
+        .covered_by
+        .keys()
+        .chain(scene.text_overflow())
+        .chain(&contrast.low_ids)
+    {
         if let Some(metrics) = text_metrics(scene, id) {
             issues.insert(id.clone(), metrics);
         }
@@ -181,7 +192,10 @@ pub(super) fn text_issues(scene: &Scene) -> (Value, Value) {
     }
     let counts = json!({"checked":coverage.checked,"limited":coverage.limited,
         "covered":coverage.covered_by.len()});
-    (issues.into(), counts)
+    let checked = contrast.pairs.len();
+    let contrast_counts = json!({"checked":checked,"unchecked":contrast.total-checked,
+        "limited":contrast.limited,"low":contrast.low_ids.len()});
+    (issues.into(), counts, contrast_counts)
 }
 
 pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {

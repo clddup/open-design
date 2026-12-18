@@ -140,5 +140,9 @@ fn dense_overlays_report_incomplete_checks_instead_of_claiming_success() -> Resu
     assert!((1..520).contains(&report.checked));
     assert_eq!(report.covered_by.len(), report.checked);
     assert!(report.covered_by.values().all(|id| id == "cover519"));
+    let contrast = image.text_contrast();
+    assert!(contrast.limited);
+    assert_eq!(contrast.total, 520);
+    assert!(contrast.pairs.is_empty());
     Ok(())
 }

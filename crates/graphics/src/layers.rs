@@ -77,6 +77,7 @@ impl Scene {
             bounds,
             spatial: spatial::Index::matching(&hits, |hit| !hit.id.contains('/')),
             coverage: Default::default(),
+            contrast: Default::default(),
             by_id: hits
                 .iter()
                 .enumerate()

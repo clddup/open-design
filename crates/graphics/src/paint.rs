@@ -18,9 +18,9 @@ pub fn color(hex: &str) -> Result<Color> {
     }))
 }
 
-pub fn layer(canvas: &Canvas, a: &Appearance) -> Result<()> {
+pub fn layer(canvas: &Canvas, a: &Appearance) -> Result<Option<skia_safe::ImageFilter>> {
     if a.shadow.is_none() && a.opacity.is_none() && a.blur == 0. && a.blend == Blend::Normal {
-        return Ok(());
+        return Ok(None);
     }
     let mut paint = Paint::default();
     paint.set_alpha_f(a.opacity.unwrap_or(1.0));
@@ -51,7 +51,7 @@ pub fn layer(canvas: &Canvas, a: &Appearance) -> Result<()> {
     }
     paint.set_image_filter(filter);
     canvas.save_layer(&SaveLayerRec::default().paint(&paint));
-    Ok(())
+    Ok(paint.image_filter())
 }
 
 pub fn fill(n: &Node) -> Result<Paint> {

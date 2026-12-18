@@ -1,7 +1,9 @@
 use super::*;
 use design_core::BooleanOp;
 use skia_safe::{Matrix, PathOp, Point, RRect};
+mod contrast;
 mod coverage;
+pub use contrast::{ContrastPair, TextContrast};
 pub use coverage::TextCoverage;
 
 pub(super) fn local(n: &Node) -> Matrix {
@@ -39,8 +41,10 @@ pub(super) struct Hit {
     pub text: Option<Box<typography::ShapedText>>,
     pub parent: Option<Arc<Hit>>,
     pub bounds: Rect,
+    pub effect_bounds: Option<Rect>,
     pub filtered: bool,
     pub opaque: bool,
+    solid: Option<Color>,
     plain: bool,
     inverse: Matrix,
     pub shape: RRect,
@@ -75,6 +79,7 @@ impl Hit {
             name: n.name.clone(),
             text: None,
             opaque: false,
+            solid: None,
             plain: n.appearance.mask.is_none()
                 && n.appearance.opacity.unwrap_or(1.) == 1.
                 && n.appearance.blur == 0.
@@ -85,6 +90,7 @@ impl Hit {
                 || parent.as_ref().is_some_and(|p| p.filtered),
             parent,
             bounds,
+            effect_bounds: None,
             inverse: world.invert().context("non-invertible world transform")?,
             mask: mask.map(SharedPath::new),
             path: path.map(SharedPath::new),

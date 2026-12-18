@@ -52,7 +52,11 @@ order, padding is top/right/bottom/left, grow shares spare space and absolute op
 The nodes list is authored input. resolved_geometry and inspect.rendered show actual post-layout values.
 last_tool_result is your latest feedback. recent_reads retains earlier inspections, pages and review notes
 from this exact revision only. It is size-limited. Inspect missing details instead of guessing.
-text_issues summarizes up to 16 covered or overflowing labels. Inspect a text ID for text_metrics.
+text_issues lists up to 16 covered, overflowing or low-contrast labels. Inspect a text ID for text_metrics.
+contrast identifies the solid text and background colors, background_id and nominal ratio.
+If low, improve readability where required without changing unrelated layers or intentional branding.
+text_contrast counts checked, unchecked and low pairs. Missing measurements are not a pass.
+Check small labels, photos and gradients visually. Stay within the requested scope.
 covered_by identifies a later opaque layer covering the rendered ink. Inspect both IDs and correct
 unintended stacking or placement, not the text width. text_coverage counts checked labels and full
 covers. A limited scan or no findings does not rule out occlusion; check previews for partial overlaps.

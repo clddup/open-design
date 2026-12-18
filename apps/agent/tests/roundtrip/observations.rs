@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn faint_text_report_identifies_the_background_and_refreshes_after_recoloring() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#ffffff")]);
+        let (stream, _) = author_request(&listener);
+        let text = |fill: &str| {
+            tool(
+                "edit",
+                json!({"changes":{"put":[{
+                    "id":"sub","parent":"card","name":"Subtitle","x":12,"y":16,
+                    "width":215,"height":32,"fill":fill,"z":1,
+                    "content":{"kind":"text","size":16,"text":"Monthly revenue"}
+                }]}}),
+            )
+        };
+        serve(stream, vec![text("#cccccc")]);
+        let (stream, faint) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["sub"]}))]);
+        let (stream, read) = author_request(&listener);
+        serve(stream, vec![text("#111111")]);
+        let (stream, fixed) = author_request(&listener);
+        serve(stream, vec![answer("已加深副标题。")]);
+        (faint, read, fixed)
+    });
+    until(&mut host, |h| !h.running());
+    let (faint, read, fixed) = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    let metrics = &faint["text_issues"]["sub"];
+    assert_eq!(metrics["overflow"], false);
+    let pair = &metrics["contrast"];
+    assert_eq!(pair["background_id"], "card");
+    assert_eq!(pair["foreground"], "#cccccc");
+    assert_eq!(pair["background"], "#ffffff");
+    assert_eq!(pair["low"], true);
+    assert!((pair["ratio"].as_f64().unwrap() - 1.6059).abs() < 0.001);
+    assert_eq!(
+        &read["last_tool_result"]["items"][0]["text_metrics"],
+        metrics
+    );
+    assert_eq!(fixed["revision"], 3);
+    assert_eq!(fixed["text_issues"], json!({}));
+    assert_eq!(
+        fixed["text_contrast"],
+        json!({"checked":1,"unchecked":0,"low":0,"limited":false})
+    );
+}
+
+#[test]
 fn latest_edit_remains_visible_outside_the_first_page_of_a_large_design() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {

@@ -68,6 +68,7 @@ fn mixed_script_spans_are_validated_and_measured_at_paint_time() -> Result<()> {
     let scene = Scene::new(&doc)?;
     assert!(scene.text_overflow().is_empty());
     assert_ne!(scene.png(400)?, plain);
+    assert!(scene.text_contrast().pairs.is_empty());
     n.height = 8.;
     doc.apply(2, &update(vec![n.clone()]))?;
     assert_eq!(Scene::new(&doc)?.text_overflow(), &["object"]);
@@ -492,6 +493,7 @@ fn patches_cover_old_and_new_bounds_and_dependent_styles() -> Result<()> {
     Ok(())
 }
 
+mod contrast;
 mod coverage;
 mod gradients;
 mod image_crop;

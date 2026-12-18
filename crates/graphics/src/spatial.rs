@@ -14,17 +14,17 @@ struct Bucket {
 }
 
 impl Bucket {
-    fn build(hits: &[Arc<Hit>], order: &mut [usize], offset: usize) -> Self {
+    fn build(rect: &impl Fn(usize) -> Rect, order: &mut [usize], offset: usize) -> Self {
         let mut bounds = Rect::default();
         for &i in order.iter() {
-            bounds.join(hits[i].bounds);
+            bounds.join(rect(i));
         }
         let range = offset..offset + order.len();
         let split = if order.len() <= 16 {
             None
         } else {
             let center = |i: usize| {
-                let b = hits[i].bounds;
+                let b = rect(i);
                 if bounds.width() > bounds.height() {
                     b.center_x()
                 } else {
@@ -35,8 +35,8 @@ impl Bucket {
             order.select_nth_unstable_by(mid, |&a, &b| center(a).total_cmp(&center(b)));
             let (a, b) = order.split_at_mut(mid);
             Some(Box::new([
-                Self::build(hits, a, offset),
-                Self::build(hits, b, offset + mid),
+                Self::build(rect, a, offset),
+                Self::build(rect, b, offset + mid),
             ]))
         };
         Self {
@@ -67,8 +67,16 @@ impl Bucket {
 
 impl Index {
     pub fn matching(hits: &[Arc<Hit>], include: impl Fn(&Hit) -> bool) -> Self {
+        Self::with_bounds(hits, include, |hit| hit.bounds)
+    }
+
+    pub fn with_bounds(
+        hits: &[Arc<Hit>],
+        include: impl Fn(&Hit) -> bool,
+        rect: impl Fn(&Hit) -> Rect,
+    ) -> Self {
         let mut order: Vec<_> = (0..hits.len()).filter(|&i| include(&hits[i])).collect();
-        let root = Bucket::build(hits, &mut order, 0);
+        let root = Bucket::build(&|i| rect(&hits[i]), &mut order, 0);
         Self { order, root }
     }
 

@@ -46,7 +46,7 @@ impl Scene {
 }
 
 impl Hit {
-    fn world_ink(&self) -> Option<Rect> {
+    pub(super) fn world_ink(&self) -> Option<Rect> {
         let [x, y, w, h] = self.text.as_ref()?.metrics.ink_xywh;
         let mut ink = Rect::from_xywh(x, y, w, h);
         if ink.is_empty() || !ink.intersect(self.shape.rect()) {
@@ -61,7 +61,7 @@ impl Hit {
         )
     }
 
-    fn covers(&self, ink: Rect) -> bool {
+    pub(super) fn covers(&self, ink: Rect) -> bool {
         if !self.bounds.contains(ink) {
             return false;
         }

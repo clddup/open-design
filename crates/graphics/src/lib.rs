@@ -6,7 +6,7 @@ pub use layers::MotionCache;
 use std::sync::Arc;
 mod spatial;
 use geometry::Hit;
-pub use geometry::TextCoverage;
+pub use geometry::{ContrastPair, TextContrast, TextCoverage};
 mod paint;
 mod typography;
 use anyhow::{Context, Result, ensure};
@@ -82,6 +82,7 @@ pub struct Scene {
     by_id: BTreeMap<String, usize>,
     overflow: Vec<String>,
     coverage: std::sync::OnceLock<TextCoverage>,
+    contrast: std::sync::OnceLock<TextContrast>,
 }
 
 type Children<'a> = BTreeMap<Option<&'a str>, Vec<&'a Node>>;
@@ -329,7 +330,16 @@ impl<'b> Painter<'_, 'b> {
             if let Some(mask) = &mut hit.mask {
                 self.canvas.clip_path(mask.drawing(), None, true);
             }
-            paint::layer(self.canvas, &n.appearance)?;
+            if let Some(filter) = paint::layer(self.canvas, &n.appearance)? {
+                hit.effect_bounds = Some(if filter.can_compute_fast_bounds() {
+                    let local = filter.compute_fast_bounds(hit.shape.rect());
+                    let mut area = world.map_rect(local).0;
+                    area.join(bounds);
+                    area
+                } else {
+                    clip
+                });
+            }
             self.draw(n, &mut hit)?;
             let hit = Arc::new(hit);
             self.hits.push(hit.clone());
@@ -343,6 +353,7 @@ impl<'b> Painter<'_, 'b> {
         let c = self.canvas;
         let rect = Rect::from_wh(n.width, n.height);
         let p = paint::fill(n)?;
+        hit.record_fill(n, &p);
         c.clip_rect(rect, None, false);
         match &n.content {
             Content::Image { asset, fit, crop } => {
