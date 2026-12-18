@@ -43,7 +43,7 @@ impl ModelOptions {
 }
 
 // Keep the original brief, latest request, target scope and tool feedback intact.
-// Only redundant reads and the browsable node index can be dropped from the design.
+// Drop historical ID samples before current read results and the browsable node index.
 fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
     let history = value[field].as_array_mut().context("无效的会话")?;
     let messages = std::mem::take(history);
@@ -55,6 +55,16 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
         history.push(messages[latest].clone());
     }
     value["compacted"] = json!({"history":true,"browse_for_omitted_nodes":false});
+    if tokens(&value.to_string()) > available
+        && let Some(commits) = value
+            .pointer_mut("/run_progress/recent_commits")
+            .and_then(Value::as_array_mut)
+    {
+        for commit in commits.iter_mut().filter_map(Value::as_object_mut) {
+            commit.remove("changed_ids");
+            commit.remove("removed_ids");
+        }
+    }
     for field in ["recent_reads", "nodes"] {
         if tokens(&value.to_string()) <= available {
             break;
@@ -88,6 +98,26 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compression_prefers_current_layout_to_past_id_samples() {
+        let mut context = json!({
+            "conversation":[{"role":"user","body":"调整侧栏"}],
+            "run_progress":{"recent_commits":[{
+                "committed":5,"label":"侧栏","changed_ids":vec!["x".repeat(128);16],
+                "changed_count":16,"removed_ids":["old"],"removed_count":1
+            }],"reworked_ids":["title"]},
+            "last_tool_result":{"committed":5,"layout":[{"id":"title","lines":1}]},
+            "nodes":[{"id":"title"}]
+        });
+        compact(&mut context, 200, "conversation").unwrap();
+        assert!(tokens(&context.to_string()) <= 200);
+        let progress = &context["run_progress"];
+        assert_eq!(progress["recent_commits"][0]["changed_count"], 16);
+        assert_eq!(progress["reworked_ids"], json!(["title"]));
+        assert_eq!(context["last_tool_result"]["layout"][0]["lines"], 1);
+        assert_eq!(context["nodes"][0]["id"], "title");
+    }
 
     #[test]
     fn review_retains_original_and_latest_brief_without_author_messages() {

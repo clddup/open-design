@@ -198,6 +198,43 @@ pub(super) fn text_issues(scene: &Scene) -> (Value, Value, Value) {
     (issues.into(), counts, contrast_counts)
 }
 
+fn local_geometry(n: &Node) -> Value {
+    json!({"id":n.id,"parent":n.parent,"local_xywh":[n.x,n.y,n.width,n.height],"fill":n.fill})
+}
+
+// Measure the committed projection, not the requested geometry. A replacement
+// batch may include identical containers, which are not new edits.
+pub(super) fn receipt(e: &Editor, label: &str, edit: &Edit, inverse: &Edit) -> Value {
+    const SAMPLE: usize = 16;
+    let updated = inverse.put.iter().filter_map(|old| {
+        let current = e.doc.nodes().get(&old.id)?;
+        (current != old).then_some(&old.id)
+    });
+    let mut changed_ids = Vec::new();
+    let mut count = 0;
+    for id in updated.chain(&inverse.remove) {
+        count += 1;
+        if changed_ids.len() < SAMPLE {
+            changed_ids.push(id);
+        }
+    }
+    let layout: Vec<_> = changed_ids
+        .iter()
+        .filter_map(|id| {
+            let mut item = local_geometry(e.doc.resolved(id)?);
+            if let Some(metrics) = e.scene.text_metrics(id) {
+                item["lines"] = json!(metrics.lines);
+                item["overflow"] = json!(metrics.overflow);
+                item["clipped_by"] = json!(metrics.clipped_by);
+            }
+            Some(item)
+        })
+        .collect();
+    json!({"committed":e.doc.revision(),"label":label,
+        "changed_ids":changed_ids,"changed_count":count,"layout":layout,
+        "removed_ids":&edit.remove[..edit.remove.len().min(SAMPLE)],"removed_count":edit.remove.len()})
+}
+
 pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {
     let mut entries = Vec::new();
     for n in doc.rendered(None) {
@@ -207,7 +244,7 @@ pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {
         if !is_selected && (entries.len() >= 80 || doc.nodes().get(&n.id) == Some(n)) {
             continue;
         }
-        entries.push(json!({"id":n.id,"parent":n.parent,"local_xywh":[n.x,n.y,n.width,n.height],"fill":n.fill}));
+        entries.push(local_geometry(n));
         if entries.len() == 144 {
             break;
         }

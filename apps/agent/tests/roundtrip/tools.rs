@@ -217,6 +217,9 @@ fn direct_changes_append_a_board_and_edit_without_empty_lists() {
         );
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 4);
+        assert_eq!(ctx["last_tool_result"]["removed_ids"], json!(["form"]));
+        assert_eq!(ctx["last_tool_result"]["changed_count"], 0);
+        assert_eq!(ctx["last_tool_result"]["layout"], json!([]));
         assert_eq!(ctx["nodes"].as_array().unwrap().len(), 2);
         assert_eq!(&ctx["nodes"][0], original);
         serve(stream, vec![answer("已修改")]);

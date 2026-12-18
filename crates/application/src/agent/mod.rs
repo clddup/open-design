@@ -491,7 +491,8 @@ impl Run {
             (&label, task),
             selected,
         )?;
+        let receipt = inspect::receipt(e, &label, &changes, &inverse);
         e.record(task, inverse);
-        Ok(json!({"committed":e.doc.revision(),"label":label}))
+        Ok(receipt)
     }
 }

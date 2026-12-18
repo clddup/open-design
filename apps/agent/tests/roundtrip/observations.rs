@@ -67,7 +67,11 @@ fn latest_edit_remains_visible_outside_the_first_page_of_a_large_design() {
             })
             .collect();
         serve(stream, vec![tool("edit", json!({"changes":{"put":nodes}}))]);
-        let (stream, _) = author_request(&listener);
+        let (stream, many) = author_request(&listener);
+        let result = &many["last_tool_result"];
+        assert_eq!(result["changed_count"], 132);
+        assert_eq!(result["layout"].as_array().unwrap().len(), 16);
+        assert_eq!(result["changed_ids"].as_array().unwrap().len(), 16);
         serve(
             stream,
             vec![tool(
@@ -290,4 +294,53 @@ fn missing_inspect_ids_do_not_discard_valid_reads_or_abort_follow_up_edits() {
     provider.join().unwrap();
     drop(host);
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn sidebar_edits_report_current_layout_and_rewrites_without_another_inspection() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![label(54., true)]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["label"]}))]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![label(320., true)]);
+        let (stream, fixed) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
+        let (stream, checked) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":[{"id":"label","y":28}]}))],
+        );
+        let (stream, moved) = author_request(&listener);
+        serve(stream, vec![answer("标题已改成一行并对齐。")]);
+        (fixed, checked, moved)
+    });
+    until(&mut host, |h| !h.running());
+    let (fixed, checked, moved) = provider.join().unwrap();
+    let snapshot = host.snapshot().unwrap();
+    assert_eq!(snapshot.revision, 3);
+    assert_eq!(snapshot.messages.last().unwrap().role, "status");
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+
+    let receipt = &fixed["last_tool_result"];
+    assert_eq!(receipt["changed_ids"], json!(["label"]));
+    let item = &receipt["layout"][0];
+    assert_eq!(item["id"], "label");
+    assert_eq!(item["local_xywh"], json!([12., 16., 320., 48.]));
+    assert_eq!(item["lines"], 1);
+    assert_eq!(item["overflow"], false);
+    assert_eq!(
+        checked["run_progress"]["recent_commits"][1]["changed_ids"],
+        json!(["label"])
+    );
+    assert!(
+        checked["run_progress"]["recent_commits"][1]
+            .get("layout")
+            .is_none()
+    );
+    assert_eq!(moved["last_tool_result"]["layout"][0]["local_xywh"][1], 28.);
+    assert_eq!(moved["run_progress"]["reworked_ids"], json!(["label"]));
 }

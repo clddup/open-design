@@ -81,7 +81,11 @@ impl Budget {
             if self.commits.len() == 6 {
                 self.commits.pop_front();
             }
-            self.commits.push_back(result.clone());
+            let mut summary = result.clone();
+            if let Some(fields) = summary.as_object_mut() {
+                fields.remove("layout");
+            }
+            self.commits.push_back(summary);
         } else if let Some(key) = read.filter(|_| result.get("failed").is_none()) {
             self.repeats = self.reads.iter().filter(|r| **r == key).count();
             if self.reads.len() == 6 {
@@ -92,12 +96,33 @@ impl Budget {
         Ok(())
     }
 
+    // A read between edits is fine, but a revision from another writer breaks
+    // the sequence. Reworking a layer is evidence for the model, not a veto.
+    fn reworked_ids(&self) -> Option<Vec<&Value>> {
+        let mut recent = self.commits.iter().rev();
+        let mut ids: Vec<&Value> = Vec::new();
+        for offset in 0..3 {
+            let commit = recent.next()?;
+            if commit["committed"].as_u64()? != self.revision?.checked_sub(offset)? {
+                return None;
+            }
+            let changed = commit["changed_ids"].as_array()?;
+            if offset == 0 {
+                ids.extend(changed);
+            } else {
+                ids.retain(|id| changed.contains(id));
+            }
+        }
+        Some(ids)
+    }
+
     pub fn begin(&mut self, context: &mut Value) {
         self.used += 1;
         context["run_progress"] = json!({
             "turn": self.used,
             "remaining_after_this": self.limit - self.used,
             "recent_commits": self.commits,
+            "reworked_ids": self.reworked_ids().unwrap_or_default(),
             "repeated_read": self.repeats > 0,
         });
     }
@@ -106,6 +131,25 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rework_ignores_reads_but_never_spans_another_writers_revision() -> Result<()> {
+        let mut budget = Budget::new(32);
+        for rev in [1, 2, 3, 5, 6] {
+            let result = json!({"committed":rev,"changed_ids":["title",format!("row-{rev}")]});
+            budget.record(None, &json!({"revision":rev,"last_tool_result":result}))?;
+            let mut context = json!({"revision":rev});
+            budget.record(Some(Read::Browse(0)), &context)?;
+            budget.begin(&mut context);
+            let expected = if rev == 3 {
+                json!(["title"])
+            } else {
+                json!([])
+            };
+            assert_eq!(context["run_progress"]["reworked_ids"], expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn another_writer_or_a_rejected_edit_never_extends_the_window() -> Result<()> {
