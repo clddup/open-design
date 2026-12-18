@@ -139,6 +139,101 @@ fn failure_can_be_edited_without_an_automatic_retry() -> Result<()> {
 }
 
 #[test]
+fn streamed_thinking_keeps_the_toggle_still_and_bounds_expanded_text() -> Result<()> {
+    let (_dir, mut app) = example()?;
+    app.state.messages = vec![message("user", "设计登录页")];
+    app.state.activity.progress.as_mut().unwrap().phase = Phase::Thinking;
+    let mut target = Offscreen::new(1098., 720., 1.).unwrap();
+    let mut ctx = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    let mut top = None;
+    for chunk in [
+        "Review the spacing of the header and the form. ".repeat(4),
+        "\n\n检查图标和按钮的对齐关系。\n\n".repeat(7),
+        "1.2-5.6-7.9 0.4 ".repeat(15),
+        "检查所有输入框的边距。".repeat(13),
+    ] {
+        app.state.activity.thinking.push_str(&chunk);
+        let y = toggle_y(&mut ctx, &mut target, &mut app, "展开");
+        assert_eq!(y, *top.get_or_insert(y));
+    }
+    stage::save_capture(&target, "thinking-collapsed", &app)?;
+    click(&mut ctx, &mut target, &mut app, "展开");
+    let expanded = toggle_y(&mut ctx, &mut target, &mut app, "收起");
+    assert_eq!(expanded - top.unwrap(), 6. * 18.);
+    app.state
+        .activity
+        .thinking
+        .push_str(&"\n流式输出".repeat(80));
+    assert_eq!(toggle_y(&mut ctx, &mut target, &mut app, "收起"), expanded);
+    stage::save_capture(&target, "thinking-expanded", &app)?;
+    click(&mut ctx, &mut target, &mut app, "收起");
+    assert_eq!(
+        toggle_y(&mut ctx, &mut target, &mut app, "展开"),
+        top.unwrap()
+    );
+    Ok(())
+}
+
+fn toggle_y(ctx: &mut Context, target: &mut Offscreen, app: &mut Workbench, label: &str) -> f64 {
+    for _ in 0..4 {
+        ctx.frame(target, app);
+    }
+    ctx.accessibility()
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(label))
+        .and_then(|(_, n)| n.bounds())
+        .expect("thinking toggle")
+        .y0
+}
+
+#[test]
+fn scrolling_expanded_summary_preserves_reading_position_as_text_arrives() -> Result<()> {
+    let (_dir, mut app) = example()?;
+    app.state.messages.clear();
+    let activity = &mut app.state.activity;
+    activity.summary = true;
+    activity.progress.as_mut().unwrap().phase = Phase::Thinking;
+    activity.partial = "检查文字和颜色是否有足够的对比度。\n".repeat(12);
+    activity.partial.push_str(&"第二项\n".repeat(10));
+    let mut target = Offscreen::new(940., 720., 1.).unwrap();
+    let mut ctx = Context::new(Theme {
+        motion: 0.,
+        ..Theme::dark()
+    });
+    ctx.set_system_text_scale(1.25);
+    let folded = toggle_y(&mut ctx, &mut target, &mut app, "展开");
+    click(&mut ctx, &mut target, &mut app, "展开");
+    let y = toggle_y(&mut ctx, &mut target, &mut app, "收起");
+    stage::save_capture(&target, "thinking-zoom", &app)?;
+    assert!((y - folded - 135.).abs() <= 1., "{folded} to {y}");
+    let sample = |target: &Offscreen| {
+        let image = target.snapshot();
+        image
+            .pixels
+            .chunks_exact(image.width as usize)
+            .skip(y as usize - 110)
+            .take(80)
+            .flat_map(|row| row[730..840].iter().copied())
+            .collect::<Vec<_>>()
+    };
+    let latest = sample(&target);
+    ctx.input.pointer = Some((770., y as f32 - 90.));
+    ctx.input.scroll = -280.;
+    assert_eq!(toggle_y(&mut ctx, &mut target, &mut app, "收起"), y);
+    let previous = sample(&target);
+    assert!(previous != latest, "wheel should reveal earlier text");
+    app.state.activity.partial.push_str(&"新内容\n".repeat(20));
+    assert_eq!(toggle_y(&mut ctx, &mut target, &mut app, "收起"), y);
+    assert!(sample(&target) == previous, "reading position moved");
+    stage::save_capture(&target, "thinking-scrolled", &app)?;
+    Ok(())
+}
+
+#[test]
 fn thinking_preview_is_live_and_can_expand_without_hiding_the_reply() -> Result<()> {
     let (_dir, mut app) = example()?;
     let a = &mut app.state.activity;

@@ -11,6 +11,7 @@ use storage::Message;
 pub(super) struct Timeline {
     expanded: HashSet<usize>,
     show_thinking: bool,
+    thinking_height: f32,
     images: HashMap<String, Bitmap>,
 }
 
@@ -76,8 +77,10 @@ impl Timeline {
         } else {
             &activity.thinking
         };
+        let preview = preview.trim();
         if preview.is_empty() {
             self.show_thinking = false;
+            self.thinking_height = 0.;
         } else if !thinking {
             self.thinking_preview(ui, preview, false);
         }
@@ -93,8 +96,8 @@ impl Timeline {
     }
 
     fn thinking_preview(&mut self, ui: &mut Ui<'_>, text: &str, active: bool) {
-        let start = text.char_indices().rev().nth(95).map_or(0, |(i, _)| i);
         let theme = ui.theme();
+        let line = THINKING_LINE * theme.text_scale;
         let caption = if self.show_thinking {
             "收起"
         } else if active {
@@ -109,20 +112,9 @@ impl Timeline {
         };
         ui.column().w_fill().px(14).gap(3).children(|ui| {
             if self.show_thinking || active {
-                let clipped;
-                let latest = if !self.show_thinking && start > 0 {
-                    clipped = format!("…{}", &text[start..]);
-                    &clipped
-                } else {
-                    text
-                };
-                ui.text(latest)
-                    .line_height(18)
-                    .text_size(12)
-                    .muted()
-                    .selectable();
+                self.thinking_body(ui, text, line);
             }
-            if !active || start > 0 || self.show_thinking {
+            if !active || self.thinking_height > 2. * line || self.show_thinking {
                 ui.with_theme(
                     cpui::Theme {
                         foreground: theme.muted_foreground,
@@ -137,6 +129,42 @@ impl Timeline {
                 );
             }
         });
+    }
+
+    fn thinking_body(&mut self, ui: &mut Ui<'_>, text: &str, line: f32) {
+        let preview = 2. * line;
+        let limit = 8. * line;
+        let height = if self.show_thinking {
+            ui.scroll()
+                .w_fill()
+                .h(self.thinking_height.clamp(preview, limit))
+                .scrollbar_gutter()
+                .stick_to_end()
+                .children(|ui| thinking_text(ui, text))
+        } else {
+            // Anchor wrapped lines to the bottom without stealing wheel events from the chat.
+            ui.column()
+                .w_fill()
+                .h(preview)
+                .overflow_hidden()
+                .children(|ui| {
+                    ui.column()
+                        .absolute()
+                        .inset_x(0)
+                        .bottom(0)
+                        .min_h(preview)
+                        .children(|ui| {
+                            let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                            thinking_text(ui, &compact)
+                        })
+                })
+        };
+        // CPUI reports the previous layout; ignore the initial unmeasured frame.
+        let height = height.min(limit);
+        if height > 0. && height != self.thinking_height {
+            self.thinking_height = height;
+            ui.request_repaint();
+        }
     }
 
     fn user(&mut self, ui: &mut Ui<'_>, msg: &Message, state: &Snapshot, width: f32) {
@@ -263,6 +291,19 @@ impl Timeline {
             .icon(Icon::Edit)
             .clicked()
     }
+}
+
+const THINKING_LINE: f32 = 18.;
+
+fn thinking_text(ui: &mut Ui<'_>, text: &str) -> f32 {
+    ui.text(text)
+        .line_height(THINKING_LINE)
+        .text_size(12)
+        .muted()
+        .selectable()
+        .response()
+        .rect()
+        .h
 }
 
 fn reply(ui: &mut Ui<'_>, body: &str) {
