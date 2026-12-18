@@ -63,7 +63,7 @@ fn base_url(url: &str) -> Result<Url> {
         .into_iter()
         .find_map(|p| path.strip_suffix(&format!("/{}", p.path())))
         .unwrap_or(path);
-    let directory = if root.is_empty() {
+    let directory = if path.is_empty() {
         "/v1/".into()
     } else {
         format!("{root}/")
@@ -123,11 +123,13 @@ impl Gateway {
     }
 
     pub fn settings(&self) -> (Provider, String, bool) {
-        (
-            self.provider,
-            self.base.as_str().trim_end_matches('/').into(),
-            !self.key.is_empty(),
-        )
+        // A bare origin defaults to /v1, so keep explicit unversioned endpoints intact.
+        let address = if self.base.path() == "/" {
+            format!("{}{}", self.base, self.provider.path())
+        } else {
+            self.base.as_str().trim_end_matches('/').to_owned()
+        };
+        (self.provider, address, !self.key.is_empty())
     }
 
     pub(super) fn authorize(&self, req: RequestBuilder) -> RequestBuilder {
@@ -213,6 +215,19 @@ fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_root_endpoints_round_trip_without_inserting_a_version() -> Result<()> {
+        for p in [Provider::OpenAi, Provider::Responses, Provider::Anthropic] {
+            let endpoint = format!("http://localhost:8080/{}", p.path());
+            let service = Gateway::connect(p.name(), &endpoint, String::new(), None)?;
+            assert_eq!(service.base.join("models")?.path(), "/models");
+            let (_, address, _) = service.settings();
+            let reopened = Gateway::connect(p.name(), &address, String::new(), None)?;
+            assert_eq!(reopened.base.join(p.path())?.as_str(), endpoint);
+        }
+        Ok(())
+    }
 
     #[test]
     fn bases_preserve_proxy_prefix_and_never_forward_a_saved_secret_to_another_service() {
