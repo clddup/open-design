@@ -321,6 +321,33 @@ fn review_board(edit: Value, other: &'static str, domain: &'static str) -> Value
 }
 
 #[test]
+fn logo_review_counts_only_pixels_changed_by_paths_on_this_board() {
+    let mark = json!({"id":"emblem","name":"Private","parent":"screen","x":0,"y":0,
+        "width":64,"height":64,"fill":"#000000","z":0,
+        "content":{"kind":"path","d":"M0 0H64V64H0Z"}});
+    for (cover, expected) in [(false, [256, 1024, 4096]), (true, [0, 0, 0])] {
+        let nodes = json!([
+            {"id":"screen","name":"Logo","x":80,"y":-32,"width":128,"height":128,
+             "fill":"#ffffff","z":0,"content":{"kind":"artboard"}},
+            mark,
+            {"id":"cover","name":"Cover","parent":"screen","x":if cover {0} else {64},"y":0,
+             "width":64,"height":64,"fill":"#112233","z":1,"content":{"kind":"rectangle"}},
+            {"id":"overlap","name":"Other","x":80,"y":-32,"width":128,"height":128,
+             "fill":"#aaaaaa","z":1,"content":{"kind":"artboard"}}
+        ]);
+        let ctx = review_board(
+            tool("edit", json!({"changes":{"put":nodes}})),
+            "cover",
+            "logo",
+        );
+        let captures = &ctx["design_captures"];
+        assert_eq!(captures[0]["logo_path_pixels"], json!(expected));
+        assert!(captures[1].get("logo_path_pixels").is_none());
+        assert!(!ctx.to_string().contains("Private"));
+    }
+}
+
+#[test]
 fn mobile_review_measures_clipped_layout_only_on_the_requested_full_board() {
     let ctx = review_board(mobile_screen(), "footer", "mobile");
     let captures = &ctx["design_captures"];

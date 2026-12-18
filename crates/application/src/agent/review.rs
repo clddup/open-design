@@ -67,9 +67,16 @@ fn web_components(e: &Editor, id: &str) -> Option<Value> {
     Some(json!({"groups":groups,"truncated":truncated}))
 }
 
+fn is_board(e: &Editor, id: &str) -> bool {
+    e.doc
+        .nodes()
+        .get(id)
+        .is_some_and(|n| matches!(n.content, Content::Artboard))
+}
+
 fn poster_images(e: &Editor, board: &str) -> Option<Value> {
     const LIMIT: usize = 12;
-    if !matches!(e.doc.nodes().get(board)?.content, Content::Artboard) {
+    if !is_board(e, board) {
         return None;
     }
     let mut images = Vec::new();
@@ -96,18 +103,31 @@ fn poster_images(e: &Editor, board: &str) -> Option<Value> {
 }
 
 impl Ticket {
-    fn description(&self, e: &Editor, id: &str, area: [f32; 4], number: usize) -> Value {
+    fn description(
+        &self,
+        e: &Editor,
+        store: &Store,
+        id: &str,
+        area: [f32; 4],
+        number: usize,
+    ) -> Result<Value> {
         let mut capture = json!({"id":id,"image_number":number,"world_xywh":area});
         let (key, sample) = match self.domain {
+            Some(Domain::Logo) if is_board(e, id) => {
+                let counts = e
+                    .scene
+                    .logo_path_pixels(&e.doc, id, |asset| store.asset(asset))?;
+                ("logo_path_pixels", Some(json!(counts)))
+            }
             Some(Domain::Web) => ("web_components", web_components(e, id)),
             Some(Domain::Mobile) => ("mobile_layout", mobile_layout(e, id, area)),
             Some(Domain::Poster) => ("poster_images", poster_images(e, id)),
-            _ => return capture,
+            _ => return Ok(capture),
         };
         if let Some(data) = sample {
             capture[key] = data;
         }
-        capture
+        Ok(capture)
     }
 
     fn key(&self) -> Key {
@@ -174,7 +194,7 @@ impl Run {
         for id in &ticket.ids {
             let (area, png) = e.scene.object_preview(id, 1920)?;
             let number = add(progress::object_name(&e.doc, id), png)?;
-            captures.push(ticket.description(e, id, area, number));
+            captures.push(ticket.description(e, store, id, area, number)?);
         }
         let mut context = json!({"revision":ticket.revision,"domain":ticket.domain,
             "design_captures":captures});

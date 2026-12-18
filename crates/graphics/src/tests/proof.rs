@@ -14,6 +14,38 @@ fn mark() -> Node {
     }
 }
 
+#[test]
+fn path_comparison_keeps_sibling_layout_and_rejects_an_unrelated_recording() -> Result<()> {
+    let mut root = board();
+    root.layout.stack = Some(Default::default());
+    let label = Node {
+        id: "label".into(),
+        z: 1,
+        ..child(Content::Rectangle)
+    };
+    let mut invisible = mark();
+    invisible.appearance.opacity = Some(0.);
+    let edit = Edit {
+        put: vec![root, invisible, label],
+        remove: vec![],
+    };
+    let mut doc = Document::default();
+    doc.apply(0, &edit)?;
+    let scene = Scene::new(&doc)?;
+    assert_eq!(
+        scene.logo_path_pixels(&doc, "board", |_| unreachable!())?,
+        [0, 0, 0]
+    );
+    let mut other = Document::default();
+    other.apply(0, &edit)?;
+    assert!(
+        scene
+            .logo_path_pixels(&other, "board", |_| unreachable!())
+            .is_err()
+    );
+    Ok(())
+}
+
 fn decoded(png: &[u8], bg: Color) -> Result<skia_safe::Surface> {
     let image = paint::decode(png)?;
     let mut surface = surfaces::raster_n32_premul(image.dimensions()).context("test surface")?;

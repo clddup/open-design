@@ -137,6 +137,15 @@ impl Resources {
         load: &mut impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Layer> {
         let children = self.children(doc, &root.id, load)?;
+        self.record_children(root, key, children)
+    }
+
+    fn record_children(
+        &mut self,
+        root: &Node,
+        key: BoardKey,
+        children: Children<'_>,
+    ) -> Result<Layer> {
         let bounds = scene_bounds(&children);
         let fonts = self.fonts.get_or_insert_with(typography::fonts);
         let mut recorder = PictureRecorder::new();

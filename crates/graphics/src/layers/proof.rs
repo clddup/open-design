@@ -6,6 +6,48 @@ const CELL: i32 = 272;
 const DISPLAY: i32 = 256;
 
 impl Scene {
+    /// Compare with the same resolved layout minus path leaves, not a reflowed document.
+    pub fn logo_path_pixels(
+        &self,
+        doc: &Document,
+        board: &str,
+        mut load: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<[usize; LOGO_SIZES.len()]> {
+        let layer = self.export_layer(board)?;
+        let (root, key) = doc
+            .boards()
+            .find(|(_, key)| *key == layer.key)
+            .context("logo measurement requires the captured board version")?;
+        let mut counts = [0; LOGO_SIZES.len()];
+        if !doc
+            .rendered(Some(board))
+            .any(|n| matches!(n.content, Content::Path { .. }))
+        {
+            return Ok(counts);
+        }
+        let mut resources = Resources::default();
+        let mut children = resources.children(doc, board, &mut load)?;
+        for siblings in children.values_mut() {
+            siblings.retain(|n| !matches!(n.content, Content::Path { .. }));
+        }
+        let without = resources.record_children(root, key, children)?;
+        let (bounds, original) = self.review_target(board)?;
+        for (count, size) in counts.iter_mut().zip(LOGO_SIZES) {
+            let a = sample(original, bounds, size)?;
+            let b = sample(&without.picture, bounds, size)?;
+            let before = a.peek_pixels().context("logo pixels")?;
+            let after = b.peek_pixels().context("logo comparison pixels")?;
+            for y in 0..size {
+                for x in 0..size {
+                    if before.get_color((x, y)) != after.get_color((x, y)) {
+                        *count += 1;
+                    }
+                }
+            }
+        }
+        Ok(counts)
+    }
+
     /// Each pair of rows shows the same raster samples over light and dark backgrounds.
     pub fn logo_proof(&self, ids: &[String]) -> Result<Vec<u8>> {
         let width = CELL * LOGO_SIZES.len() as i32;
