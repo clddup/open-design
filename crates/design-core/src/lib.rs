@@ -22,7 +22,7 @@ pub use typography::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
-pub enum Content {
+pub enum Content<T = String> {
     Artboard,
     Frame,
     /// A reusable container. Children form the definition.
@@ -46,7 +46,7 @@ pub enum Content {
         crop: Option<ImageCrop>,
     },
     Text {
-        text: String,
+        text: T,
         #[schemars(range(min = MIN_FONT, max = MAX_FONT))]
         size: f32,
         #[serde(default)]
@@ -89,7 +89,7 @@ fn validate_path(d: &str) -> Result<()> {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Node {
+pub struct Node<T = String> {
     /// Stable within the document. Reuse it to replace an object.
     pub id: String,
     pub name: String,
@@ -112,7 +112,7 @@ pub struct Node {
     #[serde(default)]
     #[schemars(range(min = 0, max = MAX_SIZE))]
     pub radius: f32,
-    pub content: Content,
+    pub content: Content<T>,
     #[serde(default)]
     pub appearance: Appearance,
     #[serde(default, skip_serializing_if = "Layout::is_default")]
@@ -123,10 +123,11 @@ pub struct Node {
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Edit {
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Edit<T = String> {
     /// Complete nodes for new or changed IDs only.
     #[serde(default)]
-    pub put: Vec<Node>,
+    pub put: Vec<Node<T>>,
     /// Include descendants explicitly when removing containers.
     #[serde(default)]
     pub remove: Vec<String>,

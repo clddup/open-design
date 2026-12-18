@@ -56,9 +56,11 @@ fn mixed_script_spans_are_validated_and_measured_at_paint_time() -> Result<()> {
     t.spans.push(Span {
         start: 7,
         end: 9,
-        color: Some("#cc2222".into()),
-        weight: Some(800),
-        size: Some(30.),
+        style: design_core::SpanStyle {
+            color: Some("#cc2222".into()),
+            weight: Some(800),
+            size: Some(30.),
+        },
     });
     t.line_height = Some(1.3);
     t.tracking = 1.;

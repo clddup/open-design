@@ -91,6 +91,15 @@ fn kind(value: &Value) -> &'static str {
 }
 
 fn branch<'a>(schema: &'a Value, value: &Value) -> &'a Value {
+    if let Some(tag) = value.get("kind")
+        && let Some(variants) = schema["oneOf"].as_array()
+        && let Some(variant) = variants.iter().find(|v| {
+            let field = &v["properties"]["kind"];
+            field.get("const") == Some(tag) || field["enum"][0] == *tag
+        })
+    {
+        return variant;
+    }
     schema["anyOf"]
         .as_array()
         .and_then(|variants| variants.iter().find(|s| s["type"] == kind(value)))
@@ -118,19 +127,62 @@ fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, Stri
             _ => break,
         }
     }
-    let mut path: String = path.to_string().chars().take(256).collect();
+    let path = path.to_string();
+    let (path, expected, actual) = detail(schema, value, &path)
+        .unwrap_or_else(|| (path, expected_type(schema).into(), kind(value).into()));
+    (path.chars().take(256).collect(), expected, actual)
+}
+
+// Serde buffers tagged enum contents. Recover the missing suffix only for rejected
+// inputs, from the generated schema of the selected branch.
+fn detail(schema: &Value, value: &Value, path: &str) -> Option<(String, String, String)> {
+    let schema = branch(schema, value);
+    let expected = expected_type(schema);
+    let actual = kind(value);
+    if schema.get("type").is_some()
+        && expected != actual
+        && !(expected == "integer" && (value.is_i64() || value.is_u64()))
+        && !(value.is_null()
+            && schema["type"]
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t == "null")))
+    {
+        return Some((path.into(), expected.into(), actual.into()));
+    }
+    if let (Some(items), Some(entry)) = (value.as_array(), schema.get("items")) {
+        return items
+            .iter()
+            .enumerate()
+            .find_map(|(i, item)| detail(entry, item, &format!("{path}[{i}]")));
+    }
     if let (Some(fields), Some(required)) = (value.as_object(), schema["required"].as_array())
         && let Some(key) = required
             .iter()
             .filter_map(Value::as_str)
             .find(|key| !fields.contains_key(*key))
     {
-        path.push('.');
-        path.push_str(key);
-        return (path, "required field".into(), "missing".into());
+        return Some((
+            format!("{path}.{key}"),
+            "required field".into(),
+            "missing".into(),
+        ));
     }
+    let fields = schema["properties"].as_object()?;
+    value.as_object()?.iter().find_map(|(key, item)| {
+        let path = format!("{path}.{key}");
+        match fields.get(key) {
+            Some(field) => detail(field, item, &path),
+            None if schema["additionalProperties"] == false => {
+                Some((path, "no additional field".into(), kind(item).into()))
+            }
+            None => None,
+        }
+    })
+}
+
+fn expected_type(schema: &Value) -> &str {
     let types = &schema["type"];
-    let expected = types
+    types
         .as_str()
         .or_else(|| {
             types
@@ -139,8 +191,7 @@ fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, Stri
                 .filter_map(Value::as_str)
                 .find(|t| *t != "null")
         })
-        .unwrap_or("value matching the tool schema");
-    (path, expected.into(), kind(value).into())
+        .unwrap_or("value matching the tool schema")
 }
 
 #[cfg(test)]

@@ -275,7 +275,7 @@ fn scale_node(n: &mut Node, factor: f32) -> Result<()> {
             *size *= factor;
             typography.tracking *= factor;
             for s in &mut typography.spans {
-                if let Some(size) = &mut s.size {
+                if let Some(size) = &mut s.style.size {
                     *size *= factor;
                 }
             }

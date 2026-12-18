@@ -197,6 +197,8 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String,
             json!(e.value),
             &format!("Set {path} between {} and {} inclusive.", e.min, e.max),
         )
+    } else if let Some(e) = error.downcast_ref::<design_core::SpanError>() {
+        span_issue(e, why)
     } else if let Some(e) = error.downcast_ref::<design_core::GradientError>() {
         let path = format!("edit.changes.put[{}].appearance.{}", e.index, e.field);
         issue(
@@ -213,6 +215,17 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String,
             json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."}),
         )
     }
+}
+
+fn span_issue(e: &design_core::SpanError, why: &str) -> (String, Value) {
+    issue(
+        why,
+        "invalid_span",
+        &format!("edit.changes.put[{}].content.{}", e.index, e.field),
+        e.expected.clone(),
+        e.actual.clone(),
+        "Use a plain string for uniform text. For mixed styles send text as an array of {text,color?,weight?,size?} runs with no typography.spans.",
+    )
 }
 
 fn parent_issue(e: &design_core::ParentError, why: &str) -> (String, Value) {

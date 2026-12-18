@@ -1,4 +1,6 @@
 use super::*;
+use serde_json::{Value, json};
+pub const MAX_SPANS: usize = 256;
 
 const MAX_TRACKING: f32 = 256.;
 const MIN_LINE: f32 = 0.5;
@@ -22,6 +24,7 @@ pub struct Typography {
     pub line_height: Option<f32>,
     pub align: Alignment,
     /// Sorted, disjoint character ranges, counted in Unicode scalar values.
+    #[schemars(length(max = MAX_SPANS))]
     pub spans: Vec<Span>,
 }
 
@@ -42,6 +45,13 @@ pub struct Span {
     pub start: usize,
     /// Exclusive.
     pub end: usize,
+    #[serde(flatten)]
+    pub style: SpanStyle,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SpanStyle {
+    /// #RRGGBB or #RRGGBBAA
     pub color: Option<String>,
     #[schemars(range(min = MIN_WEIGHT, max = MAX_WEIGHT))]
     pub weight: Option<u16>,
@@ -82,27 +92,107 @@ impl Typography {
                 MAX_LINE,
             )?;
         }
-        self.validate_spans(text)
+        self.validate_spans(text, index)
     }
 
-    fn validate_spans(&self, text: &str) -> Result<()> {
-        ensure!(self.spans.len() <= 256, "too many spans");
+    fn validate_spans(&self, text: &str, index: usize) -> Result<()> {
+        ensure!(
+            self.spans.len() <= MAX_SPANS,
+            SpanError {
+                index,
+                field: "typography.spans".into(),
+                expected: json!({"maxItems":MAX_SPANS}),
+                actual: json!(self.spans.len())
+            }
+        );
         let len = text.chars().count();
         let mut end = 0;
         for (i, span) in self.spans.iter().enumerate() {
+            let path = format!("typography.spans[{i}]");
             ensure!(
-                end <= span.start && span.start < span.end && span.end <= len,
-                "invalid spans[{i}] range"
+                end <= span.start && span.start < len,
+                SpanError {
+                    index,
+                    field: format!("{path}.start"),
+                    expected: json!({"minimum":end,"exclusiveMaximum":len}),
+                    actual: json!(span.start)
+                }
             );
             ensure!(
-                span.color.as_deref().is_none_or(valid_color)
-                    && span
-                        .weight
-                        .is_none_or(|w| (MIN_WEIGHT..=MAX_WEIGHT).contains(&w))
-                    && span.size.is_none_or(|s| (MIN_FONT..=MAX_FONT).contains(&s)),
-                "invalid spans[{i}] style"
+                span.start < span.end && span.end <= len,
+                SpanError {
+                    index,
+                    field: format!("{path}.end"),
+                    expected: json!({"minimum":span.start+1,"maximum":len}),
+                    actual: json!(span.end)
+                }
             );
+            span.style.validate(index, &path)?;
             end = span.end;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct SpanError {
+    pub index: usize,
+    pub field: String,
+    pub expected: Value,
+    pub actual: Value,
+}
+
+impl std::fmt::Display for SpanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "第 {} 个对象的 content.{} 不符合要求：{}",
+            self.index + 1,
+            self.field,
+            self.expected
+        )
+    }
+}
+
+impl std::error::Error for SpanError {}
+
+impl SpanStyle {
+    pub fn validate(&self, index: usize, path: &str) -> Result<()> {
+        let error = |field, expected, actual| SpanError {
+            index,
+            field: format!("{path}.{field}"),
+            expected,
+            actual,
+        };
+        if let Some(color) = &self.color {
+            ensure!(
+                valid_color(color),
+                error(
+                    "color",
+                    json!("#RRGGBB or #RRGGBBAA"),
+                    json!(color.chars().take(12).collect::<String>())
+                )
+            );
+        }
+        if let Some(weight) = self.weight {
+            ensure!(
+                (MIN_WEIGHT..=MAX_WEIGHT).contains(&weight),
+                error(
+                    "weight",
+                    json!({"minimum":MIN_WEIGHT,"maximum":MAX_WEIGHT}),
+                    json!(weight)
+                )
+            );
+        }
+        if let Some(size) = self.size {
+            ensure!(
+                (MIN_FONT..=MAX_FONT).contains(&size),
+                error(
+                    "size",
+                    json!({"minimum":MIN_FONT,"maximum":MAX_FONT}),
+                    json!(size)
+                )
+            );
         }
         Ok(())
     }

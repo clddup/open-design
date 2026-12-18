@@ -18,7 +18,9 @@ Use genuine content, not generic filler. Never use one raster screenshot as a wh
 Artboard coordinates are world-space. Child coordinates are parent-local, clipped to bounds.
 Only artboards have no parent. Name layers by meaning. Use ascending z to stack; use #RRGGBBAA for transparency.
 Use a frame for a card containing layers. Keep appearance alongside fill, not inside content.
-Use content.typography for text styling. Omit spans for uniform text; count Unicode scalars, not bytes.
+Use content.typography for paragraph styling. For uniform text use a string. For mixed styles use
+content.text as ordered runs, e.g. [{"text":"New "},{"text":"光","weight":800,"color":"#5945FF"}].
+Include all spaces and punctuation in the runs. Omit typography.spans; do not calculate offsets.
 For a new node send required fields and non-default options only. Each replacement is a full node:
 preserve the properties you want to keep. Omit unchanged nodes. Use unique short ASCII ids.
 Blur softens a layer and its children, not the backdrop. Keep labels and controls sharp.

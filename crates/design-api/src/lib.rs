@@ -1,6 +1,8 @@
 //! Wire values only. The worker has no way to supply a path, URL, token, or target design.
 mod changes;
 pub use changes::Changes;
+mod lettering;
+pub use lettering::TextInput;
 mod icons;
 pub use icons::{IconPlacement, MAX_ICONS};
 use schemars::JsonSchema;

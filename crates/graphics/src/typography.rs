@@ -197,15 +197,15 @@ fn add_runs(
     let mut pos = 0;
     for span in spans {
         let mut style = base.clone();
-        if let Some(color) = &span.color {
+        if let Some(color) = &span.style.color {
             let mut p = Paint::default();
             p.set_color(paint::color(color)?).set_anti_alias(true);
             style.set_foreground_paint(&p);
         }
-        if let Some(w) = span.weight {
+        if let Some(w) = span.style.weight {
             style.set_font_style(weight(w));
         }
-        if let Some(s) = span.size {
+        if let Some(s) = span.style.size {
             style.set_font_size(s);
         }
         let (start, end) = (offsets[span.start], offsets[span.end]);

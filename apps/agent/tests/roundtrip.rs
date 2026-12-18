@@ -480,3 +480,6 @@ mod tools;
 
 #[path = "roundtrip/recovery.rs"]
 mod recovery;
+
+#[path = "roundtrip/lettering.rs"]
+mod lettering;

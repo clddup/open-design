@@ -6,7 +6,7 @@ use serde::de::{self, value::MapAccessDeserializer};
 #[serde(untagged)]
 pub enum Changes {
     /// Add or replace complete nodes, or remove IDs.
-    Batch(Edit),
+    Batch(Edit<TextInput>),
     /// Move or resize existing nodes. Supply one entry per ID.
     Adjust(Vec<Adjustment>),
 }
@@ -80,7 +80,7 @@ impl<'de> de::Visitor<'de> for AdjustmentObject {
 impl Changes {
     pub fn into_edit(self, doc: &Document) -> anyhow::Result<Edit> {
         let items = match self {
-            Self::Batch(batch) => return Ok(batch),
+            Self::Batch(batch) => return lettering::compile(batch),
             Self::Adjust(items) => items,
         };
         anyhow::ensure!(
