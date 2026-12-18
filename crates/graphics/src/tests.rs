@@ -14,6 +14,8 @@ pub(super) fn board() -> Node {
         fill: "#ffffff".into(),
         radius: 0.,
         content: Content::Artboard,
+        layout: Default::default(),
+        styles: Default::default(),
         appearance: Appearance::default(),
     }
 }

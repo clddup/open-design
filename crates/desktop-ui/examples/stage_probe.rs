@@ -18,6 +18,8 @@ fn board() -> Node {
         fill: "#ffffff".into(),
         radius: 0.,
         content: Content::Artboard,
+        layout: Default::default(),
+        styles: Default::default(),
         appearance: Appearance::default(),
     }
 }
@@ -35,6 +37,8 @@ fn tile(i: i32) -> Node {
         radius: 4.,
         fill: format!("#{:06x}", (i * 1531) % 0xffffff),
         content: Content::Rectangle,
+        layout: Default::default(),
+        styles: Default::default(),
         appearance: Appearance::default(),
     };
     match i % 100 {

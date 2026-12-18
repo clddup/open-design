@@ -1,0 +1,140 @@
+use anyhow::Result;
+use design_core::*;
+use std::collections::BTreeMap;
+
+fn example() -> Result<Document> {
+    let mut package: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/reusable.json"))?;
+    let nodes: BTreeMap<String, Node> = serde_json::from_value(package["nodes"].take())?;
+    Document::restore(1, nodes)
+}
+
+fn change(node: Node) -> Edit {
+    Edit {
+        put: vec![node],
+        remove: vec![],
+    }
+}
+
+#[test]
+fn nested_layout_follows_master_and_style_changes_without_materializing_copies() -> Result<()> {
+    let mut doc = example()?;
+    assert_eq!(doc.rendered(Some("screen")).count(), 7);
+    let secondary = doc.resolved("secondary").unwrap();
+    assert_eq!(
+        (secondary.x, secondary.y, secondary.width),
+        (30., 92., 340.)
+    );
+    let label = doc.resolved("primary/label").unwrap();
+    assert_eq!((label.x, label.y, label.width), (34., 14., 292.));
+    assert_eq!(label.fill, "#ffffff");
+    assert!(
+        matches!(&label.content,Content::Text{text,size:18.,typography,..} if text=="立即开始" && typography.weight==Some(600))
+    );
+    let mut master = doc.nodes()["button"].clone();
+    master.fill = "#ff5511".into();
+    master.layout.stack.as_mut().unwrap().gap = 18.;
+    let undo = doc.apply(1, &change(master))?;
+    assert_eq!(doc.resolved("primary").unwrap().fill, "#ff5511");
+    assert_eq!(doc.resolved("secondary").unwrap().fill, "#152131");
+    assert_eq!(doc.resolved("secondary/label").unwrap().x, 44.);
+    doc.apply(2, &undo)?;
+    assert_eq!(doc.resolved("secondary/label").unwrap().x, 34.);
+    let mut ink = doc.nodes()["ink"].clone();
+    ink.fill = "#ffeedd".into();
+    doc.apply(3, &change(ink))?;
+    assert_eq!(doc.resolved("primary/label").unwrap().fill, "#ffeedd");
+    assert_eq!(doc.nodes()["label"].fill, "#333333");
+    assert!(!doc.nodes().contains_key("primary/label"));
+    Ok(())
+}
+
+#[test]
+fn local_only_does_not_reflow_unselected_siblings_or_mutate_remote_instances() -> Result<()> {
+    let mut doc = example()?;
+    for id in ["primary", "button", "ink"] {
+        let mut node = doc.nodes()[id].clone();
+        node.height += 10.;
+        node.fill = "#fedcba".into();
+        let err = doc
+            .commit_scoped(1, &change(node), Some(&[id.to_string()]), |_| Ok(()))
+            .unwrap_err();
+        assert!(err.to_string().contains("outside selection"), "{err}");
+        assert_eq!(doc.revision(), 1);
+        assert_eq!(doc.resolved("secondary").unwrap().y, 92.);
+        assert_eq!(doc.resolved("primary/label").unwrap().fill, "#ffffff");
+    }
+    let mut instance = doc.nodes()["primary"].clone();
+    if let Content::Instance { overrides, .. } = &mut instance.content {
+        overrides[0].text = Some("继续".into());
+    }
+    doc.commit_scoped(1, &change(instance), Some(&["primary".into()]), |_| Ok(()))?;
+    assert!(
+        matches!(&doc.resolved("primary/label").unwrap().content,Content::Text{text,..} if text=="继续")
+    );
+    Ok(())
+}
+
+#[test]
+fn dangling_links_cycles_and_invalid_overrides_fail_atomically() -> Result<()> {
+    let mut doc = example()?;
+    let mut cyclic = doc.nodes()["primary"].clone();
+    cyclic.parent = Some("button".into());
+    assert!(doc.apply(1, &change(cyclic)).is_err());
+    for id in ["button", "ink", "label"] {
+        assert!(
+            doc.apply(
+                1,
+                &Edit {
+                    put: vec![],
+                    remove: vec![id.into()]
+                }
+            )
+            .is_err()
+        );
+    }
+    let mut instance = doc.nodes()["primary"].clone();
+    if let Content::Instance { overrides, .. } = &mut instance.content {
+        overrides[0].target = "ink".into();
+    }
+    assert!(doc.apply(1, &change(instance)).is_err());
+    let mut source = doc.nodes()["ink"].clone();
+    source.styles.text_from = Some("label".into());
+    assert!(doc.apply(1, &change(source)).is_err());
+    assert_eq!(doc.revision(), 1);
+    assert_eq!(doc.rendered(Some("screen")).count(), 7);
+    Ok(())
+}
+
+#[test]
+fn stack_distributes_remaining_space_after_limits_and_ignores_absolute_layers() -> Result<()> {
+    let mut doc = example()?;
+    let mut first = doc.nodes()["primary"].clone();
+    let mut second = doc.nodes()["secondary"].clone();
+    first.layout.grow = 1.;
+    second.layout.grow = 2.;
+    first.layout.max = Some([200., 70.]);
+    let overlay = Node {
+        id: "overlay".into(),
+        layout: Layout {
+            absolute: true,
+            ..Default::default()
+        },
+        x: 5.,
+        y: 9.,
+        ..first.clone()
+    };
+    doc.apply(
+        1,
+        &Edit {
+            put: vec![first, second, overlay],
+            remove: vec![],
+        },
+    )?;
+    let a = doc.resolved("primary").unwrap();
+    let b = doc.resolved("secondary").unwrap();
+    assert_eq!((a.width, a.height), (200., 70.));
+    assert_eq!((b.y, b.height), (106., 170.));
+    assert_eq!(doc.resolved("overlay").unwrap().x, 5.);
+    Ok(())
+}

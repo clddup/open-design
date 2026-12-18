@@ -1,5 +1,10 @@
 //! The document owns geometry and paint order. No UI or renderer handles live here.
 mod appearance;
+mod components;
+mod layout;
+mod projection;
+pub use components::*;
+pub use layout::*;
 mod typography;
 use anyhow::{Result, ensure};
 pub use appearance::*;
@@ -13,6 +18,14 @@ pub use typography::*;
 pub enum Content {
     Artboard,
     Frame,
+    /// A reusable container. Children form the definition.
+    Component,
+    /// A live reference. Set width and height for its own layout; use overrides for content.
+    Instance {
+        component: String,
+        #[serde(default)]
+        overrides: Vec<Override>,
+    },
     /// A logical container with no background.
     Group,
     Rectangle,
@@ -85,6 +98,10 @@ pub struct Node {
     pub content: Content,
     #[serde(default)]
     pub appearance: Appearance,
+    #[serde(default, skip_serializing_if = "Layout::is_default")]
+    pub layout: Layout,
+    #[serde(default, skip_serializing_if = "Styles::is_empty")]
+    pub styles: Styles,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -99,6 +116,8 @@ pub struct Edit {
 pub struct Document {
     revision: u64,
     nodes: BTreeMap<String, Node>,
+    #[serde(skip)]
+    projection: projection::Projection,
 }
 
 impl Node {
@@ -129,6 +148,8 @@ impl Node {
         );
         ensure!(valid_color(&self.fill), "{}: invalid fill", self.id);
         self.appearance.validate()?;
+        self.layout.validate(is_container(self))?;
+        self.validate_links()?;
         ensure!(
             matches!(self.content, Content::Artboard) == self.parent.is_none(),
             "{}: only artboards may be roots",
@@ -183,7 +204,12 @@ impl Document {
             node.validate()?;
             check_ancestry(node, &|id| nodes.get(id))?;
         }
-        Ok(Self { revision, nodes })
+        let projection = projection::Projection::build(&nodes, None)?;
+        Ok(Self {
+            revision,
+            nodes,
+            projection,
+        })
     }
 
     pub fn revision(&self) -> u64 {
@@ -194,7 +220,7 @@ impl Document {
     }
 
     /// Prepare the inverse without cloning unaffected objects or mutating history.
-    pub fn prepare(&self, base: u64, edit: &Edit) -> Result<Edit> {
+    fn inverse(&self, base: u64, edit: &Edit) -> Result<Edit> {
         ensure!(
             base == self.revision,
             "conflict: current revision {}",
@@ -277,15 +303,38 @@ impl Document {
         edit: &Edit,
         persist: impl FnOnce(&Self) -> Result<T>,
     ) -> Result<(Edit, T)> {
-        let inverse = self.prepare(base, edit)?;
+        self.commit_scoped(base, edit, None, persist)
+    }
+
+    pub fn commit_scoped<T>(
+        &mut self,
+        base: u64,
+        edit: &Edit,
+        selection: Option<&[String]>,
+        persist: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<(Edit, T)> {
+        let inverse = self.inverse(base, edit)?;
+        let scope = selection
+            .map(|ids| projection::allowed_ids(self, ids, edit))
+            .transpose()?;
         let next = base
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("revision overflow"))?;
         self.patch(edit);
         self.revision = next;
-        match persist(self) {
+        let old = std::mem::take(&mut self.projection);
+        let result =
+            projection::Projection::build(&self.nodes, Some((&old, edit))).and_then(|next| {
+                if let Some(scope) = &scope {
+                    next.check_scope(&old, scope)?;
+                }
+                self.projection = next;
+                persist(self)
+            });
+        match result {
             Ok(output) => Ok((inverse, output)),
             Err(error) => {
+                self.projection = old;
                 self.patch(&inverse);
                 self.revision = base;
                 Err(error)
@@ -321,7 +370,7 @@ impl Document {
 fn is_container(n: &Node) -> bool {
     matches!(
         n.content,
-        Content::Frame | Content::Group | Content::Artboard
+        Content::Frame | Content::Group | Content::Artboard | Content::Component
     )
 }
 
@@ -352,6 +401,8 @@ mod tests {
             fill: "#000000".into(),
             radius: 0.,
             parent: None,
+            layout: Default::default(),
+            styles: Default::default(),
             appearance: Default::default(),
             content: Content::Artboard,
         }

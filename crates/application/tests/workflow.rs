@@ -278,3 +278,46 @@ fn model_configuration_stays_in_memory_and_invalid_replacements_are_atomic() -> 
     );
     Ok(())
 }
+
+#[test]
+fn instance_text_override_is_undoable_without_changing_master_or_sibling() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    let file = dir.0.join("work.opendesign");
+    fs::write(
+        &file,
+        include_bytes!("../../../tests/fixtures/reusable.json"),
+    )?;
+    host.handle(Command::Import(file))?;
+    let current = host.snapshot()?;
+    assert_eq!(current.scene.hit((80., 48.)), Some("primary"));
+    assert_eq!(current.scene.text("primary"), Some("立即开始"));
+    assert_eq!(
+        current.scene.focus(&["primary".into()]),
+        Some([30., 24., 340., 56.])
+    );
+    let before = current.scene.png(1240)?;
+    host.handle(Command::Change(
+        Selection {
+            design: current.current.design,
+            base: current.revision,
+            ids: vec!["primary".into()],
+        },
+        Action::Text("继续设计".into()),
+    ))?;
+    let new = host.snapshot()?.scene;
+    assert_eq!(new.text("primary"), Some("继续设计"));
+    assert_eq!(new.text("secondary"), Some("查看示例"));
+    assert_eq!(new.text("label"), Some("private default"));
+    assert_ne!(before, new.png(1240)?);
+    host.handle(Command::Undo)?;
+    assert_eq!(before, host.snapshot()?.scene.png(1240)?);
+    host.handle(Command::Redo)?;
+    let export = dir.0.join("reexport.opendesign");
+    host.handle(Command::Export(export.clone(), Format::Design))?;
+    let raw = fs::read_to_string(&export)?;
+    assert!(!raw.contains("primary/label"));
+    host.handle(Command::Import(export))?;
+    assert_eq!(host.snapshot()?.scene.png(1240)?, new.png(1240)?);
+    Ok(())
+}

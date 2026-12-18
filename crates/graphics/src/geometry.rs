@@ -129,6 +129,9 @@ impl Scene {
             .iter()
             .rev()
             .find(|h| {
+                if h.id.contains('/') {
+                    return false;
+                }
                 let mut current = Some(*h);
                 while let Some(item) = current {
                     if !item.contains(p) {
@@ -148,11 +151,22 @@ impl Scene {
             .map(|h| h.name.as_str())
     }
 
+    /// Direct editing of a one-label instance creates an override, not an edit of its master.
+    pub fn editable_text(&self, id: &str) -> Option<(&str, &str)> {
+        let mut matches = self.hits.iter().filter_map(|h| {
+            let text = h.text.as_deref()?;
+            if h.id == id {
+                return Some((h.id.as_str(), text));
+            }
+            let (owner, target) = h.id.split_once('/')?;
+            (owner == id && !target.contains('/')).then_some((target, text))
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
     pub fn text(&self, id: &str) -> Option<&str> {
-        self.hits
-            .iter()
-            .find(|h| h.id == id)
-            .and_then(|h| h.text.as_deref())
+        self.editable_text(id).map(|(_, text)| text)
     }
 
     pub fn parent_delta(&self, id: &str, delta: (f32, f32)) -> Result<(f32, f32)> {

@@ -73,13 +73,18 @@ impl Scene {
         Self::with_assets(doc, |_| anyhow::bail!("missing asset resolver"))
     }
 
-    pub fn with_assets(
+    pub fn with_assets(doc: &Document, load: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
+        Self::for_board(doc, None, load)
+    }
+
+    pub fn for_board(
         doc: &Document,
+        board: Option<&str>,
         mut load: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         let mut images = BTreeMap::new();
         let mut children = Children::new();
-        for node in doc.nodes().values() {
+        for node in doc.rendered(board) {
             if let Content::Image { asset, .. } = &node.content
                 && !images.contains_key(asset)
             {
@@ -128,7 +133,8 @@ impl Scene {
             .iter()
             .filter(move |hit| {
                 let r = &hit.bounds;
-                r.left >= x.min(u)
+                !hit.id.contains('/')
+                    && r.left >= x.min(u)
                     && r.top >= y.min(v)
                     && r.right <= x.max(u)
                     && r.bottom <= y.max(v)

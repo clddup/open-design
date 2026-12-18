@@ -46,19 +46,18 @@ impl Action {
             }
             Self::Copy | Self::Delete => return self.subtrees(doc, nodes),
             Self::Align => {
+                for n in &mut nodes {
+                    detach_position(doc, n)?;
+                }
                 align_left(&mut nodes)?;
                 "左对齐"
             }
             Self::Text(value) => {
-                edit_text(&mut nodes, value)?;
+                edit_text(scene, &mut nodes, value)?;
                 "编辑文字"
             }
             Self::Move(dx, dy) => {
-                for n in &mut nodes {
-                    let (dx, dy) = scene.parent_delta(&n.id, (dx, dy))?;
-                    n.x += dx;
-                    n.y += dy;
-                }
+                translate(&mut nodes, doc, scene, (dx, dy))?;
                 "移动"
             }
             Self::Scale(factor) => {
@@ -91,6 +90,7 @@ impl Action {
         for id in ids {
             let mut n = doc.nodes()[&id].clone();
             n.id = names[&id].clone();
+            n.remap_links(&names);
             if let Some(parent) = n.parent.as_ref().and_then(|p| names.get(p)) {
                 n.parent = Some(parent.clone());
             } else {
@@ -145,17 +145,34 @@ fn place_image(doc: &Document, nodes: &mut Vec<Node>, asset: String) -> Result<(
     Ok(())
 }
 
-fn edit_text(nodes: &mut [Node], value: String) -> Result<()> {
-    ensure!(nodes.len() == 1, "请选择一段文字");
-    let Some(Content::Text {
-        text, typography, ..
-    }) = nodes.first_mut().map(|n| &mut n.content)
-    else {
-        anyhow::bail!("请选择文字")
+fn edit_text(scene: &Scene, nodes: &mut [Node], value: String) -> Result<()> {
+    let [node] = nodes else {
+        anyhow::bail!("请选择一段文字")
     };
-    if *text != value {
-        typography.spans.clear();
-        *text = value;
+    match &mut node.content {
+        Content::Text {
+            text, typography, ..
+        } => {
+            if *text != value {
+                typography.spans.clear();
+                *text = value;
+            }
+        }
+        Content::Instance { overrides, .. } => {
+            let (target, _) = scene
+                .editable_text(&node.id)
+                .context("实例没有唯一可编辑的文字")?;
+            if let Some(entry) = overrides.iter_mut().find(|e| e.target == target) {
+                entry.text = Some(value);
+            } else {
+                overrides.push(design_core::Override {
+                    target: target.into(),
+                    text: Some(value),
+                    fill: None,
+                });
+            }
+        }
+        _ => anyhow::bail!("请选择文字"),
     }
     Ok(())
 }
@@ -176,6 +193,7 @@ fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
 }
 
 fn scale_node(n: &mut Node, factor: f32) -> Result<()> {
+    n.layout.scale(factor);
     n.width *= factor;
     n.height *= factor;
     n.radius *= factor;
@@ -236,6 +254,8 @@ fn artboard(doc: &Document) -> Node {
         z: 0,
         radius: 0.,
         fill: "#ffffff".into(),
+        layout: Default::default(),
+        styles: Default::default(),
         appearance: Default::default(),
         content: Content::Artboard,
     }
@@ -264,6 +284,8 @@ fn heading(doc: &Document, node: Option<&Node>, text: String) -> Result<Node> {
         z: 100,
         radius: 0.,
         fill: "#18181b".into(),
+        layout: Default::default(),
+        styles: Default::default(),
         appearance: Default::default(),
         content: Content::Text {
             text,
@@ -282,6 +304,39 @@ fn align_left(nodes: &mut [Node]) -> Result<()> {
     let x = nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
     for n in nodes {
         n.x = x;
+    }
+    Ok(())
+}
+
+fn detach_position(doc: &Document, node: &mut Node) -> Result<()> {
+    if !node.layout.absolute
+        && node
+            .parent
+            .as_ref()
+            .and_then(|id| doc.resolved(id))
+            .is_some_and(|p| p.layout.stack.is_some())
+    {
+        let visible = doc.resolved(&node.id).context("找不到布局对象")?;
+        node.layout.absolute = true;
+        node.x = visible.x;
+        node.y = visible.y;
+        node.width = visible.width;
+        node.height = visible.height;
+    }
+    Ok(())
+}
+
+fn translate(
+    nodes: &mut [Node],
+    doc: &Document,
+    scene: &Scene,
+    (dx, dy): (f32, f32),
+) -> Result<()> {
+    for n in nodes {
+        detach_position(doc, n)?;
+        let (dx, dy) = scene.parent_delta(&n.id, (dx, dy))?;
+        n.x += dx;
+        n.y += dy;
     }
     Ok(())
 }

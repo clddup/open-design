@@ -1,0 +1,39 @@
+{
+  "format": "opendesign", "version": 1, "assets": {},
+  "nodes": {
+    "kit": {
+      "id": "kit", "name": "private library", "x": 500, "y": 0, "width": 400, "height": 300, "z": 0, "fill": "#ffffff",
+      "content": {"kind": "artboard"}
+    },
+    "ink": {
+      "id": "ink", "parent": "kit", "name": "private token", "x": 10, "y": 160, "width": 350, "height": 50, "z": 1, "fill": "#ffffff",
+      "content": {"kind": "text", "text": "private sample", "size": 18, "typography": {"weight": 600, "tracking": 0.5}}
+    },
+    "button": {
+      "id": "button", "parent": "kit", "name": "Button", "x": 10, "y": 24, "width": 160, "height": 56, "z": 2,
+      "fill": "#2946cf", "radius": 12, "content": {"kind": "component"},
+      "layout": {"stack": {"padding": [8, 14, 8, 14], "gap": 8, "align": "center"}}
+    },
+    "dot": {
+      "id": "dot", "parent": "button", "name": "Status", "x": 0, "y": 0, "width": 12, "height": 12, "z": 1,
+      "fill": "#adf781", "content": {"kind": "ellipse"}
+    },
+    "label": {
+      "id": "label", "parent": "button", "name": "Label", "x": 0, "y": 0, "width": 50, "height": 28, "z": 2,
+      "fill": "#333333", "content": {"kind": "text", "text": "private default", "size": 14},
+      "layout": {"grow": 1}, "styles": {"color_from": "ink", "text_from": "ink"}
+    },
+    "screen": {
+      "id": "screen", "name": "Public", "x": 0, "y": 0, "width": 400, "height": 300, "z": 0, "fill": "#f4f6fa",
+      "content": {"kind": "artboard"}, "layout": {"stack": {"axis": "column", "gap": 12, "align": "stretch", "padding": [24, 30, 24, 30]}}
+    },
+    "primary": {
+      "id": "primary", "parent": "screen", "name": "Primary", "x": 0, "y": 0, "width": 160, "height": 56, "z": 1, "fill": "#000000",
+      "content": {"kind": "instance", "component": "button", "overrides": [{"target": "label", "text": "立即开始"}]}
+    },
+    "secondary": {
+      "id": "secondary", "parent": "screen", "name": "Secondary", "x": 0, "y": 0, "width": 160, "height": 56, "z": 2, "fill": "#000000",
+      "content": {"kind": "instance", "component": "button", "overrides": [{"target": "label", "text": "查看示例"}, {"target": "button", "fill": "#152131"}]}
+    }
+  }
+}
