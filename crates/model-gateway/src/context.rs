@@ -55,26 +55,7 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
         history.push(messages[latest].clone());
     }
     value["compacted"] = json!({"history":true,"browse_for_omitted_nodes":false});
-    if tokens(&value.to_string()) > available
-        && let Some(commits) = value
-            .pointer_mut("/run_progress/recent_commits")
-            .and_then(Value::as_array_mut)
-    {
-        for commit in commits.iter_mut().filter_map(Value::as_object_mut) {
-            commit.remove("changed_ids");
-            commit.remove("removed_ids");
-        }
-    }
-    for field in ["recent_reads", "nodes"] {
-        if tokens(&value.to_string()) <= available {
-            break;
-        }
-        if value.get(field).is_none() {
-            continue;
-        }
-        value[field] = json!([]);
-        value["compacted"]["browse_for_omitted_nodes"] = json!(true);
-    }
+    trim_samples(value, available);
     let mut space = available.saturating_sub(tokens(&value.to_string()));
     let mut tail = Vec::new();
     for (i, m) in messages.iter().enumerate().rev() {
@@ -95,9 +76,55 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
     Ok(())
 }
 
+fn trim_samples(value: &mut Value, available: usize) {
+    if tokens(&value.to_string()) > available
+        && let Some(commits) = value
+            .pointer_mut("/run_progress/recent_commits")
+            .and_then(Value::as_array_mut)
+    {
+        for commit in commits.iter_mut().filter_map(Value::as_object_mut) {
+            commit.remove("changed_ids");
+            commit.remove("removed_ids");
+        }
+    }
+    for field in ["recent_reads", "nodes"] {
+        if tokens(&value.to_string()) <= available {
+            break;
+        }
+        if value.get(field).is_none() {
+            continue;
+        }
+        value[field] = json!([]);
+        value["compacted"]["browse_for_omitted_nodes"] = json!(true);
+    }
+    if value.pointer("/last_tool_result/child_layout").is_some()
+        && tokens(&value.to_string()) > available
+    {
+        value["last_tool_result"]["child_layout"] = json!({"groups":{}, "truncated":true});
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_positions_never_displace_the_actual_edit_receipt() {
+        let mut context = json!({
+            "conversation":[{"role":"user","body":"收紧导航"}],
+            "last_tool_result":{"committed":2,"layout":[{"id":"top","lines":1}],
+                "child_layout":{"groups":{"nav":vec!["row";128]},"truncated":false}}
+        });
+        compact(&mut context, 150, "conversation").unwrap();
+        assert!(tokens(&context.to_string()) <= 150);
+        let result = &context["last_tool_result"];
+        assert_eq!(result["committed"], 2);
+        assert_eq!(result["layout"][0]["id"], "top");
+        assert_eq!(
+            result["child_layout"],
+            json!({"groups":{},"truncated":true})
+        );
+    }
 
     #[test]
     fn compression_prefers_current_layout_to_past_id_samples() {

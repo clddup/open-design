@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 const READ_BUDGET: usize = 32 * 1024;
 
@@ -140,6 +140,30 @@ impl ReadHistory {
     }
 }
 
+fn children<'a, 'p>(
+    doc: &'a Document,
+    parents: impl Iterator<Item = &'p str>,
+) -> (Vec<[&'a str; 2]>, Value) {
+    let parents: HashSet<_> = parents.collect();
+    let mut names = Vec::new();
+    let mut groups = BTreeMap::<_, Vec<Value>>::new();
+    let mut truncated = false;
+    for node in doc.rendered(None) {
+        let Some(parent) = node.parent.as_deref().filter(|p| parents.contains(p)) else {
+            continue;
+        };
+        if names.len() == 128 {
+            truncated = true;
+            break;
+        }
+        names.push([node.id.as_str(), node.name.as_str()]);
+        groups.entry(parent).or_default().push(json!({
+            "id":node.id, "z":node.z, "local_xywh":[node.x,node.y,node.width,node.height]
+        }));
+    }
+    (names, json!({"groups":groups, "truncated":truncated}))
+}
+
 pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
     ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
     let doc = &e.doc;
@@ -162,13 +186,8 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
         }
         entries.push(item);
     }
-    let children: Vec<_> = doc
-        .rendered(None)
-        .filter(|n| n.parent.as_ref().is_some_and(|p| ids.contains(p)))
-        .take(128)
-        .map(|n| [n.id.as_str(), &n.name])
-        .collect();
-    let mut result = json!({"items":entries,"children":children});
+    let (names_by_id, layout) = children(doc, ids.iter().map(String::as_str));
+    let mut result = json!({"items":entries,"children":names_by_id,"child_layout":layout});
     let mut summary = names.join("、");
     if !missing.is_empty() {
         result["missing_ids"] = json!(missing);
@@ -228,6 +247,20 @@ fn local_geometry(n: &Node) -> Value {
     json!({"id":n.id,"parent":n.parent,"local_xywh":[n.x,n.y,n.width,n.height],"fill":n.fill})
 }
 
+// Moving or deleting a child can reflow both stacks. Old parents identify
+// where to look, but every position comes from the new projection.
+fn affected_layout(doc: &Document, changed: &[&str], removed: &[String], inverse: &Edit) -> Value {
+    let current = changed
+        .iter()
+        .filter_map(|id| doc.nodes().get(*id)?.parent.as_deref());
+    let previous = inverse
+        .put
+        .iter()
+        .filter(|n| changed.contains(&n.id.as_str()) || removed.contains(&n.id))
+        .filter_map(|n| n.parent.as_deref());
+    children(doc, changed.iter().copied().chain(current).chain(previous)).1
+}
+
 // Measure the committed projection, not the requested geometry. A replacement
 // batch may include identical containers, which are not new edits.
 pub(super) fn receipt(e: &Editor, label: &str, edit: &Edit, inverse: &Edit) -> Value {
@@ -241,7 +274,7 @@ pub(super) fn receipt(e: &Editor, label: &str, edit: &Edit, inverse: &Edit) -> V
     for id in updated.chain(&inverse.remove) {
         count += 1;
         if changed_ids.len() < SAMPLE {
-            changed_ids.push(id);
+            changed_ids.push(id.as_str());
         }
     }
     let layout: Vec<_> = changed_ids
@@ -256,9 +289,11 @@ pub(super) fn receipt(e: &Editor, label: &str, edit: &Edit, inverse: &Edit) -> V
             Some(item)
         })
         .collect();
+    let removed = &edit.remove[..edit.remove.len().min(SAMPLE)];
     json!({"committed":e.doc.revision(),"label":label,
         "changed_ids":changed_ids,"changed_count":count,"layout":layout,
-        "removed_ids":&edit.remove[..edit.remove.len().min(SAMPLE)],"removed_count":edit.remove.len()})
+        "child_layout":affected_layout(&e.doc,&changed_ids,removed,inverse),
+        "removed_ids":removed,"removed_count":edit.remove.len()})
 }
 
 pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {

@@ -46,6 +46,10 @@ change if the current canvas already shows it. If nothing remains, answer briefl
 prior_edits lists earlier revisions. run_progress.recent_commits records edits in this run.
 After an edit, last_tool_result.layout shows current parent-local geometry and measured text
 lines and overflow when available. Use these results directly; do not inspect just to confirm a write.
+For spacing, inspect the parent once rather than each row. On inspect and edit, child_layout.groups
+maps container IDs to current direct children (local_xywh after layout, z). An edit includes siblings
+in affected parents, even unchanged rows moved by reflow. Compare these positions with the preview;
+don't read them again. This is sampled, not a full tree; truncated means more children were omitted.
 changed_ids and removed_ids are samples; compare their lengths with changed_count and removed_count.
 run_progress.reworked_ids were changed in three successive revisions. Stop polishing those layers
 unless the latest canvas still shows a specific unmet requirement. Earlier screenshots attached by

@@ -85,6 +85,11 @@ fn latest_edit_remains_visible_outside_the_first_page_of_a_large_design() {
         serve(stream, vec![answer("已调整末行。")]);
         check_last_row(&after);
         check_last_row(&follow_up);
+        for context in [&after, &follow_up] {
+            let layout = &context["last_tool_result"]["child_layout"];
+            assert_eq!(layout["truncated"], true);
+            assert_eq!(layout["groups"]["card"].as_array().unwrap().len(), 128);
+        }
         listener
     });
     until(&mut host, |h| !h.running());
@@ -343,4 +348,68 @@ fn sidebar_edits_report_current_layout_and_rewrites_without_another_inspection()
     );
     assert_eq!(moved["last_tool_result"]["layout"][0]["local_xywh"][1], 28.);
     assert_eq!(moved["run_progress"]["reworked_ids"], json!(["label"]));
+}
+
+fn sidebar() -> Value {
+    let mut nodes = vec![
+        json!({"id":"card","name":"Dashboard","x":0,"y":0,"width":640,"height":480,
+            "fill":"#ffffff","z":0,"content":{"kind":"artboard"}}),
+        json!({"id":"nav","name":"Navigation","parent":"card","x":10,"y":20,
+            "width":200,"height":400,"fill":"#112233","z":0,"content":{"kind":"frame"},
+            "layout":{"stack":{"axis":"column","gap":8,"padding":[12,0,0,16]}}}),
+    ];
+    for (z, id) in ["top", "middle", "bottom"].iter().enumerate() {
+        nodes.push(json!({"id":id,"name":id,"parent":"nav","x":0,"y":0,
+            "width":160,"height":44,"fill":"#334455","z":z,"content":{"kind":"rectangle"}}));
+    }
+    tool("edit", json!({"changes":{"put":nodes}}))
+}
+
+#[test]
+fn editing_one_row_reports_reflowed_siblings_without_inspecting_them_again() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let mut contexts = vec![];
+        for step in [
+            sidebar(),
+            tool("inspect", json!({"ids":["nav"]})),
+            tool("edit", json!({"changes":[{"id":"top","height":36}]})),
+            tool("edit", json!({"changes":{"remove":["middle"]}})),
+            answer("已收紧导航。"),
+        ] {
+            let (stream, context) = author_request(&listener);
+            contexts.push(context);
+            serve(stream, vec![step]);
+        }
+        contexts
+    });
+    until(&mut host, |h| !h.running());
+    let contexts = provider.join().unwrap();
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.revision, 3);
+    assert_eq!(state.messages.last().unwrap().role, "status");
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    for (index, y, count) in [(2, 116., 3), (3, 108., 3), (4, 56., 2)] {
+        let result = &contexts[index]["last_tool_result"];
+        let layout = &result["child_layout"];
+        assert_eq!(layout["truncated"], false);
+        let rows = layout["groups"]["nav"].as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        let bottom = rows.iter().find(|n| n["id"] == "bottom").unwrap();
+        assert_eq!(bottom["local_xywh"], json!([16., y, 160., 44.]));
+        assert_eq!(bottom["z"], 2);
+    }
+    assert_eq!(
+        contexts[3]["last_tool_result"]["changed_ids"],
+        json!(["top"])
+    );
+    assert_eq!(contexts[4]["last_tool_result"]["changed_count"], 0);
+    assert_eq!(contexts[4]["recent_reads"], json!([]));
+    for commit in contexts[4]["run_progress"]["recent_commits"]
+        .as_array()
+        .unwrap()
+    {
+        assert!(commit.get("child_layout").is_none());
+    }
 }

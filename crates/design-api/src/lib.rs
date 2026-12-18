@@ -23,7 +23,7 @@ pub enum Domain {
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Tool {
-    /// Read 1-64 IDs with their authored source, rendered layout, visible text metrics and child IDs. Virtual IDs have no source. Unresolved IDs appear in missing_ids; use browse to find current IDs.
+    /// Read 1-64 IDs together with authored source, rendered layout, text metrics and direct child positions. Inspect the container once to compare siblings. Virtual IDs have no source. Unresolved IDs appear in missing_ids; use browse to find current IDs.
     Inspect { ids: Vec<String> },
     /// Browse a page of up to 64 nodes by stable ID order. Use next_offset to continue.
     Browse { offset: usize },

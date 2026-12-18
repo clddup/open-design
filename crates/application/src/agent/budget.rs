@@ -85,6 +85,7 @@ impl Budget {
             let mut summary = result.clone();
             if let Some(fields) = summary.as_object_mut() {
                 fields.remove("layout");
+                fields.remove("child_layout");
             }
             self.commits.push_back(summary);
         } else if let Some(key) = read.filter(|_| result.get("failed").is_none()) {
