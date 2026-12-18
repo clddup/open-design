@@ -2,6 +2,13 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use design_api::read::{Page, Read};
 
+use std::collections::BTreeMap;
+type Published<'a> = BTreeMap<&'a str, &'a Node>;
+
+fn published<'a>(doc: &'a Document, board: Option<&'a str>) -> Published<'a> {
+    doc.rendered(board).map(|n| (n.id.as_str(), n)).collect()
+}
+
 impl Scope {
     fn snapshot(&self, store: &Store, rev: u64, board: Option<&str>) -> Result<Document> {
         ensure!(
@@ -21,12 +28,7 @@ impl Scope {
                 .is_some_and(|n| matches!(n.content, Content::Artboard)),
             "artboard unavailable"
         );
-        let nodes = doc
-            .subtree(root)
-            .into_iter()
-            .map(|id| (id.clone(), doc.nodes()[&id].clone()))
-            .collect();
-        Document::restore(rev, nodes)
+        Ok(doc)
     }
 
     pub(super) fn answer(&self, store: &Store, read: Read) -> Result<Value> {
@@ -49,18 +51,23 @@ impl Scope {
         } else {
             None
         };
-        let doc = self.snapshot(store, revision, board)?;
-        let payload = match read {
+        let source = self.snapshot(store, revision, board)?;
+        let root = board.or(self.board.as_deref());
+        if let Read::Preview(a) = &read {
+            return preview(store, &source, root, a.region);
+        }
+        let doc = published(&source, root);
+        let payload = match &read {
             Read::Design(_) => summary(&doc),
-            Read::Nodes(a) => page(&doc, &a, |n| Some(json!(n)))?,
-            Read::Styles(a) => page(&doc, &a, |n| Some(style(n)))?,
-            Read::Components(a) => page(&doc, &a, |_| None)?,
+            Read::Nodes(a) => page(&doc, a, |n| Some(json!(n)))?,
+            Read::Styles(a) => page(&doc, a, |n| Some(style(n)))?,
+            Read::Components(a) => page(&doc, a, component)?,
             Read::Asset(a) => return asset(store, &doc, &a.id),
-            Read::Preview(a) => return preview(store, &doc, a.region),
+            Read::Preview(_) => unreachable!(),
             Read::Changes(a) => {
                 ensure!(a.since <= revision, "invalid range");
                 let old = self.snapshot(store, a.since, None)?;
-                changes(&doc, &old, a.offset)
+                changes(&doc, &published(&old, self.board.as_deref()), a.offset)
             }
             Read::List(_) => unreachable!(),
         };
@@ -70,26 +77,25 @@ impl Scope {
     }
 }
 
-fn summary(doc: &Document) -> Value {
+fn summary(doc: &Published<'_>) -> Value {
     let boards: Vec<_> = doc
-        .nodes()
         .values()
         .filter(|n| n.parent.is_none())
         .take(128)
         .map(|n| json!({"id":n.id,"name":n.name,"width":n.width,"height":n.height}))
         .collect();
-    json!({"artboards":boards,"count":doc.nodes().len(),"format":1})
+    json!({"artboards":boards,"count":doc.len(),"format":1})
 }
 
-fn page(doc: &Document, a: &Page, project: impl Fn(&Node) -> Option<Value>) -> Result<Value> {
+fn page(doc: &Published<'_>, a: &Page, project: impl Fn(&Node) -> Option<Value>) -> Result<Value> {
     ensure!(
-        a.ids.len() <= 64 && a.ids.iter().all(|id| doc.nodes().contains_key(id)),
+        a.ids.len() <= 64 && a.ids.iter().all(|id| doc.contains_key(id.as_str())),
         "invalid node selection"
     );
     let mut nodes = doc
-        .nodes()
         .values()
         .filter(|n| a.ids.is_empty() || a.ids.contains(&n.id))
+        .copied()
         .filter_map(project)
         .skip(a.offset);
     let items: Vec<_> = nodes.by_ref().take(64).collect();
@@ -97,8 +103,23 @@ fn page(doc: &Document, a: &Page, project: impl Fn(&Node) -> Option<Value>) -> R
     Ok(json!({"items":items,"next_offset":next}))
 }
 
+fn component(n: &Node) -> Option<Value> {
+    match &n.content {
+        Content::Component => {
+            Some(json!({"id":n.id,"name":n.name,"kind":"component","layout":n.layout}))
+        }
+        Content::Instance {
+            component,
+            overrides,
+        } => Some(
+            json!({"id":n.id,"name":n.name,"kind":"instance","component":component,"overrides":overrides}),
+        ),
+        _ => None,
+    }
+}
+
 fn style(n: &Node) -> Value {
-    let mut value = json!({"id":n.id,"fill":n.fill,"radius":n.radius,"appearance":n.appearance});
+    let mut value = json!({"id":n.id,"fill":n.fill,"radius":n.radius,"appearance":n.appearance,"tokens":n.styles,"layout":n.layout});
     if let Content::Text {
         size,
         bold,
@@ -111,16 +132,14 @@ fn style(n: &Node) -> Value {
     value
 }
 
-fn changes(doc: &Document, old: &Document, offset: usize) -> Value {
+fn changes(doc: &Published<'_>, old: &Published<'_>, offset: usize) -> Value {
     let mut iter = old
-        .nodes()
         .keys()
-        .filter(|id| !doc.nodes().contains_key(*id))
+        .filter(|id| !doc.contains_key(*id))
         .map(|id| json!({"removed":id}))
         .chain(
-            doc.nodes()
-                .values()
-                .filter(|n| old.nodes().get(&n.id) != Some(n))
+            doc.values()
+                .filter(|n| old.get(n.id.as_str()) != Some(n))
                 .map(|n| json!({"changed":n.id})),
         )
         .skip(offset);
@@ -133,8 +152,8 @@ fn text(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
 }
 
-fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
-    for n in doc.nodes().values() {
+fn asset(store: &Store, doc: &Published<'_>, id: &str) -> Result<Value> {
+    for n in doc.values() {
         if let Content::Image { asset, .. } = &n.content
             && asset == id
         {
@@ -148,13 +167,15 @@ fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
             );
         }
     }
-    let n = doc.nodes().get(id).context("asset unavailable")?;
+    let n = doc.get(id).copied().context("asset unavailable")?;
     ensure!(
         matches!(n.content, Content::Path { .. }),
         "asset unavailable"
     );
     let mut artboard = n.clone();
     artboard.content = Content::Artboard;
+    artboard.styles = Default::default();
+    artboard.layout = Default::default();
     artboard.appearance = Default::default();
     artboard.radius = 0.;
     artboard.parent = None;
@@ -162,6 +183,9 @@ fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
     artboard.fill = "#00000000".into();
     let mut vector = n.clone();
     vector.parent = Some(artboard.id.clone());
+    vector.id = "vector".into();
+    vector.styles = Default::default();
+    vector.layout = Default::default();
     vector.x = 0.;
     vector.y = 0.;
     let mut one = Document::default();
@@ -177,9 +201,14 @@ fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
     ))
 }
 
-fn preview(store: &Store, doc: &Document, region: Option<[f32; 4]>) -> Result<Value> {
+fn preview(
+    store: &Store,
+    doc: &Document,
+    board: Option<&str>,
+    region: Option<[f32; 4]>,
+) -> Result<Value> {
     ensure!(!doc.nodes().is_empty(), "empty design");
-    let scene = Scene::with_assets(doc, |id| store.asset(id))?;
+    let scene = Scene::for_board(doc, board, |id| store.asset(id))?;
     let data = STANDARD.encode(if let Some(area) = region {
         scene.crop(area, 1920)?
     } else {

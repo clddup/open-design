@@ -24,7 +24,7 @@ Windows 运行 `target\debug\od-desktop.exe`。不要只构建桌面包：同级
 
 在「MCP」填写客户端备注，授权整份作品或所选画板。复制连接配置至可信的本机编程 Agent。配置含临时访问令牌，任何持有者都可以读取授权范围内的作品；不要发到聊天、日志或版本库。撤销或退出宿主即失效。外部客户端不能修改作品。
 
-先用 `list_designs` 查 ID，调用 `get_design` 得到 revision，同一批 `get_nodes`、`get_styles`、`get_preview`、`get_asset` 读取都使用该版本。下一批重新读取最新 revision，再通过 `get_changes` 对比。授权前的历史版本不可读。组件查询已注册，组件模型尚未完成。
+先用 `list_designs` 查 ID，调用 `get_design` 得到 revision，同一批 `get_nodes`、`get_styles`、`get_preview`、`get_asset` 读取都使用该版本。下一批重新读取最新 revision，再通过 `get_changes` 对比。授权前的历史版本不可读。用 `get_components` 查询定义、实例与覆盖。对象坐标为解析布局后的父级局部坐标，含 `/` 的 ID 是只读实例后代。详见 [布局与组件](docs/adr/0002-design-projection.md)。
 
 ## 验证和本机测试包
 
@@ -41,4 +41,4 @@ cargo run --release --locked -p desktop-ui --example stage_probe
 - Windows x64：安装 Python 3 和 Inno Setup 6 后，在 PowerShell 执行 `./packaging/windows.ps1`。目标是当前用户安装，卸载保留工作区。尚需 Windows 实机验证。
 - 两平台脚本都从本机构建产物收集第三方声明。CI 不替代真实的窗口合成、输入法、跨屏、性能与产品验收。
 
-当前阶段：已用独立进程和本机模拟模型测试生成、停止与只读交付；这不代表真实服务的设计质量验收。工作台框架待双平台验证。自动布局、组件与设计变量、独立视觉复核、四类实作和真实编程 Agent 还原仍需验证或实现。见 [ADR-0001](docs/adr/0001-native-design-host.md)。
+当前阶段：已用独立进程和本机模拟模型测试生成、停止与只读交付；这不代表真实服务的设计质量验收。工作台框架待双平台验证。独立视觉复核、四类实作和真实编程 Agent 还原仍需验证或实现。见 [ADR-0001](docs/adr/0001-native-design-host.md)。

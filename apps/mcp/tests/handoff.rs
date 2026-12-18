@@ -182,3 +182,93 @@ fn verify_denials(client: &mut Client, id: &str, second: &str) {
         assert_eq!(client.call(tool, input)["isError"], true);
     }
 }
+
+#[test]
+fn scoped_components_reveal_resolved_geometry_not_private_definitions() {
+    let dir = std::env::temp_dir().join(format!("od-links-{}", Uuid::new_v4()));
+    let mut host = Host::open(&dir).unwrap();
+    let file = dir.join("buttons.opendesign");
+    std::fs::write(
+        &file,
+        include_bytes!("../../../tests/fixtures/reusable.json"),
+    )
+    .unwrap();
+    host.handle(Command::Import(file)).unwrap();
+    let id = host.snapshot().unwrap().current.design;
+    host.handle(Command::Grant {
+        design: id.clone(),
+        board: Some("screen".into()),
+        client: "local".into(),
+    })
+    .unwrap();
+    let access = host.snapshot().unwrap().grants.remove(0);
+    let mut client = Client::new(&access.configuration().unwrap());
+    let args = json!({"design_id":id,"revision":1});
+    verify_resolved(&mut client, &args);
+    let before = client.call("get_preview", args.clone());
+    assert_eq!(before["content"][0]["type"], "image");
+    change(&mut host, vec!["ink".into()], Action::Scale(1.5));
+    let current = json!({"design_id":id,"revision":2});
+    let changes = client.call(
+        "get_changes",
+        json!({"design_id":id,"since":1,"revision":2}),
+    );
+    assert_eq!(
+        changes["structuredContent"]["data"]["items"],
+        json!([{"changed":"primary/label"},{"changed":"secondary/label"}])
+    );
+    let after = client.call("get_preview", current);
+    assert_eq!(after["content"][0]["type"], "image");
+    assert_ne!(before, after);
+    assert_eq!(before, client.call("get_preview", args));
+    change(&mut host, vec!["button".into()], Action::Copy);
+    assert_eq!(
+        client.call(
+            "get_changes",
+            json!({"design_id":id,"since":2,"revision":3})
+        )["structuredContent"]["data"]["items"],
+        json!([])
+    );
+    host.handle(Command::Revoke(access.id)).unwrap();
+    drop(client);
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn verify_resolved(client: &mut Client, args: &Value) {
+    let all = client.call("get_nodes", args.clone());
+    assert!(!all.to_string().contains("private"));
+    let items = all["structuredContent"]["data"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(items.len(), 7);
+    let label = items.iter().find(|v| v["id"] == "primary/label").unwrap();
+    assert_eq!(label["content"]["text"], "立即开始");
+    assert_eq!(label["width"], 292.);
+    assert_eq!(label["fill"], "#ffffff");
+    let links = client.call("get_components", args.clone());
+    let items = links["structuredContent"]["data"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(
+        items
+            .iter()
+            .all(|n| n["kind"] == "instance" && n["component"] == "button")
+    );
+    let mut selected = args.clone();
+    selected["ids"] = json!(["primary/label"]);
+    let styles = client.call("get_styles", selected.clone());
+    assert_eq!(
+        styles["structuredContent"]["data"]["items"][0]["text"]["size"],
+        18.
+    );
+    assert_eq!(
+        styles["structuredContent"]["data"]["items"][0]["tokens"]["color_from"],
+        "ink"
+    );
+    for hidden in ["button", "ink", "label", "kit"] {
+        selected["ids"] = json!([hidden]);
+        assert_eq!(client.call("get_nodes", selected.clone())["isError"], true);
+    }
+}
