@@ -122,17 +122,7 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
     let provider = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let body = receive(&stream);
-        let params = &body["tools"][0]["function"]["parameters"];
-        let choices = params["properties"]["operation"]["oneOf"]
-            .as_array()
-            .unwrap();
-        let appearance = choices.iter().map(|c| &c["properties"]["changes"]["properties"]["put"]
-            ["items"]["properties"]["appearance"]["properties"]).find(|v| v.is_object()).unwrap();
-        assert_eq!(appearance["blur"]["maximum"].as_f64(), Some(128.));
-        assert_eq!(
-            appearance["shadow"]["properties"]["sigma"]["maximum"].as_f64(),
-            Some(128.)
-        );
+        check_design_limits(&body["tools"][0]["function"]["parameters"]);
         let mut bad = edit("#123456");
         let args = &mut bad["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"];
         let mut input: Value = serde_json::from_str(args.as_str().unwrap()).unwrap();
@@ -156,4 +146,31 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
     assert_eq!(host.snapshot().unwrap().revision, 1);
     drop(host);
     fs::remove_dir_all(path).unwrap();
+}
+
+fn check_design_limits(params: &Value) {
+    let choices = params["properties"]["operation"]["oneOf"]
+        .as_array()
+        .unwrap();
+    let node = choices
+        .iter()
+        .find_map(|variant| variant.pointer("/properties/changes/properties/put/items/properties"))
+        .unwrap();
+    let appearance = &node["appearance"]["properties"];
+    let variants = node["content"]["oneOf"].as_array().unwrap();
+    let text = variants
+        .iter()
+        .find_map(|v| v.pointer("/properties/typography/properties"))
+        .unwrap();
+    for (param, limit) in [
+        (&appearance["blur"], 128.),
+        (&appearance["shadow"]["properties"]["sigma"], 128.),
+        (&appearance["opacity"], 1.),
+        (&node["width"], 65536.),
+        (&node["layout"]["properties"]["grow"], 1000.),
+        (&text["weight"], 1000.),
+        (&text["line_height"], 5.),
+    ] {
+        assert_eq!(param["maximum"].as_f64(), Some(limit), "{param}");
+    }
 }

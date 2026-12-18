@@ -52,9 +52,8 @@ impl Run {
 
     pub(super) fn retry(&mut self, store: &mut Store, error: anyhow::Error) -> Result<Value> {
         let why = error.to_string();
-        let (key, feedback) = if let Some(e) = error.downcast_ref::<design_core::AppearanceRange>()
-        {
-            let path = format!("operation.changes.put[{}].appearance.{}", e.index, e.field);
+        let (key, feedback) = if let Some(e) = error.downcast_ref::<design_core::NodeRangeError>() {
+            let path = format!("operation.changes.put[{}].{}", e.index, e.field);
             let recovery = format!(
                 "Nothing committed. Resubmit the batch with {path} between {} and {} inclusive.",
                 e.min, e.max

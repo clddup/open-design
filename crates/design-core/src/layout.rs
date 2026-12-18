@@ -1,5 +1,7 @@
 use super::*;
 
+const MAX_GROW: f32 = 1000.;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
@@ -34,6 +36,7 @@ pub struct Stack {
     pub axis: Axis,
     /// Top, right, bottom, left.
     pub padding: [f32; 4],
+    #[schemars(range(min = 0, max = MAX_SIZE))]
     pub gap: f32,
     pub justify: Justify,
     pub align: Align,
@@ -47,6 +50,7 @@ pub struct Layout {
     /// Take this child out of its parent's stack.
     pub absolute: bool,
     /// Extra available main-axis space is shared in proportion to grow.
+    #[schemars(range(min = 0, max = MAX_GROW))]
     pub grow: f32,
     /// Width, height.
     pub min: Option<[f32; 2]>,
@@ -55,23 +59,23 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub(super) fn validate(&self, container: bool) -> Result<()> {
+    pub(super) fn validate(&self, container: bool, index: usize) -> Result<()> {
         if let Some(stack) = self.stack {
             ensure!(container, "only containers can stack children");
+            check_range(index, "layout.stack.gap", stack.gap, 0., MAX_SIZE)?;
             ensure!(
                 stack
                     .padding
                     .into_iter()
-                    .chain([stack.gap])
-                    .all(|n| (0.0..=65536.).contains(&n)),
-                "invalid padding or gap"
+                    .all(|n| (0.0..=MAX_SIZE).contains(&n)),
+                "invalid padding"
             );
         }
-        ensure!((0.0..=1000.).contains(&self.grow), "invalid grow");
+        check_range(index, "layout.grow", self.grow, 0., MAX_GROW)?;
         for axis in 0..2 {
             let (min, max) = self.limits(axis);
             ensure!(
-                min >= 0.01 && min <= max && max <= 65536.,
+                min >= MIN_SIZE && min <= max && max <= MAX_SIZE,
                 "invalid min/max size"
             );
         }
@@ -80,8 +84,8 @@ impl Layout {
 
     fn limits(&self, axis: usize) -> (f32, f32) {
         (
-            self.min.unwrap_or([0.01; 2])[axis],
-            self.max.unwrap_or([65536.; 2])[axis],
+            self.min.unwrap_or([MIN_SIZE; 2])[axis],
+            self.max.unwrap_or([MAX_SIZE; 2])[axis],
         )
     }
 

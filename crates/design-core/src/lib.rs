@@ -3,6 +3,9 @@ mod appearance;
 mod components;
 mod layout;
 mod projection;
+mod ranges;
+pub use ranges::NodeRangeError;
+use ranges::*;
 mod transaction;
 pub use components::*;
 pub use layout::*;
@@ -39,6 +42,7 @@ pub enum Content {
     },
     Text {
         text: String,
+        #[schemars(range(min = MIN_FONT, max = MAX_FONT))]
         size: f32,
         #[serde(default)]
         bold: bool,
@@ -87,15 +91,20 @@ pub struct Node {
     /// Omit only on top-level artboards. Position is relative to the parent.
     #[serde(default)]
     pub parent: Option<String>,
+    #[schemars(range(min = -MAX_COORD, max = MAX_COORD))]
     pub x: f32,
+    #[schemars(range(min = -MAX_COORD, max = MAX_COORD))]
     pub y: f32,
+    #[schemars(range(min = MIN_SIZE, max = MAX_SIZE))]
     pub width: f32,
+    #[schemars(range(min = MIN_SIZE, max = MAX_SIZE))]
     pub height: f32,
     /// Higher values paint later among siblings.
     pub z: i32,
     /// #RRGGBB or #RRGGBBAA
     pub fill: String,
     #[serde(default)]
+    #[schemars(range(min = 0, max = MAX_SIZE))]
     pub radius: f32,
     pub content: Content,
     #[serde(default)]
@@ -140,29 +149,24 @@ impl Node {
             "{}: invalid name",
             self.id
         );
-        ensure!(
-            self.x.abs() <= 1e6
-                && self.y.abs() <= 1e6
-                && [self.width, self.height]
-                    .iter()
-                    .all(|v| (0.01..=65536.).contains(v))
-                && (0.0..=65536.).contains(&self.radius),
-            "{}: invalid bounds",
-            self.id
-        );
+        check_range(index, "x", self.x, -MAX_COORD, MAX_COORD)?;
+        check_range(index, "y", self.y, -MAX_COORD, MAX_COORD)?;
+        check_range(index, "width", self.width, MIN_SIZE, MAX_SIZE)?;
+        check_range(index, "height", self.height, MIN_SIZE, MAX_SIZE)?;
+        check_range(index, "radius", self.radius, 0., MAX_SIZE)?;
         ensure!(valid_color(&self.fill), "{}: invalid fill", self.id);
         self.appearance.validate(index)?;
-        self.layout.validate(is_container(self))?;
+        self.layout.validate(is_container(self), index)?;
         self.validate_links()?;
         ensure!(
             matches!(self.content, Content::Artboard) == self.parent.is_none(),
             "{}: only artboards may be roots",
             self.id
         );
-        self.validate_content()
+        self.validate_content(index)
     }
 
-    fn validate_content(&self) -> Result<()> {
+    fn validate_content(&self, index: usize) -> Result<()> {
         match &self.content {
             Content::Image { asset, .. } => ensure!(
                 asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -174,12 +178,9 @@ impl Node {
                 typography,
                 ..
             } => {
-                typography.validate(text)?;
-                ensure!(
-                    (1.0..=2048.).contains(size) && text.len() <= 16384,
-                    "{}: invalid text",
-                    self.id
-                )
+                check_range(index, "content.size", *size, MIN_FONT, MAX_FONT)?;
+                typography.validate(text, index)?;
+                ensure!(text.len() <= 16384, "{}: invalid text", self.id)
             }
             Content::Path { d, combine } => {
                 validate_path(d)?;

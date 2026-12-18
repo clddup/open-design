@@ -6,31 +6,6 @@ const MAX_ROTATION: f32 = 36000.;
 const MIN_STROKE: f32 = 0.01;
 const MAX_STROKE: f32 = 512.;
 
-#[derive(Debug)]
-pub struct AppearanceRange {
-    pub index: usize,
-    pub field: &'static str,
-    pub min: f32,
-    pub max: f32,
-    pub value: f32,
-}
-
-impl std::fmt::Display for AppearanceRange {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "第 {} 个对象的 {} 为 {}，可用范围 {}–{}",
-            self.index + 1,
-            self.field,
-            self.value,
-            self.min,
-            self.max
-        )
-    }
-}
-
-impl std::error::Error for AppearanceRange {}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Appearance {
@@ -103,20 +78,13 @@ pub fn valid_color(value: &str) -> bool {
 
 impl Appearance {
     pub(super) fn validate(&self, index: usize) -> Result<()> {
-        let check = |field, value, min, max| -> Result<()> {
-            ensure!(
-                (min..=max).contains(&value),
-                AppearanceRange {
-                    index,
-                    field,
-                    min,
-                    max,
-                    value
-                }
-            );
-            Ok(())
-        };
-        check("rotation", self.rotation, -MAX_ROTATION, MAX_ROTATION)?;
+        check_range(
+            index,
+            "appearance.rotation",
+            self.rotation,
+            -MAX_ROTATION,
+            MAX_ROTATION,
+        )?;
         if let Some([a, b, c, d, x, y]) = self.affine {
             ensure!(
                 [a, b, c, d].iter().all(|v| v.abs() <= 64.)
@@ -129,18 +97,24 @@ impl Appearance {
         if let Some(mask) = &self.mask {
             validate_path(mask)?;
         }
-        check("blur", self.blur, 0., MAX_BLUR)?;
+        check_range(index, "appearance.blur", self.blur, 0., MAX_BLUR)?;
         if let Some(alpha) = self.opacity {
-            check("opacity", alpha, 0., 1.)?;
+            check_range(index, "appearance.opacity", alpha, 0., 1.)?;
         }
         if let Some(s) = &self.stroke {
-            check("stroke.width", s.width, MIN_STROKE, MAX_STROKE)?;
+            check_range(
+                index,
+                "appearance.stroke.width",
+                s.width,
+                MIN_STROKE,
+                MAX_STROKE,
+            )?;
             ensure!(valid_color(&s.color), "invalid stroke color");
         }
         if let Some(s) = &self.shadow {
-            check("shadow.x", s.x, -MAX_OFFSET, MAX_OFFSET)?;
-            check("shadow.y", s.y, -MAX_OFFSET, MAX_OFFSET)?;
-            check("shadow.sigma", s.sigma, 0., MAX_BLUR)?;
+            check_range(index, "appearance.shadow.x", s.x, -MAX_OFFSET, MAX_OFFSET)?;
+            check_range(index, "appearance.shadow.y", s.y, -MAX_OFFSET, MAX_OFFSET)?;
+            check_range(index, "appearance.shadow.sigma", s.sigma, 0., MAX_BLUR)?;
             ensure!(valid_color(&s.color), "invalid shadow color");
         }
         ensure!(
