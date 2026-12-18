@@ -18,6 +18,7 @@ pub struct Store {
 pub enum LastTurn {
     Unfinished,
     Stopped,
+    Paused,
     Failed,
 }
 
@@ -128,7 +129,7 @@ impl Store {
             CASE date(updated,'localtime') WHEN date('now','localtime') THEN '今天'
             WHEN date('now','localtime','-1 day') THEN '昨天' ELSE date(updated,'localtime') END,
             x,y,zoom, (SELECT role FROM messages WHERE conversation=conversations.id
-                AND role IN ('user','status','stopped','failed') ORDER BY rowid DESC LIMIT 1)
+                AND role IN ('user','status','stopped','paused','failed') ORDER BY rowid DESC LIMIT 1)
             FROM conversations ORDER BY active_order DESC,rowid DESC",
         )?;
         Ok(stmt
@@ -143,6 +144,7 @@ impl Store {
                     last_turn: match row.get::<_, Option<String>>(8)?.as_deref() {
                         Some("user") => Some(LastTurn::Unfinished),
                         Some("failed") => Some(LastTurn::Failed),
+                        Some("paused") => Some(LastTurn::Paused),
                         Some("stopped") => Some(LastTurn::Stopped),
                         _ => None,
                     },

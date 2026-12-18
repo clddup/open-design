@@ -148,24 +148,34 @@ impl Workbench {
             && (clicked || shortcut)
             && let Some(model) = model
         {
-            self.submit_prompt(ui, model, run);
+            let text = self.composer.drafts[&self.state.current.id].clone();
+            self.submit_prompt(ui, model, run, text);
             self.composer.refocus = clicked;
         }
     }
 
-    fn submit_prompt(&mut self, ui: &Ui<'_>, model: Choice, run: Option<String>) {
+    pub(super) fn resume_generation(&mut self, ui: &Ui<'_>) {
+        let Some(model) = self.composer.picker.choice(&self.state.activity) else {
+            self.notice = "请先选择模型".into();
+            return;
+        };
+        self.submit_prompt(
+            ui,
+            model,
+            None,
+            "从当前画布继续，分小批完成剩余内容。".into(),
+        );
+    }
+
+    fn submit_prompt(&mut self, ui: &Ui<'_>, model: Choice, run: Option<String>, text: String) {
         let conversation = self.state.current.id.clone();
         let request = Request {
-            text: self.composer.drafts[&conversation].clone(),
+            text,
             conversation,
             model,
             restrict: self.composer.restrict,
             region: self.canvas.region_xywh(),
-            scope: Selection {
-                design: self.state.current.design.clone(),
-                base: self.state.revision,
-                ids: self.canvas.selected.clone(),
-            },
+            scope: self.selection(),
         };
         self.send(
             ui,

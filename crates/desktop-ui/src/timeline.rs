@@ -20,6 +20,7 @@ impl Workbench {
         let feed = &mut self.panels.timeline;
         let mut preview = None;
         let mut recover = None;
+        let mut resume = false;
         let state = &self.state;
         feed.images
             .retain(|id, _| state.thumbnails.contains_key(id));
@@ -31,17 +32,14 @@ impl Workbench {
                 if msg.role == "user" {
                     feed.user(ui, msg, state, width);
                 } else if msg.role == "capture" {
-                    if feed.toggle(ui, index, Icon::Image, "已截取设计预览") {
-                        ui.column().w_fill().px(16).gap(5).children(|ui| {
-                            feed.images(ui, msg, state);
-                            ui.text(&msg.body).text_sm().muted().selectable();
-                        });
-                    }
-                } else if msg.role == "failed" {
+                    feed.capture(ui, index, msg, state);
+                } else if matches!(msg.role.as_str(), "failed" | "paused") {
                     let last = index + 1 == state.messages.len()
                         && state.activity.current_run.is_none()
                         && state.preview.is_none();
-                    if feed.failure(ui, index, msg, last) {
+                    if msg.role == "paused" {
+                        resume |= feed.paused(ui, index, msg, last);
+                    } else if feed.failure(ui, index, msg, last) {
                         recover = state.messages[..index]
                             .iter()
                             .rev()
@@ -59,13 +57,34 @@ impl Workbench {
             self.composer.recover(&state.current.id, &m.body);
             ui.request_repaint();
         }
-        if let Some(r) = preview {
+        if resume {
+            self.resume_generation(ui);
+        } else if let Some(r) = preview {
             self.send(ui, Command::Preview(Some(r)));
         }
     }
 }
 
 impl Timeline {
+    fn capture(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message, state: &Snapshot) {
+        if self.toggle(ui, index, Icon::Image, "已截取设计预览") {
+            ui.column().w_fill().px(16).gap(5).children(|ui| {
+                self.images(ui, msg, state);
+                ui.text(&msg.body).text_sm().muted().selectable();
+            });
+        }
+    }
+
+    fn paused(&mut self, ui: &mut Ui<'_>, index: usize, msg: &Message, last: bool) -> bool {
+        self.detail(ui, index, Icon::RotateCcw, "本轮已暂停", &msg.body);
+        last && ui
+            .button("继续生成")
+            .small()
+            .outline()
+            .tooltip("用当前模型和选区分批续做，不发送输入框草稿")
+            .clicked()
+    }
+
     fn active(&mut self, ui: &mut Ui<'_>, state: &Snapshot) {
         let activity = &state.activity;
         let thinking = activity

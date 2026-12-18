@@ -42,13 +42,18 @@ enum Step {
     Retry(design_api::InputError),
     Reviewed(review::Ticket, Result<String>),
 }
+enum End {
+    Finished,
+    Paused(String),
+    Failed(String),
+}
 enum Event {
     Compacted,
     Observe(Step, oneshot::Sender<Result<Observation>>),
     Text(bool, String),
     Thinking(String),
     Progress(Phase),
-    Stop(Result<(), String>),
+    Stop(End),
 }
 struct Run {
     conversation: Conversation,
@@ -284,7 +289,9 @@ impl Run {
             let event = match self.events.try_recv() {
                 Ok(event) => event,
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => Event::Stop(Err("Agent 连接中断".into())),
+                Err(TryRecvError::Disconnected) => {
+                    Event::Stop(End::Failed("Agent 连接中断".into()))
+                }
             };
             *changed = true;
             match event {
@@ -295,8 +302,9 @@ impl Run {
                 Event::Stop(status) => {
                     self.flush(store)?;
                     let (role, text) = match &status {
-                        Ok(()) => ("status", "本次回复已结束"),
-                        Err(reason) => ("failed", reason.as_str()),
+                        End::Finished => ("status", "本次回复已结束"),
+                        End::Paused(reason) => ("paused", reason.as_str()),
+                        End::Failed(reason) => ("failed", reason.as_str()),
                     };
                     store.message(&self.conversation.id, role, text)?;
                     return Ok(false);

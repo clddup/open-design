@@ -328,3 +328,50 @@ fn reply_whitespace_does_not_push_the_next_tool_down() -> Result<()> {
     assert_eq!(app.state.messages[4].body, reply);
     Ok(())
 }
+
+#[test]
+fn paused_turn_reopens_and_continues_only_on_click_without_sending_the_draft() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::open(dir.path())?;
+    let id = host.snapshot()?.current.id;
+    drop(host);
+    let mut store = storage::Store::open(dir.path())?;
+    store.message(&id, "user", "做一张海报")?;
+    store.message(&id, "paused", "模型达到输出上限，本次操作未提交。")?;
+    drop(store);
+    let mut app = workbench(Host::open(dir.path())?)?;
+    assert_eq!(app.state.current.last_turn, Some(storage::LastTurn::Paused));
+    fixture_model(&mut app);
+    let draft = "这是另一条草稿";
+    app.composer.recover(&id, draft);
+    let (bridge, requests) = Bridge::recording();
+    app.bridge = bridge;
+    let mut target = Offscreen::new(750., 500., 1.).unwrap();
+    let mut ctx = Context::new(Theme {
+        motion: 0.,
+        ..Theme::light()
+    });
+    for _ in 0..4 {
+        ctx.frame(&mut target, &mut app);
+    }
+    stage::save_capture(&target, "conversation-paused", &app)?;
+    assert!(
+        requests
+            .try_iter()
+            .all(|(_, cmd, _)| matches!(cmd, Command::View(..)))
+    );
+    click(&mut ctx, &mut target, &mut app, "继续生成");
+    let (_, Command::Send(request), _) = requests.try_recv()? else {
+        panic!("missing continuation")
+    };
+    assert_eq!(request.conversation, id);
+    assert_eq!(request.scope.base, app.state.revision);
+    assert_eq!(request.text, "从当前画布继续，分小批完成剩余内容。");
+    app.composer.accepted(&id, &request.text);
+    click(&mut ctx, &mut target, &mut app, "发送");
+    let (_, Command::Send(draft_request), _) = requests.try_recv()? else {
+        panic!("missing draft")
+    };
+    assert_eq!(draft_request.text, draft);
+    Ok(())
+}

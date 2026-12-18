@@ -1,4 +1,4 @@
-use super::{Event, Phase, Step};
+use super::{End, Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{Answer, RunStart, ToolReceipt, WIRE_LIMIT, Worker};
 use model_gateway::{Gateway, OutputLimit, Prompt, Update};
@@ -21,7 +21,7 @@ Never append to partial JSON. If only text remains, finish the reply briefly wit
 #[derive(Default)]
 struct Budget {
     used: usize,
-    recovered: bool,
+    recovered_revision: Option<u64>,
 }
 
 async fn reply(
@@ -74,7 +74,11 @@ impl Process {
     }
 
     pub async fn run(self) {
-        let status = self.drive().await.map_err(|e| format!("{e:#}"));
+        let status = match self.drive().await {
+            Ok(end) => end,
+            Err(e) if e.is::<OutputLimit>() => End::Paused(e.to_string()),
+            Err(e) => End::Failed(format!("{e:#}")),
+        };
         if let Err(e) = self.send(Event::Stop(status)) {
             eprintln!("{e}");
         }
@@ -94,7 +98,7 @@ impl Process {
             .context("无法启动 od-agent，请构建完整工作区")
     }
 
-    async fn drive(&self) -> Result<()> {
+    async fn drive(&self) -> Result<End> {
         let mut child = self.spawn()?;
         let mut stdin = child.stdin.take().context("agent stdin")?;
         let mut reader = BufReader::new(child.stdout.take().context("agent stdout")?);
@@ -114,7 +118,7 @@ impl Process {
                 .await
                 .context("Agent 进程 30 秒未响应，保留已提交内容")??;
             let step = match event {
-                Worker::Generate { instructions } => {
+                Worker::Generate { instructions } if budget.used < max_turns => {
                     let obs = observation.take().context("缺少工具执行结果")?;
                     let answer = self.generate(obs, &instructions, &mut budget).await?;
                     reply(&mut stdin, answer).await?;
@@ -122,10 +126,12 @@ impl Process {
                 }
                 Worker::Finish if observation.is_none() => {
                     drop(stdin);
-                    return wait(child).await;
+                    return wait(child).await.map(|_| End::Finished);
                 }
-                Worker::BudgetReached => {
-                    anyhow::bail!("已达本次设计调用上限（{max_turns} 次），保留已提交内容")
+                Worker::BudgetReached | Worker::Generate { .. } => {
+                    return Ok(End::Paused(format!(
+                        "已达本次设计调用上限（{max_turns} 次），保留已提交内容"
+                    )));
                 }
                 Worker::Execute { operation } if observation.is_none() => Step::Execute(operation),
                 Worker::Retry { problem } if observation.is_none() => Step::Retry(problem),
@@ -170,21 +176,19 @@ impl Process {
         instructions: &str,
         budget: &mut Budget,
     ) -> Result<Answer> {
-        let max_turns = self.gateway.options().max_turns;
-        ensure!(
-            budget.used < max_turns,
-            "已达本次设计调用上限（{max_turns} 次），保留已提交内容"
-        );
+        let revision = obs.context["revision"].as_u64().context("缺少画布版本")?;
         budget.used += 1;
         let result = self.request(&obs, instructions).await;
-        if budget.recovered || budget.used == max_turns {
+        if budget.recovered_revision == Some(revision)
+            || budget.used == self.gateway.options().max_turns
+        {
             return result;
         }
         let limit = match result {
             Ok(answer) => return Ok(answer),
             Err(error) => error.downcast::<OutputLimit>()?,
         };
-        budget.recovered = true;
+        budget.recovered_revision = Some(revision);
         budget.used += 1;
         let previous = obs.context["last_tool_result"].take();
         drop(obs);

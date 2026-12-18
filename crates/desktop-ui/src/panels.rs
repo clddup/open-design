@@ -190,6 +190,7 @@ impl Workbench {
         }
         match c.last_turn? {
             LastTurn::Stopped => Some("已停止"),
+            LastTurn::Paused => Some("可继续"),
             LastTurn::Failed => Some("需处理"),
             LastTurn::Unfinished => Some("已中断"),
         }

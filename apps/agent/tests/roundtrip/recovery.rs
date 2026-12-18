@@ -80,7 +80,7 @@ fn repeated_truncation_stops_after_one_recovery() {
         1
     );
     let last = snapshot.messages.last().unwrap();
-    assert_eq!(last.role, "failed");
+    assert_eq!(last.role, "paused");
     assert!(last.body.contains("输出上限"));
     no_request(provider.join().unwrap());
     drop(host);
@@ -144,7 +144,7 @@ fn no_recovery_when_budget_exhausted_or_transport_fails() {
         until(&mut host, |h| !h.running());
         let state = host.snapshot().unwrap();
         let failure = state.messages.last().unwrap();
-        assert_eq!(failure.role, "failed");
+        assert_eq!(failure.role, if turns == 1 { "paused" } else { "failed" });
         assert!(
             failure
                 .body
@@ -187,6 +187,62 @@ fn stale_canvas_does_not_auto_resume_or_overwrite_a_human_edit() {
     let state = host.snapshot().unwrap();
     assert_eq!(state.revision, 2);
     assert!(state.messages.last().unwrap().body.contains("画布已变化"));
+    no_request(provider.join().unwrap());
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_new_commit_allows_the_next_truncated_batch_to_resume() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        for (revision, color) in [(0, "#123456"), (1, "#abcdef")] {
+            let (stream, start) = author_request(&listener);
+            assert_eq!(start["revision"], revision);
+            serve(stream, vec![partial_edit()]);
+            let (stream, raised) = author_request(&listener);
+            assert_eq!(raised["revision"], revision);
+            serve(stream, vec![edit(color)]);
+        }
+        let (stream, context) = author_request(&listener);
+        assert_eq!(context["revision"], 2);
+        serve(stream, vec![answer("完成。")]);
+        listener
+    });
+    until(&mut host, |h| !h.running());
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.revision, 2);
+    assert_eq!(state.messages.last().unwrap().role, "status");
+    assert_eq!(
+        state
+            .messages
+            .iter()
+            .filter(|m| m.role == "recovery")
+            .count(),
+        2
+    );
+    no_request(provider.join().unwrap());
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn read_only_steps_do_not_unlock_more_retries_at_the_same_revision() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![partial_edit()]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("browse", json!({"offset":0}))]);
+        let (stream, context) = author_request(&listener);
+        assert_eq!(context["revision"], 0);
+        serve(stream, vec![partial_edit()]);
+        listener
+    });
+    until(&mut host, |h| !h.running());
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.messages.last().unwrap().role, "paused");
+    assert_eq!(state.revision, 0);
     no_request(provider.join().unwrap());
     drop(host);
     fs::remove_dir_all(path).unwrap();
