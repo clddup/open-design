@@ -6,21 +6,29 @@ use tokio::time::{advance, pause, resume};
 
 struct Fixture {
     socket: TcpStream,
+    headers: Vec<String>,
     request: Value,
     updates: UnboundedReceiver<String>,
     reader: tokio::task::JoinHandle<Result<Answer>>,
 }
 
 async fn connected(provider: Provider) -> Result<Fixture> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}/v1", listener.local_addr()?);
-    let gateway = Gateway::new(provider.name(), &url, String::new(), "example")?.with_options(
+    connect(
+        provider,
         ModelOptions {
             effort: Effort::Medium,
-            max_output: 8192,
+            max_output: Some(8192),
             ..Default::default()
         },
-    )?;
+    )
+    .await
+}
+
+async fn connect(provider: Provider, options: ModelOptions) -> Result<Fixture> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let gateway =
+        Gateway::new(provider.name(), &url, "fixture".into(), "example")?.with_options(options)?;
     let (tx, mut updates) = unbounded_channel();
     let reader = tokio::spawn(async move {
         let prompt = Prompt {
@@ -34,7 +42,7 @@ async fn connected(provider: Provider) -> Result<Fixture> {
             .await
     });
     let (mut socket, _) = listener.accept().await?;
-    let request = receive(&mut socket).await?;
+    let (headers, request) = receive(&mut socket).await?;
     socket
         .write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
@@ -43,6 +51,7 @@ async fn connected(provider: Provider) -> Result<Fixture> {
     assert_eq!(updates.recv().await.as_deref(), Some("Connected"));
     Ok(Fixture {
         socket,
+        headers,
         request,
         updates,
         reader,
@@ -269,8 +278,9 @@ async fn output_limit_preserves_reply_but_rejects_mutation() -> Result<()> {
     Ok(())
 }
 
-async fn receive(socket: &mut TcpStream) -> Result<Value> {
+async fn receive(socket: &mut TcpStream) -> Result<(Vec<String>, Value)> {
     let mut input = BufReader::new(socket);
+    let mut headers = vec![];
     let mut len = 0;
     loop {
         let mut line = String::new();
@@ -278,13 +288,97 @@ async fn receive(socket: &mut TcpStream) -> Result<Value> {
         if line.trim().is_empty() {
             break;
         }
+        headers.push(line.trim().to_ascii_lowercase());
         if let Some(size) = line.to_lowercase().strip_prefix("content-length: ") {
             len = size.trim().parse()?;
         }
     }
     let mut data = vec![0; len];
     input.read_exact(&mut data).await?;
-    Ok(serde_json::from_slice(&data)?)
+    Ok((headers, serde_json::from_slice(&data)?))
+}
+
+#[tokio::test]
+async fn protocol_headers_and_automatic_output_are_sent_on_wire() -> Result<()> {
+    for provider in [Provider::OpenAi, Provider::Responses, Provider::Anthropic] {
+        let f = connect(provider, ModelOptions::default()).await?;
+        let has = |s: &str| f.headers.iter().any(|h| h == s);
+        let anthropic = provider == Provider::Anthropic;
+        assert!(has("accept: text/event-stream"));
+        assert!(has("content-type: application/json"));
+        assert_eq!(has("authorization: bearer fixture"), !anthropic);
+        assert_eq!(has("x-api-key: fixture"), anthropic);
+        assert_eq!(has("anthropic-version: 2023-06-01"), anthropic);
+        assert!(f.request.get("max_completion_tokens").is_none());
+        assert!(f.request.get("max_output_tokens").is_none());
+        assert_eq!(f.request.get("max_tokens").is_some(), anthropic);
+        if provider == Provider::OpenAi {
+            assert_eq!(f.request["stream_options"]["include_usage"], true);
+        }
+        assert!(has(concat!(
+            "user-agent: opendesign/",
+            env!("CARGO_PKG_VERSION")
+        )));
+        f.reader.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn reasoning_only_limit_reports_usage_without_recording_preview() -> Result<()> {
+    let events = vec![
+        json!({"choices":[{"delta":{"reasoning_content":"private"}}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"length"}]}),
+        json!({"choices":[],"usage":{"completion_tokens":8123,
+            "completion_tokens_details":{"reasoning_tokens":8119}}}),
+    ];
+    let (res, _) = connected(Provider::OpenAi).await?.finish(events).await?;
+    let msg = res.unwrap_err().to_string();
+    assert!(
+        msg.contains("仅收到思考") && !msg.contains("private"),
+        "{msg}"
+    );
+    assert!(msg.contains("8123") && msg.contains("8119"), "{msg}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn length_does_not_wait_for_missing_usage_or_invent_counts() -> Result<()> {
+    let mut f = connected(Provider::OpenAi).await?;
+    f.emit(json!({"choices":[{"delta":{"reasoning_content":"preview"},"finish_reason":"length"}]}))
+        .await?;
+    let msg = tokio::time::timeout(Duration::from_secs(2), f.reader)
+        .await??
+        .unwrap_err()
+        .to_string();
+    assert!(
+        msg.contains("仅收到思考") && !msg.contains("tokens"),
+        "{msg}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unrelated_stops_are_not_output_limits() -> Result<()> {
+    let cases = [
+        (
+            Provider::Responses,
+            json!({"type":"response.incomplete","response":{
+                "incomplete_details":{"reason":"content_filter"}
+            }}),
+        ),
+        (
+            Provider::Anthropic,
+            json!({"type":"message_delta","delta":{
+                "stop_reason":"model_context_window_exceeded"
+            }}),
+        ),
+    ];
+    for (provider, stop) in cases {
+        let (res, _) = connected(provider).await?.finish(vec![stop]).await?;
+        assert!(!res.unwrap_err().to_string().contains("输出上限"));
+    }
+    Ok(())
 }
 
 #[tokio::test]

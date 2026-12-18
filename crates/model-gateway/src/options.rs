@@ -13,7 +13,7 @@ pub enum Effort {
 pub struct ModelOptions {
     pub effort: Effort,
     pub window: usize,
-    pub max_output: usize,
+    pub max_output: Option<usize>,
     pub max_turns: usize,
 }
 
@@ -22,7 +22,7 @@ impl Default for ModelOptions {
         Self {
             effort: Effort::Default,
             window: 131072,
-            max_output: 16000,
+            max_output: None,
             max_turns: 16,
         }
     }
@@ -39,10 +39,25 @@ impl ModelOptions {
             "上下文窗口超出范围"
         );
         ensure!(
-            (1024..=131072).contains(&self.max_output) && self.max_output < self.window,
+            self.max_output
+                .is_none_or(|n| (1..=131072).contains(&n) && n < self.window),
             "上下文不足，请选择更大的模型窗口"
         );
         Ok(())
+    }
+
+    pub(super) fn for_model(mut self, model: &Model) -> Self {
+        if let Some(limit) = model.max_output {
+            let automatic = (self.window / 4).min(131072);
+            self.max_output = Some(self.max_output.unwrap_or(automatic).min(limit));
+        }
+        self
+    }
+
+    // Reserve space for compaction even when the provider chooses the output budget.
+    pub(super) fn output_reserve(&self) -> usize {
+        self.max_output
+            .unwrap_or_else(|| (self.window / 4).min(16_000))
     }
 }
 
@@ -57,13 +72,18 @@ impl Gateway {
         Ok(self)
     }
 
-    pub(super) fn parameters(&self) -> Value {
-        let limit = self.options.max_output;
+    pub(super) fn parameters(&self, limit: Option<usize>) -> Value {
         let mut params = match self.provider {
-            Provider::OpenAi => json!({"max_completion_tokens":limit}),
-            Provider::Responses => json!({"store":false,"max_output_tokens":limit}),
-            Provider::Anthropic => json!({}),
+            Provider::Responses => json!({"store":false}),
+            _ => json!({}),
         };
+        if let Some(limit) = limit {
+            match self.provider {
+                Provider::OpenAi => params["max_completion_tokens"] = json!(limit),
+                Provider::Responses => params["max_output_tokens"] = json!(limit),
+                Provider::Anthropic => {}
+            }
+        }
         let effort = match self.options.effort {
             Effort::Default => return params,
             Effort::Low => "low",

@@ -32,13 +32,20 @@ impl Http {
     }
 
     async fn open(&self, payload: Encoded) -> Result<Opened<WireFrame>> {
-        let Body::Bytes(body) = payload.request.into_body() else {
+        let (parts, body) = payload.request.into_parts();
+        let Body::Bytes(body) = body else {
             anyhow::bail!("模型请求格式不受支持")
         };
         let gateway = &self.gateway;
         let url = gateway.base.join(gateway.provider.path())?;
-        let response = gateway
-            .authorize(gateway.client.post(url))
+        let mut request = gateway.authorize(gateway.client.post(url));
+        // Keep Rig's feature flags, never copy its destination or credentials.
+        if gateway.provider == Provider::Anthropic
+            && let Some(beta) = parts.headers.get("anthropic-beta")
+        {
+            request = request.header("anthropic-beta", beta.to_str()?);
+        }
+        let response = request
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .body(body)
@@ -73,6 +80,7 @@ struct Frames {
     queue: VecDeque<WireFrame>,
     total: usize,
     ended: bool,
+    await_usage: bool,
     chat_tool: bool,
     arguments: usize,
 }
@@ -86,15 +94,39 @@ impl Frames {
             queue: VecDeque::new(),
             total: 0,
             ended: false,
+            await_usage: false,
             chat_tool: false,
             arguments: 0,
         })
     }
 
     async fn next(&mut self, http: &Http) -> Result<Option<WireFrame>> {
-        while !self.ended {
-            if let Some(mut frame) = self.queue.pop_front() {
-                self.ended = self.terminal(&mut frame, http)?;
+        if std::mem::take(&mut self.await_usage) {
+            // Chat may send usage after finish_reason. A missing trailer must not
+            // turn an already known length stop into a network timeout.
+            let Ok(Ok(Some(frame))) =
+                tokio::time::timeout(Duration::from_millis(300), self.read_frame()).await
+            else {
+                return Ok(None);
+            };
+            let usage = serde_json::from_slice::<Value>(frame.as_bytes()).is_ok_and(|v| {
+                v["usage"].is_object() && v["choices"].as_array().is_some_and(Vec::is_empty)
+            });
+            return Ok(usage.then_some(frame));
+        }
+        if self.ended {
+            return Ok(None);
+        }
+        let Some(mut frame) = self.read_frame().await? else {
+            return Ok(None);
+        };
+        self.ended = self.terminal(&mut frame, http)?;
+        Ok(Some(frame))
+    }
+
+    async fn read_frame(&mut self) -> Result<Option<WireFrame>> {
+        loop {
+            if let Some(frame) = self.queue.pop_front() {
                 return Ok(Some(frame));
             }
             let start = tokio::time::Instant::now();
@@ -104,12 +136,7 @@ impl Frames {
                 .await
                 .map_err(|e| read_error(e, start.elapsed()))?;
             let Some(bytes) = chunk else {
-                self.ended = true;
-                let Some(mut frame) = self.framer.finish() else {
-                    return Ok(None);
-                };
-                self.terminal(&mut frame, http)?;
-                return Ok(Some(frame));
+                return Ok(self.framer.finish());
             };
             if self.total == 0 {
                 ensure!(
@@ -124,7 +151,6 @@ impl Frames {
                     .push_back(frame.map_err(|_| anyhow::anyhow!("模型事件过大"))?);
             }
         }
-        Ok(None)
     }
     fn terminal(&mut self, frame: &mut WireFrame, http: &Http) -> Result<bool> {
         if frame.as_bytes() == b"[DONE]" {
@@ -140,6 +166,7 @@ impl Frames {
                     .as_array()
                     .is_some_and(|a| !a.is_empty());
                 if let Some(reason) = choice["finish_reason"].as_str() {
+                    self.await_usage = reason == "length" && !value["usage"].is_object();
                     ensure!(
                         reason == "length"
                             || matches!(reason, "tool_calls" | "stop")
@@ -151,8 +178,8 @@ impl Frames {
             }
             Provider::Responses => self.responses(&value, http)?,
             Provider::Anthropic => {
-                if value["delta"]["stop_reason"] == "max_tokens" {
-                    anyhow::bail!("模型达到输出上限，未提交本次未完成的操作");
+                if value["delta"]["stop_reason"] == "model_context_window_exceeded" {
+                    anyhow::bail!("模型上下文窗口不足，请减少引用或选择更大的窗口");
                 }
                 // Some gateways omit the block number for a standalone text delta.
                 if value["type"] == "content_block_delta"

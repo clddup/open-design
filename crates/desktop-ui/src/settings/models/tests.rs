@@ -121,6 +121,7 @@ fn check_selection(app: &Workbench) {
     assert_eq!(enabled.len(), 2);
     assert_eq!(enabled[0].id, "two");
     assert_eq!(enabled[0].window, Some(1000000));
+    assert_eq!(enabled[0].max_output, Some(65536));
     assert_eq!(enabled[1].id, "vision");
 }
 
@@ -147,13 +148,22 @@ fn respond(listener: TcpListener) {
     let (mut socket, _) = listener.accept().unwrap();
     let mut lines = BufReader::new(&socket).lines().map(Result::unwrap);
     assert_eq!(lines.next().unwrap(), "GET /v1/models HTTP/1.1");
+    let headers: Vec<_> = lines
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.to_lowercase())
+        .collect();
+    assert!(
+        headers
+            .iter()
+            .any(|line| line == "accept: application/json")
+    );
     assert_eq!(
-        lines
-            .take_while(|line| !line.is_empty())
-            .any(|line| line.to_lowercase() == "authorization: bearer fixture"),
+        headers
+            .iter()
+            .any(|line| line == "authorization: bearer fixture"),
         HAS_VAULT
     );
-    let body = r#"{"data":[{"id":"one","context_length":65536},{"id":"two","context_window":1000000},{"id":"vision","context_length":200000}]}"#;
+    let body = r#"{"data":[{"id":"one","context_length":65536},{"id":"two","context_window":1000000,"max_output_tokens":65536},{"id":"vision","context_length":200000}]}"#;
     write!(
         socket,
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",

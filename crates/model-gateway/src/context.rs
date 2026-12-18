@@ -13,7 +13,7 @@ impl ModelOptions {
         prompt: &Prompt<'_>,
         schema: Option<&[design_api::ToolSpec]>,
     ) -> Result<(String, bool)> {
-        let fixed = self.max_output
+        let fixed = self.output_reserve()
             + 512
             + 2048 * prompt.images.len()
             + tokens(prompt.instructions)

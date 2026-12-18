@@ -110,7 +110,6 @@ impl Connection {
             model.window.is_none_or(|limit| options.window <= limit),
             "超过模型上下文窗口"
         );
-        options.max_output = options.max_output.min((options.window / 4).max(1024));
         options.effort = choice.tuning.effort;
         gateway.clone().with_options(options)
     }

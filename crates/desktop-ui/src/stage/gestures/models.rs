@@ -49,6 +49,7 @@ fn narrow_picker_groups_services_and_caps_window_at_reported_capacity() -> Resul
     extra.models = vec![application::Model {
         id: "design-pro".into(),
         window: Some(200000),
+        max_output: None,
     }]
     .into();
     services.push(extra);
@@ -171,6 +172,7 @@ fn hovering_another_service_keeps_both_levels_visible() -> Result<()> {
             .map(|id| application::Model {
                 id: id.into(),
                 window: Some(1_000_000),
+                max_output: None,
             })
             .collect::<Vec<_>>()
             .into();

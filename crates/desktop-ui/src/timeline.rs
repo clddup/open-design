@@ -342,7 +342,7 @@ fn live(ui: &mut Ui<'_>, p: &Progress, review: Option<u64>, has_preview: bool) {
         ui.spinner().size(13);
         ui.text(action).text_sm().muted().truncate();
         ui.spacer();
-        ui.text(format!("{}:{:02}", elapsed / 60, elapsed % 60))
+        ui.text(format!("本轮 {}:{:02}", elapsed / 60, elapsed % 60))
             .text_sm()
             .muted();
     });

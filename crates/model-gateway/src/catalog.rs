@@ -88,6 +88,8 @@ struct Page {
 pub struct Model {
     pub id: String,
     pub window: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<usize>,
 }
 
 impl From<&str> for Model {
@@ -95,6 +97,7 @@ impl From<&str> for Model {
         Self {
             id: id.into(),
             window: None,
+            max_output: None,
         }
     }
 }
@@ -108,9 +111,27 @@ struct Entry {
     context_window: Value,
     #[serde(default)]
     max_context_tokens: Value,
+    #[serde(default)]
+    max_output_tokens: Value,
+    #[serde(default)]
+    max_completion_tokens: Value,
+    #[serde(default)]
+    top_provider: Value,
 }
 
 impl Entry {
+    fn max_output(&self) -> Option<usize> {
+        [
+            &self.max_output_tokens,
+            &self.max_completion_tokens,
+            &self.top_provider["max_completion_tokens"],
+        ]
+        .into_iter()
+        .filter_map(number)
+        .filter(|n| (1..=16_777_216).contains(n))
+        .min()
+    }
+
     fn window(&self) -> Option<usize> {
         [
             &self.context_length,
@@ -118,10 +139,15 @@ impl Entry {
             &self.max_context_tokens,
         ]
         .into_iter()
-        .filter_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .filter_map(number)
         .find(|n| (1024..=16_777_216).contains(n))
-        .map(|n| n as usize)
     }
+}
+
+fn number(v: &Value) -> Option<usize> {
+    v.as_u64()
+        .and_then(|n| n.try_into().ok())
+        .or_else(|| v.as_str()?.parse().ok())
 }
 
 impl Gateway {
@@ -145,6 +171,7 @@ impl Gateway {
             "API Key 格式无效"
         );
         let client = Client::builder()
+            .user_agent(concat!("OpenDesign/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(READ_TIMEOUT)
@@ -171,9 +198,10 @@ impl Gateway {
 
     pub(super) fn authorize(&self, req: RequestBuilder) -> RequestBuilder {
         match self.provider {
-            Provider::Anthropic => req
-                .header("x-api-key", &self.key)
-                .header("anthropic-version", "2023-06-01"),
+            Provider::Anthropic => req.header("x-api-key", &self.key).header(
+                "anthropic-version",
+                rig_core::providers::anthropic::completion::ANTHROPIC_VERSION_LATEST,
+            ),
             _ if !self.key.is_empty() => req.bearer_auth(&self.key),
             _ => req,
         }
@@ -188,15 +216,21 @@ impl Gateway {
             for model in page.data {
                 ensure!(valid_id(&model.id), "模型名称无效");
                 let window = model.window();
-                let existing = models.entry(model.id).or_insert(None);
-                *existing = existing.or(window);
+                let max_output = model.max_output();
+                let existing = models.entry(model.id).or_insert((None, None));
+                existing.0 = existing.0.or(window);
+                existing.1 = existing.1.into_iter().chain(max_output).min();
             }
             ensure!(models.len() <= MAX_MODELS, "模型列表过长");
             if !page.has_more {
                 ensure!(!models.is_empty(), "未找到模型");
                 return Ok(models
                     .into_iter()
-                    .map(|(id, window)| Model { id, window })
+                    .map(|(id, (window, max_output))| Model {
+                        id,
+                        window,
+                        max_output,
+                    })
                     .collect());
             }
             ensure!(models.len() > before, "模型列表分页重复");
@@ -212,6 +246,7 @@ impl Gateway {
     async fn page(&self, url: Url) -> Result<Page> {
         let mut res = self
             .authorize(self.client.get(url))
+            .header("Accept", "application/json")
             .send()
             .await
             .map_err(|_| anyhow::anyhow!("无法连接服务"))?;
@@ -249,6 +284,7 @@ impl Gateway {
             models.len() <= MAX_MODELS
                 && models.iter().all(|m| valid_id(&m.id)
                     && seen.insert(&m.id)
+                    && m.max_output.is_none_or(|n| (1..=16_777_216).contains(&n))
                     && m.window.is_none_or(|n| (1024..=16_777_216).contains(&n))),
             "模型列表无效"
         );
@@ -267,6 +303,30 @@ fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_output_is_distinct_from_context_and_optional_in_saved_models() -> Result<()> {
+        let old: Model = serde_json::from_value(json!({"id":"shared","window":1000000}))?;
+        assert_eq!(old.max_output, None);
+        for (item, expected) in [
+            (
+                json!({"id":"a","max_completion_tokens":"32768"}),
+                Some(32768),
+            ),
+            (
+                json!({"id":"b","max_output_tokens":65536,"top_provider":{"max_completion_tokens":8192}}),
+                Some(8192),
+            ),
+            (
+                json!({"id":"c","max_output_tokens":0,"context_length":1000000}),
+                None,
+            ),
+        ] {
+            let entry: Entry = serde_json::from_value(item)?;
+            assert_eq!(entry.max_output(), expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn explicit_root_endpoints_round_trip_without_inserting_a_version() -> Result<()> {

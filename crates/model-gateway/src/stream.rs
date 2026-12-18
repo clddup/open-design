@@ -26,12 +26,14 @@ pub enum Update {
 
 impl Gateway {
     fn build(&self, prompt: &Prompt<'_>, tools: bool) -> Result<(CompletionRequest, bool)> {
-        ensure!(
-            self.models.iter().any(|m| m.id == prompt.model),
-            "未配置的模型"
-        );
+        let model = self
+            .models
+            .iter()
+            .find(|m| m.id == prompt.model)
+            .context("未配置的模型")?;
+        let options = self.options.for_model(model);
         let specs = tools.then(|| TOOLS.as_slice());
-        let (text, compressed) = self.options.context(prompt, specs)?;
+        let (text, compressed) = options.context(prompt, specs)?;
         let mut parts = vec![UserContent::text(text)];
         for image in prompt.images {
             parts.push(UserContent::Image(Image {
@@ -42,9 +44,9 @@ impl Gateway {
             }));
         }
         let mut req = CompletionRequest::new(parts).preamble(prompt.instructions);
-        let mut extra = self.parameters();
+        let mut extra = self.parameters(options.max_output);
         if self.provider == Provider::Anthropic {
-            req.max_tokens = Some(self.options.max_output as u64);
+            req.max_tokens = Some(options.output_reserve() as u64);
         }
         if let Some(specs) = specs {
             for spec in specs {
@@ -184,10 +186,9 @@ impl Progress {
         mut update: impl FnMut(Update),
     ) -> Result<Answer> {
         let reason = response.finish_reason();
-        ensure!(
-            reason != Some(FinishReason::Length),
-            "模型达到输出上限，未提交本次未完成的操作"
-        );
+        if reason == Some(FinishReason::Length) {
+            return Err(self.output_limit(&response));
+        }
         ensure!(
             response.unfinished_calls().next().is_none(),
             "模型未完成操作"
@@ -218,5 +219,34 @@ impl Progress {
         }
         ensure!(!text.trim().is_empty() || call.is_some(), "模型返回空响应");
         Ok(Answer { text, call })
+    }
+
+    fn output_limit(&self, response: &CompletionResponse) -> anyhow::Error {
+        let usage = &response.usage;
+        let mut counts = Vec::new();
+        if let Some(total) = usage.output_tokens {
+            counts.push(format!("输出 {total}"));
+        }
+        if let Some(reasoning) = usage.reasoning_tokens {
+            counts.push(format!("推理 {reasoning}"));
+        }
+        let detail = if self.bytes > 0
+            || response.tool_calls().next().is_some()
+            || response.unfinished_calls().next().is_some()
+        {
+            "本次设计操作未提交，请分小批继续"
+        } else if self.text.trim().is_empty()
+            && response.text().trim().is_empty()
+            && (usage.reasoning_tokens.is_some_and(|n| n > 0) || !response.reasoning().is_empty())
+        {
+            "仅收到思考，未收到正文或设计操作。可降低思考强度后重试"
+        } else {
+            "本次输出被截断，未提交本次操作"
+        };
+        let mut message = format!("模型达到输出上限，{detail}。");
+        if !counts.is_empty() {
+            message.push_str(&format!("（{} tokens）", counts.join("，")));
+        }
+        anyhow::anyhow!(message)
     }
 }

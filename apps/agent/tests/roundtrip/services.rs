@@ -59,7 +59,8 @@ fn same_model_id_routes_to_selected_service_and_uses_its_own_window_and_effort()
         key: String::new(),
         models: vec![Model {
             id: "shared".into(),
-            window: Some(32768),
+            window: Some(1_000_000),
+            max_output: Some(65536),
         }],
     }))?;
     let activity = host.snapshot()?.activity;
@@ -68,16 +69,16 @@ fn same_model_id_routes_to_selected_service_and_uses_its_own_window_and_effort()
     let id = activity.services[1].id;
     other.key.service = id;
     other.tuning.effort = Effort::High;
-    other.tuning.window = Some(65536);
+    other.tuning.window = Some(1_048_576);
     assert!(send(&mut host, other.clone()).is_err());
     assert!(host.snapshot()?.messages.is_empty());
     other.tuning.window = None;
     let request = exchange(&mut host, &second, other.clone());
     assert_eq!(request["model"], "shared");
-    assert_eq!(request["max_completion_tokens"], 8192);
+    assert_eq!(request["max_completion_tokens"], 65536);
     assert_eq!(request["reasoning_effort"], "high");
     let request = exchange(&mut host, &first, original);
-    assert_eq!(request["max_completion_tokens"], 16000);
+    assert!(request.get("max_completion_tokens").is_none());
     assert!(request.get("reasoning_effort").is_none());
     host.handle(Command::EnableService(id, false))?;
     assert!(send(&mut host, other.clone()).is_err());
