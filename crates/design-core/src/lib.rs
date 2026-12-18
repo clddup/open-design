@@ -41,6 +41,9 @@ pub enum Content {
         asset: String,
         #[serde(default)]
         fit: Fit,
+        /// Optional source image region, applied before fitting the result in the node.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crop: Option<ImageCrop>,
     },
     Text {
         text: String,
@@ -186,10 +189,15 @@ impl Node {
 
     fn validate_content(&self, index: usize) -> Result<()> {
         match &self.content {
-            Content::Image { asset, .. } => ensure!(
-                asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit()),
-                "invalid asset id"
-            ),
+            Content::Image { asset, crop, .. } => {
+                ensure!(
+                    asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid asset id"
+                );
+                if let Some(crop) = crop {
+                    crop.validate(index)?;
+                }
+            }
             Content::Text {
                 text,
                 size,

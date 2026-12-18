@@ -140,3 +140,37 @@ mod tests {
         assert_eq!(missing.actual, "missing");
     }
 }
+
+#[test]
+fn edit_image_crop_is_advertised_and_bounds_errors_identify_the_edge() {
+    use design_core::{Document, NodeRangeError};
+    use serde_json::json;
+    let spec = TOOLS.iter().find(|s| s.name == "edit").unwrap();
+    let node = &spec.parameters["properties"]["changes"]["properties"]["put"]["items"];
+    let variants = node["properties"]["content"]["oneOf"].as_array().unwrap();
+    let image = variants
+        .iter()
+        .find(|v| v["properties"].get("asset").is_some())
+        .unwrap();
+    assert!(
+        image["properties"].get("crop").is_some(),
+        "image has no source crop"
+    );
+    let args = json!({"changes":{"put":[
+        {"id":"board","name":"海报","x":0,"y":0,"width":400,"height":300,"z":0,
+         "fill":"#ffffff","content":{"kind":"artboard"}},
+        {"id":"photo","parent":"board","name":"题图","x":10,"y":10,"width":200,"height":200,
+         "z":1,"fill":"#ffffff","content":{"kind":"image","asset":"a".repeat(64),
+         "crop":{"left":0.6,"top":0,"right":0.5,"bottom":1}}}
+    ]}});
+    let Tool::Edit { changes, .. } = Tool::parse("edit", args).unwrap() else {
+        panic!("edit")
+    };
+    let mut doc = Document::default();
+    let error = doc.apply(0, &changes).unwrap_err();
+    let issue = error.downcast_ref::<NodeRangeError>().unwrap();
+    assert_eq!(issue.index, 1);
+    assert_eq!(issue.field, "content.crop.right");
+    assert_eq!(doc.revision(), 0);
+    assert!(doc.nodes().is_empty());
+}

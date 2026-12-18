@@ -178,3 +178,65 @@ fn continue_after_failure(host: &mut Host, listener: TcpListener) {
         "status"
     );
 }
+
+fn place_photo(asset: &Value, right: f32) -> Value {
+    tool(
+        "edit",
+        json!({"changes":{"put":[{
+            "id":"photo","name":"图片","parent":"card","x":32,"y":32,"width":192,"height":192,
+            "z":1,"fill":"#ffffff","content":{"kind":"image","asset":asset,"fit":"cover",
+            "crop":{"left":0.5,"right":right,"top":0.0,"bottom":1.0}}
+        }]}}),
+    )
+}
+
+#[test]
+fn authorized_reference_can_be_reframed_after_a_rejected_crop() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#fffefd")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![answer("色卡")]);
+        let (stream, ctx) = author_request(&listener);
+        let asset = &ctx["reference_material"][0]["asset"];
+        assert!(asset.is_string());
+        serve(stream, vec![place_photo(asset, 0.25)]);
+        let (stream, error) = author_request(&listener);
+        assert_eq!(error["revision"], 1);
+        let issue = &error["last_tool_result"];
+        assert_eq!(issue["path"], "edit.changes.put[0].content.crop.right");
+        assert!(issue["expected"]["minimum"].as_f64().unwrap() > 0.5);
+        serve(stream, vec![place_photo(asset, 1.0)]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 2);
+        assert_eq!(ctx["nodes"][1]["content"]["crop"]["left"], 0.5);
+        assert_eq!(&ctx["nodes"][1]["content"]["asset"], asset);
+        serve(stream, vec![answer("已取右半边")]);
+    });
+    until(&mut host, |h| !h.running());
+    let view = host.snapshot().unwrap();
+    let png = view.scene.png(128).unwrap();
+    host.handle(Command::Reference(
+        view.current.id.clone(),
+        application::Reference::Clipboard(png),
+    ))
+    .unwrap();
+    host.handle(Command::Send(Request {
+        conversation: view.current.id,
+        scope: Selection {
+            design: view.current.design,
+            base: 1,
+            ids: vec![],
+        },
+        restrict: false,
+        region: None,
+        text: "插入参考图，只保留右半边".into(),
+        model: view.activity.first_model().unwrap(),
+    }))
+    .unwrap();
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}

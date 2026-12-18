@@ -491,3 +491,6 @@ fn radial_gradient_survives_package_restart_and_stdio() {
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[path = "handoff/crop.rs"]
+mod crop;

@@ -339,9 +339,9 @@ impl<'b> Painter<'_, 'b> {
         let p = paint::fill(n)?;
         c.clip_rect(rect, None, false);
         match &n.content {
-            Content::Image { asset, fit } => {
+            Content::Image { asset, fit, crop } => {
                 c.clip_rrect(hit.shape, None, true);
-                paint::image_rect(c, &self.images[asset], rect, *fit);
+                paint::image_rect(c, &self.images[asset], rect, *fit, *crop);
             }
             Content::Text { .. } => hit.text = Some(self.text(n, &p, hit)?),
             Content::Group => {}

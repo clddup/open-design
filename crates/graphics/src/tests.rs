@@ -87,6 +87,14 @@ fn resizing_vector_preserves_bezier_geometry() -> Result<()> {
     Ok(())
 }
 
+fn sample(scene: &Scene, point: (i32, i32)) -> Result<Color> {
+    let mut surface = surfaces::raster_n32_premul((400, 300)).context("surface")?;
+    let c = surface.canvas();
+    c.clear(Color::TRANSPARENT);
+    scene.draw_layers(c);
+    Ok(c.peek_pixels().context("pixels")?.get_color(point))
+}
+
 fn scene(objects: Vec<Node>) -> Result<Scene> {
     let mut doc = Document::default();
     doc.apply(
@@ -264,6 +272,7 @@ fn changed_board_rerecords_without_reloading_unaffected_assets() -> Result<()> {
     let image = child(Content::Image {
         asset: asset.clone(),
         fit: Default::default(),
+        crop: None,
     });
     let mut other = Node {
         id: "other".into(),
@@ -435,4 +444,5 @@ fn patches_cover_old_and_new_bounds_and_dependent_styles() -> Result<()> {
 }
 
 mod gradients;
+mod image_crop;
 mod type_bounds;

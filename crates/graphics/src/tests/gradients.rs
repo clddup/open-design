@@ -14,14 +14,6 @@ fn stops() -> Stops {
     ])
 }
 
-fn sample(scene: &Scene, point: (i32, i32)) -> Result<Color> {
-    let mut surface = surfaces::raster_n32_premul((400, 300)).context("surface")?;
-    let c = surface.canvas();
-    c.clear(Color::TRANSPARENT);
-    scene.draw_layers(c);
-    Ok(c.peek_pixels().context("pixels")?.get_color(point))
-}
-
 #[test]
 fn radial_gradient_obeys_local_ellipse_and_alpha_in_export() -> Result<()> {
     let mut node = board();

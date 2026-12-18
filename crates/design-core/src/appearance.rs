@@ -73,6 +73,44 @@ pub enum Fit {
     Stretch,
 }
 
+const MIN_EDGE: f32 = 1. / 8192.;
+const MAX_ORIGIN: f32 = 1. - MIN_EDGE;
+
+/// Fractions of the source width and height measured from its top-left. Each span must be at least 1/8192.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageCrop {
+    #[schemars(range(min = 0, max = MAX_ORIGIN))]
+    pub left: f32,
+    #[schemars(range(min = 0, max = MAX_ORIGIN))]
+    pub top: f32,
+    #[schemars(range(min = MIN_EDGE, max = 1))]
+    pub right: f32,
+    #[schemars(range(min = MIN_EDGE, max = 1))]
+    pub bottom: f32,
+}
+
+impl ImageCrop {
+    pub(super) fn validate(self, index: usize) -> Result<()> {
+        check_range(index, "content.crop.left", self.left, 0., MAX_ORIGIN)?;
+        check_range(index, "content.crop.top", self.top, 0., MAX_ORIGIN)?;
+        check_range(
+            index,
+            "content.crop.right",
+            self.right,
+            self.left + MIN_EDGE,
+            1.,
+        )?;
+        check_range(
+            index,
+            "content.crop.bottom",
+            self.bottom,
+            self.top + MIN_EDGE,
+            1.,
+        )
+    }
+}
+
 pub fn valid_color(value: &str) -> bool {
     matches!(value.len(), 7 | 9)
         && value.starts_with('#')

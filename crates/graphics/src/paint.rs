@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
-use design_core::{Appearance, Blend, Fit, Node};
+use design_core::{Appearance, Blend, Fit, ImageCrop, Node};
 use skia_safe::{
     BlendMode, Canvas, Color, Color4f, Data, EncodedImageFormat, FilterMode, Image, Paint, Rect,
     TileMode,
-    canvas::SaveLayerRec,
+    canvas::{SaveLayerRec, SrcRectConstraint},
     gradient::{self, Colors, Gradient, Interpolation},
     image_filters, surfaces,
 };
@@ -135,6 +135,7 @@ pub fn normalize(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
         &image,
         Rect::from_wh(size.0 as f32, size.1 as f32),
         Fit::Stretch,
+        None,
     );
     let png = c
         .peek_pixels()
@@ -145,8 +146,26 @@ pub fn normalize(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
     Ok(png)
 }
 
-pub fn image_rect(c: &Canvas, image: &Image, r: Rect, fit: Fit) {
+fn source_rect(image: &Image, crop: ImageCrop) -> Rect {
     let (w, h) = (image.width() as f32, image.height() as f32);
+    // Snap to source pixel edges, retaining at least one texel even on tiny assets.
+    let left = (crop.left * w).round().min(w - 1.);
+    let top = (crop.top * h).round().min(h - 1.);
+    Rect::new(
+        left,
+        top,
+        (crop.right * w).round().max(left + 1.),
+        (crop.bottom * h).round().max(top + 1.),
+    )
+}
+
+pub fn image_rect(c: &Canvas, image: &Image, r: Rect, fit: Fit, crop: Option<ImageCrop>) {
+    let src = crop.map(|crop| source_rect(image, crop));
+    let (w, h) = src
+        .as_ref()
+        .map_or((image.width() as f32, image.height() as f32), |rect| {
+            (rect.width(), rect.height())
+        });
     let (x, y) = (r.width() / w, r.height() / h);
     let s = match fit {
         Fit::Cover => x.max(y),
@@ -165,7 +184,7 @@ pub fn image_rect(c: &Canvas, image: &Image, r: Rect, fit: Fit) {
     };
     c.draw_image_rect_with_sampling_options(
         image,
-        None,
+        src.as_ref().map(|r| (r, SrcRectConstraint::Strict)),
         dst,
         FilterMode::Linear,
         &Paint::default(),

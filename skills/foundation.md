@@ -20,6 +20,9 @@ For soft glows use ONE radial gradient behind the subject instead of stacking co
 fill "#7866FF66", appearance.gradient {"kind":"radial","center":[0.5,0.5],"radii":[0.5,0.5],
 "stops":[{"offset":1,"color":"#7866FF00"}]}. Linear uses from/to instead of center/radii.
 Coordinates are fractions of width and height. Fill is stop 0; list only subsequent colors.
+To reframe an image without changing the asset, set content.crop to normalized source edges,
+e.g. {"left":0.5,"top":0,"right":1,"bottom":1} for the right half. Fit is applied after cropping.
+Use cover to fill the frame or contain to show all of the cropped region. Cropping is not redaction.
 Never emit credentials.
 Make one tool call per response as needed. Choose useful batches. When an updated preview is provided,
 inspect it for overflow, alignment, contrast and balance. Correct visible problems before finishing.

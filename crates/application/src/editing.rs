@@ -179,20 +179,24 @@ fn selection_roots(doc: &Document, ids: Vec<String>) -> Result<Vec<Node>> {
 
 fn place_image(doc: &Document, nodes: &mut Vec<Node>, asset: String) -> Result<()> {
     ensure!(nodes.len() <= 1, "请选择单个目标");
-    if !nodes
-        .first()
-        .is_some_and(|n| matches!(n.content, Content::Image { .. }))
+    if let Some(Node {
+        content: Content::Image { asset: current, .. },
+        ..
+    }) = nodes.first_mut()
     {
-        let mut node = heading(doc, nodes.first(), String::new())?;
-        node.name = "图片".into();
-        node.width = node.width.min(360.);
-        node.height = 240.;
-        *nodes = vec![node];
+        *current = asset;
+        return Ok(());
     }
-    nodes[0].content = Content::Image {
+    let mut node = heading(doc, nodes.first(), String::new())?;
+    node.name = "图片".into();
+    node.width = node.width.min(360.);
+    node.height = 240.;
+    node.content = Content::Image {
         asset,
         fit: design_core::Fit::Cover,
+        crop: None,
     };
+    *nodes = vec![node];
     Ok(())
 }
 
