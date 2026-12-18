@@ -339,7 +339,7 @@ impl Editor {
         }
         let (inverse, scene) = self.doc.commit(base, edit, |doc| {
             let scene = Scene::with_assets(doc, |id| store.asset(id))?;
-            store.append(session, base, edit, label, task)?;
+            store.append(session, doc, edit, label, task)?;
             Ok(scene)
         })?;
         self.scene = Arc::new(scene);

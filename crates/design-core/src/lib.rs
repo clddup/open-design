@@ -123,6 +123,18 @@ impl Node {
 }
 
 impl Document {
+    /// Snapshots can exceed the size of an individual edit batch.
+    pub fn restore(revision: u64, nodes: BTreeMap<String, Node>) -> Result<Self> {
+        ensure!(nodes.len() <= 100_000, "document limit");
+        ensure!(revision > 0 || nodes.is_empty(), "invalid initial revision");
+        for (id, node) in &nodes {
+            ensure!(id == &node.id, "snapshot key differs from node id");
+            node.validate()?;
+            check_ancestry(node, &|id| nodes.get(id))?;
+        }
+        Ok(Self { revision, nodes })
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -206,8 +218,11 @@ impl Document {
         persist: impl FnOnce(&Self) -> Result<T>,
     ) -> Result<(Edit, T)> {
         let inverse = self.prepare(base, edit)?;
+        let next = base
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("revision overflow"))?;
         self.patch(edit);
-        self.revision += 1;
+        self.revision = next;
         match persist(self) {
             Ok(output) => Ok((inverse, output)),
             Err(error) => {

@@ -24,5 +24,10 @@ CREATE TABLE IF NOT EXISTS attachments(
     conversation TEXT NOT NULL REFERENCES conversations(id), digest TEXT NOT NULL,
     name TEXT NOT NULL, image INTEGER NOT NULL, PRIMARY KEY(conversation,digest)
 );
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS snapshots(
+    design TEXT NOT NULL REFERENCES designs(id), revision INTEGER NOT NULL,
+    version INTEGER NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
+    PRIMARY KEY(design,revision)
+);
+PRAGMA user_version=2;
 COMMIT;

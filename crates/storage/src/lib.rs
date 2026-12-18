@@ -1,5 +1,6 @@
 mod assets;
-pub use assets::Attachment;
+pub use assets::{Attachment, digest};
+mod snapshots;
 // Synchronous local storage. Only the host worker opens this connection.
 use anyhow::{Context, Result, ensure};
 use design_core::{Document, Edit};
@@ -50,7 +51,7 @@ impl Store {
         }
         let db = Connection::open(root.join("workspace.sqlite"))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 1, "This workspace requires a newer app.");
+        ensure!(version <= 2, "This workspace requires a newer app.");
         db.execute_batch(include_str!("schema.sql"))?;
         Ok(Self {
             db,
@@ -188,11 +189,15 @@ impl Store {
     }
 
     pub fn load(&self, design: &str, revision: u64) -> Result<Document> {
-        let mut doc = Document::default();
+        let mut doc = self.checkpoint(design, revision)?;
         let mut stmt = self.db.prepare(
-            "SELECT revision,body FROM edits WHERE design=? AND revision<=? ORDER BY revision",
+            "SELECT revision,body FROM edits WHERE design=? AND revision>? AND revision<=? ORDER BY revision",
         )?;
-        let mut rows = stmt.query(params![design, i64::try_from(revision)?])?;
+        let mut rows = stmt.query(params![
+            design,
+            i64::try_from(doc.revision())?,
+            i64::try_from(revision)?
+        ])?;
         while let Some(row) = rows.next()? {
             let rev = u64::try_from(row.get::<_, i64>(0)?)?;
             ensure!(doc.revision() + 1 == rev, "missing edit before {rev}");
@@ -206,15 +211,16 @@ impl Store {
     pub fn append(
         &mut self,
         conversation: &Conversation,
-        base: u64,
+        candidate: &Document,
         edit: &Edit,
         label: &str,
         group: &str,
     ) -> Result<()> {
         let tx = self.db.transaction()?;
         let design = &conversation.design;
-        let base = i64::try_from(base)?;
-        let new = base.checked_add(1).context("revision overflow")?;
+        let new = i64::try_from(candidate.revision())?;
+        ensure!(new > 0, "invalid revision");
+        let base = new - 1;
         ensure!(
             tx.execute(
                 "UPDATE designs SET revision=? WHERE id=? AND revision=?",
@@ -234,6 +240,9 @@ impl Store {
             "UPDATE conversations SET updated=CURRENT_TIMESTAMP WHERE id=?",
             [&conversation.id],
         )?;
+        if new % 64 == 0 {
+            snapshots::save(&tx, design, candidate)?;
+        }
         tx.commit()?;
         Ok(())
     }

@@ -133,3 +133,29 @@ fn references_do_not_grant_assets_to_other_designs_or_leak_into_export() -> Resu
     assert_eq!(Host::open(&dir.0)?.snapshot()?.scene.png(960)?, before);
     Ok(())
 }
+
+#[test]
+fn recovery_can_read_either_side_of_a_checkpoint() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    change(&mut host, Action::Artboard)?;
+    let board = host.snapshot()?;
+    let id = board.scene.hit((100., 100.)).unwrap().to_string();
+    for base in 1..=65 {
+        let selection = Selection {
+            base,
+            design: board.current.design.clone(),
+            ids: vec![id.clone()],
+        };
+        host.handle(Command::Change(selection, Action::Move(1., 0.)))?;
+    }
+    drop(host);
+    let store = storage::Store::reader(&dir.0)?;
+    for rev in [1, 63, 64, 65, 66] {
+        let doc = store.load(&board.current.design, rev)?;
+        assert_eq!(doc.revision(), rev);
+        assert_eq!(doc.nodes()[&id].x, rev as f32 - 1.);
+    }
+    assert!(store.load(&board.current.design, 67).is_err());
+    Ok(())
+}

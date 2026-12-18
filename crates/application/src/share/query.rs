@@ -24,17 +24,9 @@ impl Scope {
         let nodes = doc
             .subtree(root)
             .into_iter()
-            .map(|id| doc.nodes()[&id].clone())
+            .map(|id| (id.clone(), doc.nodes()[&id].clone()))
             .collect();
-        let mut scoped = Document::default();
-        scoped.apply(
-            0,
-            &Edit {
-                put: nodes,
-                remove: vec![],
-            },
-        )?;
-        Ok(scoped)
+        Document::restore(rev, nodes)
     }
 
     pub(super) fn answer(&self, store: &Store, read: Read) -> Result<Value> {

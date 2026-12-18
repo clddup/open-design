@@ -9,7 +9,7 @@ pub struct Attachment {
     pub image: bool,
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .fold(String::with_capacity(64), |mut out, byte| {
@@ -30,7 +30,7 @@ impl Store {
             .take(16 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)?;
         ensure!(
-            bytes.len() <= 16 * 1024 * 1024 && hash(&bytes) == id,
+            bytes.len() <= 16 * 1024 * 1024 && digest(&bytes) == id,
             "asset corrupted"
         );
         Ok(bytes)
@@ -41,7 +41,7 @@ impl Store {
             !bytes.is_empty() && bytes.len() <= 16 * 1024 * 1024,
             "invalid asset size"
         );
-        let id = hash(bytes);
+        let id = digest(bytes);
         let folder = self.root.join("assets");
         let path = folder.join(&id);
         if path.try_exists()? {
