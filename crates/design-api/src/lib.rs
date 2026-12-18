@@ -1,5 +1,6 @@
 //! Wire values only. The worker has no way to supply a path, URL, token, or target design.
-use design_core::Edit;
+mod changes;
+pub use changes::Changes;
 use schemars::JsonSchema;
 mod tools;
 use serde::{Deserialize, Serialize};
@@ -26,12 +27,12 @@ pub enum Tool {
     Review { ids: Vec<String> },
     /// Load focused creative guidance if useful. This does not change the design.
     Guidance { domain: Domain },
-    /// Commit one atomic batch. Supply changes directly, with a brief optional label.
+    /// Commit one atomic batch. For moves or resizes use e.g. {"changes":[{"id":"existing-id","width":160}]}. For other edits use changes.put with complete nodes or changes.remove with IDs.
     Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
-        /// Include at least one addition, replacement or removal. Omit unused arrays.
-        changes: Edit,
+        /// Use one format per call. Omit unchanged properties in adjustments and unused lists in batches.
+        changes: Changes,
     },
 }
 

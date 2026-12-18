@@ -325,6 +325,7 @@ impl Run {
         self.thinking.clear();
         self.progress.update(Phase::Preparing);
         let activity = step.activity();
+        let node_list = step.node_list();
         let is_read = matches!(
             &step,
             Step::Execute(Tool::Browse { .. } | Tool::Inspect { .. }) | Step::Reviewed(..)
@@ -344,7 +345,7 @@ impl Run {
                 self.last_error = None;
                 value
             }
-            Err(error) => self.retry(store, error)?,
+            Err(error) => self.retry(store, error, node_list)?,
         };
         if self.base != e.doc.revision() {
             self.reads = Default::default();
@@ -424,27 +425,39 @@ impl Run {
                 Ok(data)
             }
             Step::Execute(Tool::Edit { label, changes }) => {
-                let label = label.unwrap_or_else(|| {
-                    format!("编辑了 {} 个对象", changes.put.len() + changes.remove.len())
-                });
-                ensure!(
-                    !label.trim().is_empty() && label.len() <= 512,
-                    "invalid edit label"
-                );
-                assets::authorize(&e.doc, store, &self.conversation.id, &changes)?;
-                let selected = self.restrict.then_some(self.selected.as_slice());
-                let inverse = e.submit(
-                    store,
-                    &self.conversation,
-                    self.base,
-                    &changes,
-                    (&label, task),
-                    selected,
-                )?;
-                e.record(task, inverse);
-                Ok(json!({"committed":e.doc.revision(),"label":label}))
+                self.apply_changes(e, store, task, label, changes)
             }
         }
         .map(Feedback::Data)
+    }
+
+    fn apply_changes(
+        &self,
+        e: &mut Editor,
+        store: &mut Store,
+        task: &str,
+        label: Option<String>,
+        changes: design_api::Changes,
+    ) -> Result<Value> {
+        let changes = changes.into_edit(&e.doc)?;
+        let label = label.unwrap_or_else(|| {
+            format!("编辑了 {} 个对象", changes.put.len() + changes.remove.len())
+        });
+        ensure!(
+            !label.trim().is_empty() && label.len() <= 512,
+            "invalid edit label"
+        );
+        assets::authorize(&e.doc, store, &self.conversation.id, &changes)?;
+        let selected = self.restrict.then_some(self.selected.as_slice());
+        let inverse = e.submit(
+            store,
+            &self.conversation,
+            self.base,
+            &changes,
+            (&label, task),
+            selected,
+        )?;
+        e.record(task, inverse);
+        Ok(json!({"committed":e.doc.revision(),"label":label}))
     }
 }

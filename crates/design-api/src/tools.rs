@@ -52,6 +52,18 @@ impl std::fmt::Display for InputError {
 
 impl std::error::Error for InputError {}
 
+impl InputError {
+    pub fn recovery(&self) -> &str {
+        let name = self.path.split('.').next();
+        TOOLS
+            .iter()
+            .find(|spec| Some(spec.name.as_str()) == name)
+            .map_or("Use the named function's direct arguments.", |spec| {
+                spec.description.as_str()
+            })
+    }
+}
+
 impl Tool {
     pub fn parse(name: &str, arguments: Value) -> Result<Self, InputError> {
         let input = Value::Object(serde_json::Map::from_iter([(name.to_owned(), arguments)]));
@@ -67,6 +79,24 @@ impl Tool {
     }
 }
 
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Object(_) => "object",
+        Value::Array(_) => "array",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Bool(_) => "boolean",
+        Value::Null => "null",
+    }
+}
+
+fn branch<'a>(schema: &'a Value, value: &Value) -> &'a Value {
+    schema["anyOf"]
+        .as_array()
+        .and_then(|variants| variants.iter().find(|s| s["type"] == kind(value)))
+        .unwrap_or(schema)
+}
+
 // Follow the decoder's path in the advertised schema, never re-parse the error string.
 fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, String) {
     let mut schema = TOOLS
@@ -75,6 +105,7 @@ fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, Stri
         .map(|s| &s.parameters)
         .unwrap_or(&Value::Null);
     for part in path.iter().skip(1) {
+        schema = branch(schema, value);
         match part {
             Segment::Map { key } => {
                 schema = &schema["properties"][key];
@@ -98,24 +129,51 @@ fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, Stri
         path.push_str(key);
         return (path, "required field".into(), "missing".into());
     }
-    let actual = match value {
-        Value::Object(_) => "object",
-        Value::Array(_) => "array",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Bool(_) => "boolean",
-        Value::Null => "null",
-    };
-    let expected = schema["type"]
+    let types = &schema["type"];
+    let expected = types
         .as_str()
+        .or_else(|| {
+            types
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|t| *t != "null")
+        })
         .unwrap_or("value matching the tool schema");
-    (path, expected.into(), actual.into())
+    (path, expected.into(), kind(value).into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn geometry_adjustment_schema_and_diagnostics_follow_array_items() {
+        let edit = &TOOLS.iter().find(|t| t.name == "edit").unwrap().parameters;
+        let list = &edit["properties"]["changes"]["anyOf"][1];
+        assert_eq!(list["type"], "array");
+        assert_eq!(list["items"]["additionalProperties"], false);
+        assert_eq!(list["items"]["required"], json!(["id"]));
+        let width = &list["items"]["properties"]["width"];
+        assert_eq!(
+            width["maximum"].as_f64(),
+            Some(design_core::MAX_SIZE as f64)
+        );
+        let bad = json!({"changes":[{"id":"a","height":10},{"id":"b","width":"124px"}]});
+        let issue = Tool::parse("edit", bad).unwrap_err();
+        assert_eq!(issue.path, "edit.changes[1].width");
+        assert_eq!(issue.actual, "string");
+        assert_eq!(issue.expected, "number");
+        for (entry, field) in [
+            (json!({"width":124}), ".id"),
+            (json!({"id":"a","props":{"width":124}}), ".props"),
+            (json!(["a", 10, 20, 124, 21]), ""),
+        ] {
+            let issue = Tool::parse("edit", json!({"changes":[entry]})).unwrap_err();
+            assert_eq!(issue.path, format!("edit.changes[0]{field}"));
+        }
+    }
 
     #[test]
     fn each_function_receives_its_own_arguments() {
@@ -127,7 +185,7 @@ mod tests {
         }
         let edit = &TOOLS.iter().find(|t| t.name == "edit").unwrap().parameters;
         assert_eq!(edit["required"], json!(["changes"]));
-        let changes = &edit["properties"]["changes"];
+        let changes = &edit["properties"]["changes"]["anyOf"][0];
         assert!(changes.get("required").is_none());
         assert_eq!(changes["properties"]["put"]["type"], "array");
         assert_eq!(changes["properties"]["remove"]["type"], "array");
@@ -146,7 +204,7 @@ fn edit_image_crop_is_advertised_and_bounds_errors_identify_the_edge() {
     use design_core::{Document, NodeRangeError};
     use serde_json::json;
     let spec = TOOLS.iter().find(|s| s.name == "edit").unwrap();
-    let node = &spec.parameters["properties"]["changes"]["properties"]["put"]["items"];
+    let node = &spec.parameters["properties"]["changes"]["anyOf"][0]["properties"]["put"]["items"];
     let variants = node["properties"]["content"]["oneOf"].as_array().unwrap();
     let image = variants
         .iter()
@@ -167,7 +225,7 @@ fn edit_image_crop_is_advertised_and_bounds_errors_identify_the_edge() {
         panic!("edit")
     };
     let mut doc = Document::default();
-    let error = doc.apply(0, &changes).unwrap_err();
+    let error = doc.apply(0, &changes.into_edit(&doc).unwrap()).unwrap_err();
     let issue = error.downcast_ref::<NodeRangeError>().unwrap();
     assert_eq!(issue.index, 1);
     assert_eq!(issue.field, "content.crop.right");

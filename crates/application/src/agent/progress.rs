@@ -52,9 +52,14 @@ impl Run {
         }
     }
 
-    pub(super) fn retry(&mut self, store: &mut Store, error: anyhow::Error) -> Result<Value> {
+    pub(super) fn retry(
+        &mut self,
+        store: &mut Store,
+        error: anyhow::Error,
+        node_list: &str,
+    ) -> Result<Value> {
         let why = error.to_string();
-        let (key, feedback) = diagnostic(&error, &why);
+        let (key, feedback) = diagnostic(&error, &why, node_list);
         if self.last_error.as_ref() == Some(&key) {
             if let Some(path) = feedback["path"].as_str() {
                 anyhow::bail!("模型连续两次提交的参数有误（{path}）。本次操作未写入画布。");
@@ -91,6 +96,16 @@ impl Run {
 }
 
 impl Step {
+    pub(super) fn node_list(&self) -> &'static str {
+        match self {
+            Self::Execute(Tool::Edit {
+                changes: design_api::Changes::Adjust(_),
+                ..
+            }) => "edit.changes",
+            _ => "edit.changes.put",
+        }
+    }
+
     pub(super) fn activity(&self) -> Option<(&'static str, String)> {
         let Self::Execute(tool) = self else {
             return None;
@@ -122,7 +137,7 @@ pub(super) fn object_name(doc: &Document, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-fn diagnostic(error: &anyhow::Error, why: &str) -> (String, Value) {
+fn diagnostic(error: &anyhow::Error, why: &str, node_list: &str) -> (String, Value) {
     if let Some(e) = error.downcast_ref::<design_api::InputError>() {
         issue(
             why,
@@ -130,7 +145,7 @@ fn diagnostic(error: &anyhow::Error, why: &str) -> (String, Value) {
             &e.path,
             json!(e.expected),
             json!(e.actual),
-            &format!("Correct {why}. Use the named function's direct arguments."),
+            &format!("Correct {why}. {}", e.recovery()),
         )
     } else if let Some(e) = error.downcast_ref::<design_core::BatchSizeError>() {
         issue(
@@ -139,10 +154,10 @@ fn diagnostic(error: &anyhow::Error, why: &str) -> (String, Value) {
             "edit.changes",
             json!({"minimum":1,"maximum":design_core::MAX_BATCH}),
             json!(e.0),
-            "Send complete nodes in put or existing IDs in remove. Split oversized batches.",
+            "Send a nonempty adjustment list, complete nodes in put or existing IDs in remove. Split oversized batches.",
         )
     } else if let Some(e) = error.downcast_ref::<design_core::NodeRangeError>() {
-        let path = format!("edit.changes.put[{}].{}", e.index, e.field);
+        let path = format!("{node_list}[{}].{}", e.index, e.field);
         issue(
             why,
             "out_of_range",

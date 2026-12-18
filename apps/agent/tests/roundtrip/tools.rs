@@ -11,6 +11,109 @@ fn form() -> Value {
 }
 
 #[test]
+fn adjust_button_label_without_replacing_its_text_or_style() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        let label = json!({"id":"rc-btn-label","name":"注册按钮","parent":"form",
+            "x":16,"y":30,"width":112,"height":21,"z":1,"fill":"#112233",
+            "content":{"kind":"text","text":"Create account","size":15,"bold":true}});
+        let batch = json!({"changes":{"put":[signup(),form(),label]}});
+        serve(stream, vec![tool("edit", batch)]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 1);
+        let mut expected = ctx["nodes"].clone();
+        let label = expected
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n["id"] == "rc-btn-label")
+            .unwrap();
+        label["width"] = json!(124.0);
+        label["x"] = json!(10.0);
+        let update = json!({"changes":[{"id":"rc-btn-label","width":124,"x":10}]});
+        serve(stream, vec![tool("edit", update)]);
+        let (stream, ctx) = author_request(&listener);
+        serve(stream, vec![answer("已调整")]);
+        assert_eq!(ctx["revision"], 2, "{}", ctx["last_tool_result"]);
+        assert_eq!(ctx["nodes"], expected);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    assert!(
+        host.snapshot()
+            .unwrap()
+            .messages
+            .iter()
+            .all(|m| m.role != "retry")
+    );
+    drop(host);
+    assert_eq!(Host::open(&path).unwrap().snapshot().unwrap().revision, 2);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn bad_adjustments_report_the_offending_entry_and_commit_only_after_correction() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool("edit", json!({"changes":{"put":[signup(),form()]}}))],
+        );
+        let (mut stream, _) = author_request(&listener);
+        for (bad, field, code) in [
+            (
+                json!({"id":"form","props":{"width":124}}),
+                "props",
+                "invalid_arguments",
+            ),
+            (
+                json!({"id":"missing","width":124}),
+                "id",
+                "invalid_arguments",
+            ),
+            (json!({"id":"form","width":-5}), "width", "out_of_range"),
+            (
+                json!({"id":"signup","width":124}),
+                "id",
+                "invalid_arguments",
+            ),
+            (json!({"id":"form"}), "", "invalid_arguments"),
+        ] {
+            let update = json!({"changes":[{"id":"signup","x":410},bad]});
+            serve(stream, vec![tool("edit", update)]);
+            let (next, ctx) = author_request(&listener);
+            stream = next;
+            check_adjustment_issue(&ctx["last_tool_result"], field, code);
+            assert_eq!(ctx["revision"], 1);
+            assert_eq!(ctx["nodes"][1]["x"], 280.0);
+        }
+        let update = json!({"changes":[{"id":"signup","x":410},{"id":"form","width":124}]});
+        serve(stream, vec![tool("edit", update)]);
+        let (stream, ctx) = author_request(&listener);
+        serve(stream, vec![answer("修改完成")]);
+        assert_eq!(ctx["revision"], 2);
+        assert_eq!(ctx["nodes"][1]["x"], 410.0);
+        assert_eq!(ctx["nodes"][0]["width"], 124.0);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn check_adjustment_issue(issue: &Value, field: &str, code: &str) {
+    assert_eq!(issue["code"], code);
+    let path = format!("edit.changes[1].{field}");
+    assert_eq!(issue["path"], path.trim_end_matches('.'));
+    if code == "invalid_arguments" {
+        let hint = issue["recovery"].as_str().unwrap();
+        assert!(hint.contains(r#""changes":[{"id""#));
+    }
+}
+
+#[test]
 fn direct_changes_append_a_board_and_edit_without_empty_lists() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {

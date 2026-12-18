@@ -146,7 +146,8 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
 }
 
 fn check_design_limits(params: &Value) {
-    let node = &params["properties"]["changes"]["properties"]["put"]["items"]["properties"];
+    let node =
+        &params["properties"]["changes"]["anyOf"][0]["properties"]["put"]["items"]["properties"];
     let appearance = &node["appearance"]["properties"];
     let variants = node["content"]["oneOf"].as_array().unwrap();
     let text = variants
@@ -185,7 +186,7 @@ fn gradient_stop_feedback_and_schema_reach_the_model() {
         let (stream, _) = listener.accept().unwrap();
         let body = receive(&stream);
         let schema = edit_schema(&body);
-        let node = &schema["properties"]["changes"]["properties"]["put"]["items"]["properties"];
+        let node = &schema["properties"]["changes"]["anyOf"][0]["properties"]["put"]["items"]["properties"];
         check_gradient_schema(&node["appearance"]["properties"]["gradient"]);
         serve(stream, vec![gradient_edit(0.25)]);
         let (stream, ctx) = author_request(&listener);
