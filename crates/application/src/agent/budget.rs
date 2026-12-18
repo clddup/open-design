@@ -9,18 +9,22 @@ const AFTER_EDIT: usize = 6;
 #[derive(PartialEq)]
 pub(super) enum Read {
     Inspect(Vec<String>),
+    Review(Vec<String>),
     Browse(usize),
+}
+
+pub(super) fn targets(ids: &[String]) -> Vec<String> {
+    let mut key = ids.to_vec();
+    key.sort_unstable();
+    key.dedup();
+    key
 }
 
 impl Read {
     pub fn key(step: &Step) -> Option<Self> {
         match step {
-            Step::Execute(Tool::Inspect { ids }) => {
-                let mut ids = ids.clone();
-                ids.sort_unstable();
-                ids.dedup();
-                Some(Self::Inspect(ids))
-            }
+            Step::Execute(Tool::Inspect { ids }) => Some(Self::Inspect(targets(ids))),
+            Step::Execute(Tool::Review { ids }) => Some(Self::Review(targets(ids))),
             Step::Execute(Tool::Browse { offset }) => Some(Self::Browse(*offset)),
             _ => None,
         }

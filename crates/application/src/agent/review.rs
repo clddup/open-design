@@ -6,12 +6,12 @@ pub(super) struct Ticket {
 }
 
 impl Run {
-    pub(super) fn capture(
+    pub(super) fn review(
         &self,
         e: &Editor,
         store: &mut Store,
         ids: Vec<String>,
-    ) -> Result<Observation> {
+    ) -> Result<Feedback> {
         ensure!(
             self.base == e.doc.revision(),
             "stale review request: inspect the current revision"
@@ -20,15 +20,20 @@ impl Run {
             (1..=4).contains(&ids.len()),
             "review requires 1-4 visible IDs"
         );
+        if let Some(previous) = self.reviews.get(&budget::targets(&ids)) {
+            let mut result = previous.clone();
+            result["reused"] = json!(true);
+            return Ok(Feedback::Data(result));
+        }
+        self.capture(e, store, ids).map(Feedback::Critique)
+    }
+
+    fn capture(&self, e: &Editor, store: &mut Store, ids: Vec<String>) -> Result<Observation> {
         let mut images = Vec::new();
         let mut captures = Vec::new();
         let mut previews = Vec::new();
         for id in &ids {
-            let area = e
-                .scene
-                .focus(std::slice::from_ref(id))
-                .context("review target is not visible")?;
-            let png = e.scene.crop(area, 1920)?;
+            let (area, png) = e.scene.object_preview(id, 1920)?;
             previews.push(storage::Attachment {
                 digest: store.save_asset(&graphics::normalize(&png, 192)?)?,
                 name: progress::object_name(&e.doc, id),
@@ -53,7 +58,7 @@ impl Run {
     }
 
     pub(super) fn receive_review(
-        &self,
+        &mut self,
         e: &Editor,
         store: &mut Store,
         ticket: Ticket,
@@ -66,7 +71,11 @@ impl Run {
         );
         let body = format!("{}\n{text}", ticket.ids.join(" · "));
         store.review(&self.conversation.id, ticket.revision, &body)?;
-        Ok(json!({"visual_review":text,"reviewed_revision":ticket.revision,"targets":ticket.ids}))
+        let result =
+            json!({"visual_review":text,"reviewed_revision":ticket.revision,"targets":ticket.ids});
+        self.reviews
+            .insert(budget::targets(&ticket.ids), result.clone());
+        Ok(result)
     }
 }
 

@@ -474,6 +474,8 @@ mod budget;
 mod observations;
 #[path = "roundtrip/region.rs"]
 mod region;
+#[path = "roundtrip/review.rs"]
+mod review;
 
 #[path = "roundtrip/activity.rs"]
 mod activity;

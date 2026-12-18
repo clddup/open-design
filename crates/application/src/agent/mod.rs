@@ -68,6 +68,7 @@ struct Run {
     summary: bool,
     progress: Progress,
     reviewing: Option<u64>,
+    reviews: HashMap<Vec<String>, Value>,
     reads: inspect::ReadHistory,
     last_error: Option<String>,
     worker: JoinHandle<()>,
@@ -239,6 +240,7 @@ impl Host {
             summary: false,
             progress: Progress::new(&process.model),
             reviewing: None,
+            reviews: HashMap::new(),
             reads: Default::default(),
             last_error: None,
             worker: jobs.runtime.spawn(process.run()),
@@ -374,6 +376,7 @@ impl Run {
         };
         if self.base != e.doc.revision() {
             self.reads = Default::default();
+            self.reviews.clear();
             self.base = e.doc.revision();
         }
         let observation = self.context(e, store, &result)?;
@@ -433,9 +436,7 @@ impl Run {
         task: &str,
     ) -> Result<Feedback> {
         match step {
-            Step::Execute(Tool::Review { ids }) => {
-                return self.capture(e, store, ids).map(Feedback::Critique);
-            }
+            Step::Execute(Tool::Review { ids }) => return self.review(e, store, ids),
             Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
             Step::Start => Ok(Value::Null),
             Step::Recover(limit, previous) => return Ok(Feedback::Recovery(limit, previous)),

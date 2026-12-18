@@ -1,0 +1,135 @@
+use super::*;
+
+fn next_request(listener: &TcpListener) -> (TcpStream, Value) {
+    let (stream, _) = listener.accept().unwrap();
+    let body = receive(&stream);
+    (stream, body)
+}
+
+fn image(body: &Value, number: usize) -> &str {
+    body["messages"][1]["content"][number]["image_url"]["url"]
+        .as_str()
+        .unwrap()
+}
+
+#[test]
+fn review_of_overlapping_boards_uses_the_requested_board_pixels() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#ff0000")]);
+        let (stream, red) = next_request(&listener);
+        let put = json!({"changes":{"put":[{"id":"blue","name":"Blue","x":0,"y":0,
+            "width":256,"height":256,"fill":"#0000ff","z":1,"content":{"kind":"artboard"}}]}});
+        serve(stream, vec![tool("edit", put)]);
+        let (stream, blue) = next_request(&listener);
+        serve(stream, vec![tool("review", json!({"ids":["card","blue"]}))]);
+        let (stream, review) = next_request(&listener);
+        serve(stream, vec![answer("已比较两个画板。")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("review", json!({"ids":["blue","card"]}))]);
+        let (stream, ctx) = author_request(&listener);
+        serve(stream, vec![answer("已完成。")]);
+        assert_eq!(ctx["last_tool_result"]["reused"], true);
+        assert_eq!(ctx["last_tool_result"]["targets"], json!(["card", "blue"]));
+        (red, blue, review)
+    });
+    until(&mut host, |h| !h.running());
+    let (red, blue, review) = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    assert!(review.get("tools").is_none());
+    assert!(image(&red, 1) != image(&blue, 1));
+    assert!(
+        image(&review, 1) == image(&red, 1),
+        "first capture is not the red board"
+    );
+    assert!(image(&review, 2) == image(&blue, 1));
+}
+
+#[test]
+fn repeating_review_pauses_but_a_new_brief_gets_a_new_review() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        serve(critique(&listener), vec![answer("可调整色调")]);
+        for _ in 0..2 {
+            let (stream, _) = author_request(&listener);
+            serve(stream, vec![tool("review", json!({"ids":["card"]}))]);
+        }
+        listener
+    });
+    until(&mut host, |h| !h.running());
+    let listener = provider.join().unwrap();
+    let state = host.snapshot().unwrap();
+    assert_eq!(state.messages.last().unwrap().role, "paused");
+    assert_eq!(
+        state.messages.iter().filter(|m| m.role == "review").count(),
+        1
+    );
+    host.handle(Command::Send(request(&host, "只看对比度")))
+        .unwrap();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("review", json!({"ids":["card"]}))]);
+        let (stream, review) = next_request(&listener);
+        serve(stream, vec![answer("对比度足够")]);
+        let (stream, result) = author_request(&listener);
+        serve(stream, vec![answer("已检查。")]);
+        (review, result)
+    });
+    until(&mut host, |h| !h.running());
+    let (review, result) = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    assert!(review.get("tools").is_none());
+    assert_eq!(chat_context(&review)["user_brief"][1], "只看对比度");
+    assert_eq!(result["last_tool_result"]["reviewed_revision"], 1);
+    assert_eq!(result["last_tool_result"]["visual_review"], "对比度足够");
+}
+
+#[test]
+fn repeated_review_uses_one_critique_until_an_edit_changes_the_revision() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        serve(critique(&listener), vec![answer("建议降低亮度")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("review", json!({"ids":["card"]}))]);
+        let (stream, repeated) = next_request(&listener);
+        if repeated.get("tools").is_none() {
+            serve(stream, vec![answer("重复的调用")]);
+            let (stream, _) = author_request(&listener);
+            serve(stream, vec![answer("结束")]);
+            return None;
+        }
+        serve(stream, vec![edit("#886600")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![tool("review", json!({"ids":["card"]}))]);
+        let (stream, fresh) = next_request(&listener);
+        serve(stream, vec![answer("新版本色彩合适")]);
+        let (stream, result) = author_request(&listener);
+        serve(stream, vec![answer("已调暗。")]);
+        Some((chat_context(&repeated), fresh, result))
+    });
+    until(&mut host, |h| !h.running());
+    let result = provider.join().unwrap();
+    let state = host.snapshot().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    let (repeated, fresh, result) = result.expect("duplicate independent review request");
+    assert_eq!(repeated["run_progress"]["repeated_read"], true);
+    assert_eq!(
+        repeated["last_tool_result"]["visual_review"],
+        "建议降低亮度"
+    );
+    assert_eq!(repeated["last_tool_result"]["reused"], true);
+    assert!(fresh.get("tools").is_none());
+    assert_eq!(chat_context(&fresh)["revision"], 2);
+    assert_eq!(
+        result["last_tool_result"]["visual_review"],
+        "新版本色彩合适"
+    );
+    assert_eq!(result["run_progress"]["repeated_read"], false);
+    for role in ["capture", "review"] {
+        assert_eq!(state.messages.iter().filter(|m| m.role == role).count(), 2);
+    }
+}

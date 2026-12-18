@@ -342,10 +342,16 @@ fn overlapping_artboards_can_be_compared_without_color_bleed() -> Result<()> {
         fill: "#ff0000".into(),
         ..board()
     };
+    let isolated = scene(vec![first.clone(), child(Content::Rectangle)])?;
     let s = scene(vec![first, blue, child(Content::Rectangle)])?;
     assert_eq!(s.board_count(), 2);
     assert_eq!(s.board_index("object"), Some(0));
     assert_eq!(s.hit((10., 10.)), Some("blue"));
+    let (area, png) = s.object_preview("object", 144)?;
+    assert_eq!(area, [50., 100., 240., 96.]);
+    assert!(png == isolated.crop(area, 144)?);
+    assert!(png != s.crop(area, 144)?);
+    assert!(s.object_preview("missing", 144).is_err());
     let mut surface = surfaces::raster_n32_premul((896, 348)).context("test surface")?;
     let canvas = surface.canvas();
     s.present_boards(canvas, (896., 348.), 1, Some(0));
@@ -353,6 +359,23 @@ fn overlapping_artboards_can_be_compared_without_color_bleed() -> Result<()> {
     assert_eq!(pixels.get_color((32, 32)), Color::RED);
     assert_eq!(pixels.get_color((480, 32)), Color::BLUE);
     assert_eq!(pixels.get_color((448, 32)), Color::from_rgb(29, 30, 33));
+    Ok(())
+}
+
+#[test]
+fn object_review_keeps_covering_siblings_on_the_same_board() -> Result<()> {
+    let rect = child(Content::Rectangle);
+    let cover = Node {
+        id: "cover".into(),
+        z: 1,
+        fill: "#ffaa00".into(),
+        width: 120.,
+        ..rect.clone()
+    };
+    let s = scene(vec![board(), rect.clone(), cover])?;
+    let (area, preview) = s.object_preview("object", 1920)?;
+    assert!(preview == s.crop(area, 1920)?);
+    assert!(preview != scene(vec![board(), rect])?.crop(area, 1920)?);
     Ok(())
 }
 

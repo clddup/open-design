@@ -220,7 +220,7 @@ impl Scene {
     }
 
     pub fn png(&self, max_edge: u32) -> Result<Vec<u8>> {
-        self.raster(self.bounds, max_edge)
+        Self::raster(self.bounds, max_edge, |c| self.draw_layers(c))
     }
 
     pub fn validate_region([x, y, w, h]: [f32; 4]) -> Result<()> {
@@ -236,7 +236,9 @@ impl Scene {
 
     pub fn crop(&self, [x, y, w, h]: [f32; 4], max_edge: u32) -> Result<Vec<u8>> {
         Self::validate_region([x, y, w, h])?;
-        self.raster(Rect::from_xywh(x, y, w, h), max_edge)
+        Self::raster(Rect::from_xywh(x, y, w, h), max_edge, |c| {
+            self.draw_layers(c)
+        })
     }
 
     pub fn focus(&self, ids: &[String]) -> Option<[f32; 4]> {
@@ -250,7 +252,7 @@ impl Scene {
         (!bounds.is_empty()).then_some([bounds.left, bounds.top, bounds.width(), bounds.height()])
     }
 
-    fn raster(&self, region: Rect, max_edge: u32) -> Result<Vec<u8>> {
+    fn raster(region: Rect, max_edge: u32, draw: impl FnOnce(&Canvas)) -> Result<Vec<u8>> {
         ensure!(!region.is_empty(), "empty preview region");
         ensure!((1..=8192).contains(&max_edge), "invalid export size");
         let s = (max_edge as f32 / region.width().max(region.height())).min(1.);
@@ -267,7 +269,7 @@ impl Scene {
         canvas.clear(Color::TRANSPARENT);
         canvas.scale((s, s));
         canvas.translate((-region.left, -region.top));
-        self.draw_layers(canvas);
+        draw(canvas);
         canvas
             .peek_pixels()
             .context("pixels")?

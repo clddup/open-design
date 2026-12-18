@@ -188,6 +188,21 @@ impl Scene {
         self.layers.iter().position(|layer| layer.id == root.id)
     }
 
+    /// Crop in the object's own board, keeping sibling occlusion but not other boards.
+    pub fn object_preview(&self, id: &str, max_edge: u32) -> Result<([f32; 4], Vec<u8>)> {
+        let b = self
+            .object(id)
+            .context("review target is not visible")?
+            .bounds;
+        let area = [b.left, b.top, b.width(), b.height()];
+        Self::validate_region(area)?;
+        let index = self.board_index(id).context("missing artboard")?;
+        let png = Self::raster(b, max_edge, |c| {
+            c.draw_picture(&self.layers[index].picture, None, None);
+        })?;
+        Ok((area, png))
+    }
+
     /// Draw directly from isolated recordings, even when artboards overlap in world space.
     pub fn present_boards(
         &self,
