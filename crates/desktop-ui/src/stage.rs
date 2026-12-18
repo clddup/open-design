@@ -1,5 +1,5 @@
 use super::*;
-use cpui::{Key, Sizing};
+use cpui::{IconName as Icon, Key, Sizing};
 use graphics::{Area, Display, MotionCache, Overlay, View};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,16 @@ struct Frame {
     design: String,
     dark: bool,
     moving: bool,
+}
+
+impl Frame {
+    fn overlay(&self) -> Overlay<'_> {
+        Overlay {
+            selected: &self.state.selected,
+            marquee: self.state.marquee(),
+            delta: self.state.delta(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -56,6 +66,17 @@ impl Stage {
         }
         Ok(())
     }
+}
+
+fn tool(ui: &mut Ui<'_>, label: &str, icon: Icon, enabled: bool) -> bool {
+    ui.button(label)
+        .icon(icon)
+        .icon_only()
+        .tooltip(label)
+        .small()
+        .ghost()
+        .disabled(!enabled)
+        .clicked()
 }
 
 impl Workbench {
@@ -114,17 +135,12 @@ impl Workbench {
             return Ok(());
         }
         s.init(ui)?;
-        let canvas = &self.canvas;
         if let Some(display) = &mut s.display {
             display.present(area, |c| {
                 self.state.scene.paint(
                     c,
-                    canvas.view,
-                    Overlay {
-                        selected: &canvas.selected,
-                        marquee: canvas.marquee(),
-                        delta: canvas.delta(),
-                    },
+                    frame.state.view,
+                    frame.overlay(),
                     frame.dark,
                     frame.moving.then_some(&mut s.cache),
                 )
@@ -136,7 +152,6 @@ impl Workbench {
 
     fn interact(&mut self, ui: &mut Ui<'_>, r: &cpui::Response) {
         let bounds = r.rect();
-        let scene = &self.state.scene;
         if let Some(pinch) = ui.pinch_on(r) {
             self.canvas.view.zoom_at(pinch.center, pinch.factor);
         } else if r.hovered() {
@@ -144,9 +159,9 @@ impl Workbench {
             self.canvas.view.y -= ui.input().scroll;
         }
         if ui.input().cancel || r.focused() && ui.take_key(Key::Escape) {
-            self.canvas.cancel();
-            self.canvas.selected.clear();
+            self.clear_focus();
         }
+        let scene = &self.state.scene;
         if let Some((x, y)) = ui.pointer() {
             let at = (x - bounds.x, y - bounds.y);
             if r.pressed() && !self.canvas.dragging() {
@@ -169,7 +184,7 @@ impl Workbench {
             && let Some(value) = self.state.scene.text(id)
         {
             self.text = value.to_owned();
-            self.panels.edit_text = Some(id.clone());
+            self.panels.edit_text = Some(TextTarget::Replace(id.clone()));
             self.panels.show_details();
         }
         if r.focused() && self.state.preview.is_none() {
@@ -201,29 +216,22 @@ impl Workbench {
             .children(|ui| {
                 let editable = self.state.preview.is_none();
                 self.pointer_controls(ui, editable);
-                if ui
-                    .button("＋ 画板")
-                    .small()
-                    .ghost()
-                    .disabled(!editable)
-                    .clicked()
-                {
+                if tool(ui, "新建画板", Icon::Plus, editable) {
                     self.change(ui, Action::Artboard);
                 }
-                for (label, tip, enabled, command) in [
-                    ("↶", "撤销", self.state.can_undo, Command::Undo),
-                    ("↷", "重做", self.state.can_redo, Command::Redo),
-                ] {
-                    if ui
-                        .button(label)
-                        .tooltip(tip)
-                        .small()
-                        .ghost()
-                        .disabled(!editable || !enabled)
-                        .clicked()
-                    {
-                        self.send(ui, command);
-                    }
+                if tool(
+                    ui,
+                    "添加文字",
+                    Icon::Type,
+                    editable && !self.state.scene.empty(),
+                ) {
+                    self.begin_text();
+                }
+                if tool(ui, "撤销", Icon::Undo, editable && self.state.can_undo) {
+                    self.send(ui, Command::Undo);
+                }
+                if tool(ui, "重做", Icon::Redo, editable && self.state.can_redo) {
+                    self.send(ui, Command::Redo);
                 }
                 ui.spacer();
                 self.zoom_controls(ui);
@@ -231,29 +239,37 @@ impl Workbench {
     }
 
     fn pointer_controls(&mut self, ui: &mut Ui<'_>, editable: bool) {
+        let mut select = !self.canvas.hand && !self.canvas.pointing;
         if ui
-            .button(if self.canvas.hand { "抓手" } else { "选择" })
-            .ghost()
+            .toggle(&mut select, "选择")
+            .icon(Icon::Navigation)
             .small()
+            .icon_only()
+            .tooltip("选择")
             .clicked()
         {
-            self.canvas.hand = !self.canvas.hand;
+            self.canvas.hand = false;
             self.canvas.pointing = false;
         }
-        let label = if self.canvas.pointing {
-            "圈定中"
-        } else {
-            "圈定"
-        };
         if ui
-            .button(label)
+            .toggle(&mut self.canvas.hand, "抓手")
+            .icon(Icon::Move)
             .small()
-            .ghost()
-            .tooltip("拖出区域，指给 AI 看")
+            .icon_only()
+            .tooltip("抓手")
+            .clicked()
+        {
+            self.canvas.pointing = false;
+        }
+        if ui
+            .toggle(&mut self.canvas.pointing, "圈定")
+            .icon(Icon::Crop)
+            .small()
+            .icon_only()
+            .tooltip("圈定区域")
             .disabled(!editable)
             .clicked()
         {
-            self.canvas.pointing = !self.canvas.pointing;
             self.canvas.hand = false;
         }
     }
@@ -264,7 +280,7 @@ impl Workbench {
             .frame
             .as_ref()
             .map_or((0., 0.), |f| (f.area.width / 2., f.area.height / 2.));
-        if ui.button("−").small().ghost().clicked() {
+        if tool(ui, "缩小画布", Icon::Minus, true) {
             self.canvas.view.zoom_at(center, 0.8);
         }
         if ui
@@ -276,7 +292,7 @@ impl Workbench {
         {
             self.stage.fit = true;
         }
-        if ui.button("＋").small().ghost().clicked() {
+        if tool(ui, "放大画布", Icon::Plus, true) {
             self.canvas.view.zoom_at(center, 1.25);
         }
     }
@@ -308,7 +324,7 @@ impl Workbench {
 }
 
 #[cfg(test)]
-pub(super) fn save_capture(target: &cpui::Offscreen, name: &str) -> Result<()> {
+pub(super) fn save_capture(target: &cpui::Offscreen, name: &str, app: &Workbench) -> Result<()> {
     let pixels = target.snapshot();
     if let Some(dir) = std::env::var_os("OD_LAYOUT_CAPTURES") {
         use skia_safe::{EncodedImageFormat, surfaces};
@@ -323,7 +339,33 @@ pub(super) fn save_capture(target: &cpui::Offscreen, name: &str) -> Result<()> {
         {
             p.copy_from_slice(&value.to_le_bytes());
         }
-        let bytes = map.encode(EncodedImageFormat::PNG, None).unwrap();
+        // Offscreen CPUI does not own the native swap chain. Exercise the same scene projection
+        // into the reserved viewport for a layout reference, not a hardware composition test.
+        if app.panels.settings.is_none()
+            && let Some(frame) = &app.stage.frame
+        {
+            let area = frame.area;
+            let canvas = img.canvas();
+            canvas.save();
+            canvas
+                .scale((area.scale, area.scale))
+                .translate((area.x, area.y));
+            canvas.clip_rect(
+                skia_safe::Rect::from_wh(area.width, area.height),
+                None,
+                false,
+            );
+            app.state
+                .scene
+                .paint(canvas, frame.state.view, frame.overlay(), frame.dark, None);
+            canvas.restore();
+        }
+        let bytes = img
+            .canvas()
+            .peek_pixels()
+            .unwrap()
+            .encode(EncodedImageFormat::PNG, None)
+            .unwrap();
         std::fs::write(
             std::path::Path::new(&dir).join(format!("{name}.png")),
             bytes,
@@ -350,7 +392,7 @@ mod tests {
             context.frame(&mut target, &mut app);
         }
         let area = app.stage.frame.as_ref().expect("stage laid out").area;
-        save_capture(&target, &format!("ui-{width}"))?;
+        save_capture(&target, &format!("ui-{width}"), &app)?;
         assert_eq!(area.scale, scale);
         assert_eq!(area.x, if width >= 1000. { 245. } else { 0. });
         assert!(
@@ -370,3 +412,6 @@ mod tests {
         check(1280., 800., 2., false)
     }
 }
+
+#[cfg(test)]
+mod gestures;

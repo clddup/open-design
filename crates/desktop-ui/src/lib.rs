@@ -3,6 +3,7 @@ mod composer;
 mod panels;
 mod presentation;
 mod references;
+mod selection;
 mod settings;
 mod share;
 mod stage;
@@ -61,6 +62,11 @@ struct Workbench {
     text: String,
 }
 
+enum TextTarget {
+    Add,
+    Replace(String),
+}
+
 #[derive(Default)]
 struct Panels {
     settings: Option<settings::Settings>,
@@ -72,7 +78,8 @@ struct Panels {
     search: String,
     archived: bool,
     rename: Option<String>,
-    edit_text: Option<String>,
+    edit_text: Option<TextTarget>,
+    exporting: bool,
 }
 
 impl Panels {
@@ -191,8 +198,8 @@ impl Workbench {
                         }
                         self.restore_view();
                         self.panels.rename = None;
-                        self.text.clear();
-                        self.panels.edit_text = None;
+                        self.clear_focus();
+                        self.panels.exporting = false;
                     }
                     if first || self.state.preview.is_some() {
                         self.fit();

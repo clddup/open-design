@@ -1,5 +1,5 @@
 use super::*;
-use cpui::{FileDialog, FileDialogOutcome};
+use cpui::{Align, FileDialog, FileDialogOutcome, IconName as Icon, Key};
 
 impl Workbench {
     pub(super) fn header(&mut self, ui: &mut Ui<'_>) {
@@ -11,7 +11,9 @@ impl Workbench {
             .items_center()
             .children(|ui| {
                 if ui
-                    .button("☰")
+                    .button("会话历史")
+                    .icon(Icon::Sidebar)
+                    .icon_only()
                     .ghost()
                     .tooltip("显示或隐藏会话历史")
                     .clicked()
@@ -26,7 +28,9 @@ impl Workbench {
                 ui.text("/").muted();
                 ui.text(&self.state.current.title).truncate();
                 ui.spacer();
-                self.presentation_button(ui);
+                if !self.state.scene.empty() {
+                    self.presentation_button(ui);
+                }
                 if let Some(r) = self.state.preview {
                     ui.text(format!("预览 v{r}")).muted();
                     if ui.button("恢复此版").small().clicked() {
@@ -35,7 +39,7 @@ impl Workbench {
                     if ui.button("返回当前").small().clicked() {
                         self.send(ui, Command::Preview(None));
                     }
-                } else {
+                } else if !self.state.scene.empty() {
                     ui.text(format!("v{}", self.state.revision))
                         .text_sm()
                         .muted();
@@ -46,7 +50,14 @@ impl Workbench {
     }
 
     fn toggle_details(&mut self, ui: &mut Ui<'_>) {
-        if ui.button("会话").outline().small().clicked() {
+        if ui
+            .button("会话")
+            .icon(Icon::PanelRight)
+            .icon_only()
+            .ghost()
+            .tooltip("显示或隐藏会话")
+            .clicked()
+        {
             if self.panels.history_only {
                 self.panels.show_details();
             } else {
@@ -56,18 +67,16 @@ impl Workbench {
     }
 
     fn exports(&mut self, ui: &mut Ui<'_>) {
+        if self.panels.exporting && ui.take_key(Key::Escape) {
+            self.panels.exporting = false;
+        }
         for (kind, ext, label) in [
             (Format::Png, "png", "PNG"),
             (Format::Svg, "svg", "SVG"),
             (Format::Design, "opendesign", "导出作品"),
         ] {
-            if ui
-                .button(label)
-                .ghost()
-                .small()
-                .disabled(self.state.scene.empty())
-                .clicked()
-            {
+            if self.panels.exporting && ui.button(label).ghost().small().clicked() {
+                self.panels.exporting = false;
                 ui.show_file_dialog(
                     ext,
                     FileDialog::save_file()
@@ -85,6 +94,10 @@ impl Workbench {
                 _ => {}
             }
         }
+        ui.toggle(&mut self.panels.exporting, "导出")
+            .icon(Icon::Download)
+            .small()
+            .outline();
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut Ui<'_>) {
@@ -92,61 +105,63 @@ impl Workbench {
             .w(self.panels.left)
             .h_fill()
             .p(12)
-            .gap(12)
+            .gap(10)
             .children(|ui| {
-                if ui.button("＋  新建会话").w_fill().clicked() {
-                    self.panels.archived = false;
-                    self.panels.search.clear();
-                    self.send(ui, Command::New { reuse: false });
-                }
-                if ui.button("打开作品…").ghost().small().w_fill().clicked() {
-                    ui.show_file_dialog(
-                        "import",
-                        FileDialog::open_file().filter("OpenDesign", &["opendesign"]),
-                    );
-                }
+                self.sidebar_actions(ui);
                 ui.text_input(&mut self.panels.search)
+                    .icon(Icon::Search)
+                    .clearable()
                     .placeholder("搜索会话")
+                    .unframed()
                     .w_fill();
-                ui.scroll().fill().gap(4).children(|ui| self.sessions(ui));
-                self.sidebar_footer(ui);
+                ui.scroll().fill().gap(3).children(|ui| self.sessions(ui));
+                ui.separator();
+                ui.row().w_fill().items_center().children(|ui| {
+                    if ui
+                        .button("设置")
+                        .icon(Icon::Settings)
+                        .ghost()
+                        .tooltip(cpui::Shortcut::command(',').to_string())
+                        .clicked()
+                    {
+                        self.open_settings(ui);
+                    }
+                    ui.spacer();
+                    ui.toggle(&mut self.panels.archived, "已归档")
+                        .icon(Icon::Archive)
+                        .icon_only()
+                        .tooltip("已归档");
+                });
             });
     }
 
-    fn sidebar_footer(&mut self, ui: &mut Ui<'_>) {
-        ui.separator();
-        if ui
-            .button(if self.panels.archived {
-                "返回最近会话"
-            } else {
-                "已归档"
-            })
-            .ghost()
-            .small()
-            .clicked()
-        {
-            self.panels.archived = !self.panels.archived;
-        }
-        if ui
-            .button("围绕当前作品新建会话")
-            .outline()
-            .w_fill()
-            .small()
-            .disabled(self.state.scene.empty())
-            .clicked()
-        {
-            self.send(ui, Command::New { reuse: true });
-        }
-        ui.separator();
-        if ui
-            .button("设置")
-            .icon(cpui::IconName::Settings)
-            .ghost()
-            .tooltip(cpui::Shortcut::command(',').to_string())
-            .clicked()
-        {
-            self.open_settings(ui);
-        }
+    fn sidebar_actions(&mut self, ui: &mut Ui<'_>) {
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            if ui
+                .button("新建会话")
+                .icon(Icon::Edit)
+                .outline()
+                .w_fill()
+                .clicked()
+            {
+                self.panels.archived = false;
+                self.panels.search.clear();
+                self.send(ui, Command::New { reuse: false });
+            }
+            if ui
+                .button("打开作品")
+                .icon(Icon::FolderOpen)
+                .icon_only()
+                .ghost()
+                .tooltip("打开作品…")
+                .clicked()
+            {
+                ui.show_file_dialog(
+                    "import",
+                    FileDialog::open_file().filter("OpenDesign", &["opendesign"]),
+                );
+            }
+        });
     }
 
     fn sessions(&mut self, ui: &mut Ui<'_>) {
@@ -159,59 +174,58 @@ impl Workbench {
             .collect();
         items.sort_by_key(|c| !c.pinned);
         let mut group = "";
-        let mut switch = None;
+        let mut current = self.state.current.id.as_str();
         for c in items {
             let day = if c.pinned { "已置顶" } else { &c.day };
             if day != group {
-                ui.text(day).text_sm().muted();
+                ui.sidebar_label(day);
                 group = day;
             }
             ui.key(&c.id, |ui| {
-                let title = if self.state.activity.running.contains(&c.id) {
-                    format!("生成中 · {}", c.title)
+                let icon = if self.state.current.id == c.id {
+                    Icon::MessageSquare
                 } else {
-                    c.title.clone()
+                    Icon::MessageCircle
                 };
-                let button = ui.button(title).w_fill();
-                let hit = if c.id == self.state.current.id {
-                    button.clicked()
+                let item = ui
+                    .sidebar_item(&mut current, c.id.as_str(), &c.title)
+                    .icon(icon);
+                let item = if self.state.activity.running.contains(&c.id) {
+                    item.badge("生成中")
                 } else {
-                    button.ghost().clicked()
+                    item
                 };
-                if hit {
-                    switch = Some(c.id.clone());
+                if item.clicked() && self.panels.history_only {
+                    self.panels.show_details();
                 }
             });
         }
         if group.is_empty() {
-            ui.text("没有匹配的会话").muted();
+            ui.text("暂无会话").muted();
         }
-        if let Some(id) = switch {
-            self.send(ui, Command::Switch(id));
+        if current != self.state.current.id {
+            self.send(ui, Command::Switch(current.to_owned()));
         }
     }
 
     pub(super) fn details(&mut self, ui: &mut Ui<'_>, width: f32) {
         ui.column().w(width).h_fill().p(14).gap(12).children(|ui| {
             self.session_header(ui);
-            ui.scroll().fill().stick_to_end().gap(10).children(|ui| {
-                self.timeline(ui);
-                if !self.state.scene.empty() && self.state.preview.is_none() {
-                    self.inspector(ui);
-                }
-                self.attachment_list(ui);
+            ui.scroll()
+                .fill()
+                .stick_to_end()
+                .gap(10)
+                .children(|ui| self.timeline(ui));
+            if self.state.preview.is_none() {
+                ui.key("text-tools", |ui| self.text_tools(ui));
+            }
+            ui.key(("prompt", self.state.current.id.clone()), |ui| {
+                self.compose(ui)
             });
-            self.references(ui);
-            self.compose(ui);
         });
     }
 
     fn timeline(&mut self, ui: &mut Ui<'_>) {
-        if self.state.messages.is_empty() {
-            ui.text("从一个想法开始").font_semibold();
-            ui.text("描述你要解决的问题和希望的风格，也可以选中画布上的对象直接告诉我怎么改。")
-                .muted();
-        }
         let mut preview = None;
         for (index, msg) in self.state.messages.iter().enumerate() {
             if let Some(r) = msg.revision
@@ -245,7 +259,9 @@ impl Workbench {
             }
         }
         if self.state.activity.running.contains(&self.state.current.id) {
-            ui.text(&self.state.activity.partial).selectable();
+            if !self.state.activity.partial.is_empty() {
+                ui.text(&self.state.activity.partial).selectable();
+            }
             let status = match self.state.activity.reviewing {
                 Some(rev) => format!("正在独立复核 v{rev}…"),
                 None => "正在生成…".into(),
@@ -262,120 +278,76 @@ impl Workbench {
         ui.row().items_center().w_fill().children(|ui| {
             ui.text("当前会话").font_semibold();
             ui.spacer();
-            if ui.button("命名").ghost().small().clicked() {
+            let menu = ui
+                .button("会话选项")
+                .icon(Icon::More)
+                .ghost()
+                .small()
+                .icon_only()
+                .tooltip("会话选项")
+                .response();
+            self.session_menu(ui, &menu);
+        });
+        if self.panels.rename.is_some() && ui.take_key(Key::Escape) {
+            self.panels.rename = None;
+        }
+        if let Some(title) = &mut self.panels.rename {
+            let mut save = false;
+            ui.row().w_fill().items_center().children(|ui| {
+                save = ui
+                    .text_input(title)
+                    .w_fill()
+                    .autofocus()
+                    .response()
+                    .submitted();
+                save |= ui
+                    .button("保存名称")
+                    .tooltip("保存名称")
+                    .icon(Icon::Check)
+                    .icon_only()
+                    .ghost()
+                    .clicked();
+            });
+            if save && !title.trim().is_empty() {
+                c.title = title.trim().to_owned();
+                self.panels.rename = None;
+                self.send(ui, Command::Properties(c));
+            }
+        }
+    }
+    fn session_menu(&mut self, ui: &mut Ui<'_>, menu: &cpui::Response) {
+        let mut c = self.state.current.clone();
+        ui.dropdown_menu(menu).align(Align::End).children(|ui| {
+            if ui.menu_item("重命名").icon(Icon::Edit).clicked() {
                 self.panels.rename = Some(c.title.clone());
             }
             if ui
-                .button(if c.pinned { "取消置顶" } else { "置顶" })
-                .ghost()
-                .small()
+                .menu_item(if c.pinned { "取消置顶" } else { "置顶" })
+                .icon(Icon::Pin)
                 .clicked()
             {
                 c.pinned = !c.pinned;
                 self.send(ui, Command::Properties(c.clone()));
             }
             if ui
-                .button(if c.archived { "恢复" } else { "归档" })
-                .ghost()
-                .small()
+                .menu_item(if c.archived { "恢复会话" } else { "归档" })
+                .icon(Icon::Archive)
                 .clicked()
             {
                 c.archived = !c.archived;
                 self.send(ui, Command::Properties(c.clone()));
             }
-        });
-        if let Some(title) = &mut self.panels.rename
-            && (ui
-                .text_input(title)
-                .w_fill()
-                .autofocus()
-                .response()
-                .submitted()
-                || ui.button("保存名称").clicked())
-        {
-            c.title = title.clone();
-            self.panels.rename = None;
-            self.send(ui, Command::Properties(c));
-        }
-    }
-
-    fn inspector(&mut self, ui: &mut Ui<'_>) {
-        let count = self.canvas.selected.len();
-        if count > 0 {
-            let name = match self.canvas.selected.as_slice() {
-                [id] => self.state.scene.name(id).unwrap_or(id).to_owned(),
-                _ => format!("已选择 {count} 个对象"),
-            };
-            ui.row().w_fill().items_center().children(|ui| {
-                ui.text(name).muted().truncate();
-                ui.spacer();
-                if ui.button("×").small().ghost().clicked() {
-                    self.canvas.selected.clear();
-                }
-            });
-            ui.row().gap(4).flex_wrap().children(|ui| {
-                for (label, action) in [
-                    ("缩小", Action::Scale(0.9)),
-                    ("放大", Action::Scale(1.1)),
-                    ("复制", Action::Copy),
-                    ("删除", Action::Delete),
-                ] {
-                    if ui.button(label).small().clicked() {
-                        self.change(ui, action);
-                    }
-                }
-                if count > 1 && ui.button("左对齐").small().clicked() {
-                    self.change(ui, Action::Align);
-                }
-            });
-        }
-        self.text_tools(ui);
-    }
-
-    fn text_tools(&mut self, ui: &mut Ui<'_>) {
-        let target = match self.canvas.selected.as_slice() {
-            [id] if self.state.scene.text(id).is_some() => Some(id.clone()),
-            _ => None,
-        };
-        if self.panels.edit_text.is_some() && self.panels.edit_text != target {
-            self.text.clear();
-            self.panels.edit_text = None;
-        }
-        let editing = self.panels.edit_text.is_some();
-        let placeholder = if editing {
-            "编辑所选文字"
-        } else {
-            "输入文字"
-        };
-        ui.key((&target, editing), |ui| {
-            let field = ui
-                .text_input(&mut self.text)
-                .w_fill()
-                .placeholder(placeholder);
-            let submitted = if editing {
-                field.autofocus().response().submitted()
-            } else {
-                field.response().submitted()
-            };
-            let label = if editing {
-                "确认修改"
-            } else if target.is_some() {
-                "替换文字"
-            } else {
-                "添加文字"
-            };
-            let enabled = !self.text.is_empty();
-            if (ui.button(label).small().disabled(!enabled).clicked() || submitted) && enabled {
-                let value = std::mem::take(&mut self.text);
-                self.change(
-                    ui,
-                    if target.is_some() {
-                        Action::Text(value)
-                    } else {
-                        Action::AddText(value)
-                    },
-                );
-                self.panels.edit_text = None;
+            ui.menu_separator();
+            if ui
+                .menu_item("围绕当前作品新建会话")
+                .icon(Icon::MessageSquare)
+                .disabled(self.state.scene.empty() || self.state.preview.is_some())
+                .clicked()
+            {
+                self.send(ui, Command::New { reuse: true });
+            }
+            if ui.menu_item("模型设置").icon(Icon::Cpu).clicked() {
+                self.open_settings(ui);
             }
         });
     }

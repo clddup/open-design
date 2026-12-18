@@ -53,7 +53,7 @@ fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> 
     provider.join().unwrap();
     assert!(current(&app).selection().is_empty());
     enter(&mut context, &mut target, &mut app, (510., 268.), "tw");
-    stage::save_capture(&target, "search-models")?;
+    stage::save_capture(&target, "search-models", &app)?;
     enter(&mut context, &mut target, &mut app, (510., 306.), "");
     assert_eq!(current(&app).selection(), "two,one");
     enter(&mut context, &mut target, &mut app, (916., 378.), "");

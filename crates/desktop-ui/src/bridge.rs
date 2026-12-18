@@ -17,6 +17,20 @@ pub struct Bridge {
 }
 
 impl Bridge {
+    #[cfg(test)]
+    pub(super) fn recording() -> (Self, Receiver<Request>) {
+        let (tx, requests) = mpsc::channel();
+        let (_, rx) = mpsc::channel();
+        (
+            Self {
+                tx,
+                rx,
+                worker: None,
+            },
+            requests,
+        )
+    }
+
     pub fn start(host: Host) -> Result<(Self, Snapshot)> {
         let initial = host.snapshot()?;
         let (tx, commands) = mpsc::channel::<Request>();

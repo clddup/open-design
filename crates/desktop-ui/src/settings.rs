@@ -78,7 +78,7 @@ mod tests {
         for _ in 0..3 {
             context.frame(&mut target, app);
         }
-        stage::save_capture(&target, name)?;
+        stage::save_capture(&target, name, app)?;
         Ok(context
             .accessibility()
             .nodes

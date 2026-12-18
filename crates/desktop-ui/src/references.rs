@@ -1,6 +1,6 @@
 use super::*;
 use application::Reference;
-use cpui::{FileDialog, FileDialogOutcome};
+use cpui::{FileDialog, FileDialogOutcome, IconName as Icon};
 
 impl Workbench {
     pub(super) fn files(&mut self, ui: &mut Ui<'_>) {
@@ -44,34 +44,27 @@ impl Workbench {
     pub(super) fn references(&mut self, ui: &mut Ui<'_>) {
         let session = self.state.current.id.clone();
         let running = self.state.activity.running.contains(&session);
-        ui.row().gap(4).w_fill().items_center().children(|ui| {
-            if ui
-                .button("＋ 参考资料")
-                .small()
-                .outline()
-                .disabled(running)
-                .clicked()
-            {
+        let add = ui
+            .button("添加参考资料")
+            .ghost()
+            .icon(Icon::Plus)
+            .icon_only()
+            .tooltip("添加参考资料")
+            .disabled(running)
+            .response();
+        ui.dropdown_menu(&add).side(cpui::Side::Top).children(|ui| {
+            if ui.menu_item("图片或文档…").icon(Icon::Paperclip).clicked() {
                 ui.show_file_dialog(
                     "attach",
                     FileDialog::open_files()
                         .filter("图片和需求文档", &["png", "jpg", "jpeg", "md", "txt"]),
                 );
             }
-            if ui
-                .button("粘贴图片")
-                .small()
-                .ghost()
-                .disabled(running)
-                .clicked()
-            {
+            if ui.menu_item("粘贴图片").icon(Icon::Clipboard).clicked() {
                 if let Some(image) = ui.clipboard_image() {
                     self.send(
                         ui,
-                        Command::Reference(
-                            session.clone(),
-                            Reference::Clipboard(image.png().to_vec()),
-                        ),
+                        Command::Reference(session, Reference::Clipboard(image.png().to_vec())),
                     );
                 } else {
                     self.notice = "剪贴板没有可用图片".into();
@@ -86,9 +79,6 @@ impl Workbench {
         if self.state.attachments.is_empty() {
             return;
         }
-        ui.text("下列资料随会话发送给模型，移除后停止引用")
-            .muted()
-            .text_sm();
         ui.scroll()
             .w_fill()
             .h((self.state.attachments.len() as f32 * 34.).min(102.))
@@ -96,6 +86,8 @@ impl Workbench {
                 for a in self.state.attachments.clone() {
                     ui.key(&a.digest, |ui| {
                         ui.row().w_fill().items_center().children(|ui| {
+                            ui.icon(if a.image { Icon::Image } else { Icon::FileText })
+                                .size(14);
                             ui.text(&a.name).text_sm().truncate();
                             ui.spacer();
                             if a.image
@@ -105,7 +97,9 @@ impl Workbench {
                                 self.change(ui, Action::Image(a.digest.clone()));
                             }
                             if ui
-                                .button("×")
+                                .button("移除引用")
+                                .icon(Icon::Close)
+                                .icon_only()
                                 .small()
                                 .ghost()
                                 .disabled(running)

@@ -1,5 +1,6 @@
 use super::*;
 use application::Request;
+use cpui::{IconName as Icon, Key, Shortcut};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -7,6 +8,7 @@ pub(super) struct Composer {
     drafts: HashMap<String, String>,
     model: usize,
     restrict: bool,
+    focused: bool,
 }
 
 impl Composer {
@@ -27,111 +29,200 @@ impl Composer {
 
 impl Workbench {
     pub(super) fn compose(&mut self, ui: &mut Ui<'_>) {
-        self.model_picker(ui);
-        self.scope_controls(ui);
-        let session = self.state.current.id.clone();
-        let run = self.state.activity.current_run.clone();
-        let model = self.state.activity.models.get(self.composer.model).cloned();
-        let text = self.composer.drafts.entry(session.clone()).or_default();
-        ui.text_input(text)
-            .w_fill()
-            .multiline(3)
-            .placeholder(if run.is_some() {
-                "补充要求，将停止原任务并从当前设计继续…"
-            } else {
-                "描述想要的设计，或指出需要调整的地方…"
-            });
-        let disabled = model.is_none() || text.trim().is_empty() || self.state.preview.is_some();
-        let (stop, send) = send_controls(ui, run.is_some(), disabled);
-        if stop && let Some(id) = run {
-            self.send(ui, Command::Stop(id));
-        } else if send && let Some(model) = model {
-            let request = Request {
-                conversation: session,
-                model,
-                text: text.clone(),
-                restrict: self.composer.restrict,
-                region: self.canvas.region_xywh(),
-                scope: Selection {
-                    design: self.state.current.design.clone(),
-                    base: self.state.revision,
-                    ids: self.canvas.selected.clone(),
-                },
-            };
-            self.send(
-                ui,
-                match run {
-                    Some(id) => Command::Redirect(id, request),
-                    None => Command::Send(request),
-                },
-            );
-        }
-    }
-
-    fn scope_controls(&mut self, ui: &mut Ui<'_>) {
-        if !self.canvas.selected.is_empty() {
-            ui.checkbox(&mut self.composer.restrict, "仅修改选区及其子对象");
-        } else {
-            self.composer.restrict = false;
-        }
-        if let Some([_, _, w, h]) = self.canvas.region_xywh() {
-            ui.row().w_fill().items_center().children(|ui| {
-                ui.text(format!("指示区域 {w:.0} × {h:.0} · 仅作参考"))
-                    .muted()
-                    .text_sm();
-                ui.spacer();
-                if ui.button("×").small().ghost().clicked() {
-                    self.canvas.region = None;
-                }
-            });
-        }
-    }
-    fn model_picker(&mut self, ui: &mut Ui<'_>) {
-        let activity = &self.state.activity;
-        let mut open = false;
-        ui.separator();
-        ui.row().w_fill().gap(6).items_center().children(|ui| {
-            if activity.models.is_empty() {
-                ui.text("未配置模型").muted();
-                ui.spacer();
-                open = ui.button("模型设置").small().outline().clicked();
-            } else {
-                let options = activity.models.iter().enumerate().collect::<Vec<_>>();
-                ui.combobox(&mut self.composer.model, &options)
-                    .aria_label("切换模型")
-                    .w_fill()
-                    .tooltip(format!("{} · 会话、参考资料和画布预览", activity.service));
-                open = ui
-                    .button("模型设置")
-                    .icon(cpui::IconName::Settings)
-                    .icon_only()
-                    .ghost()
-                    .tooltip("模型设置")
-                    .clicked();
+        if self.state.preview.is_some() {
+            if ui.button("回到当前版本").w_fill().outline().clicked() {
+                self.send(ui, Command::Preview(None));
             }
-        });
-        if open {
-            self.open_settings(ui);
+            return;
         }
+        self.attachment_list(ui);
+        ui.column()
+            .w_fill()
+            .bordered()
+            .rounded(14)
+            .p(8)
+            .gap(6)
+            .children(|ui| {
+                self.scope_controls(ui);
+                let running = self.state.activity.current_run.is_some();
+                let session = &self.state.current.id;
+                let text = self.composer.drafts.entry(session.clone()).or_default();
+                let submit = self.composer.focused && take_submit(ui);
+                let input = ui
+                    .text_input(text)
+                    .multiline(3)
+                    .max_rows(6)
+                    .w_fill()
+                    .unframed()
+                    .aria_label("设计需求")
+                    .placeholder(if running {
+                        "补充要求…"
+                    } else if self.canvas.selected.is_empty() && self.canvas.region.is_none() {
+                        "描述你想做的设计…"
+                    } else {
+                        "想怎么调整这里？"
+                    })
+                    .response();
+                self.composer.focused = input.focused();
+                let shortcut = submit && input.focused();
+                let empty = text.trim().is_empty();
+                ui.row().w_fill().gap(4).items_center().children(|ui| {
+                    self.references(ui);
+                    self.model_picker(ui);
+                    self.send_controls(ui, empty, shortcut);
+                });
+            });
     }
-}
 
-fn send_controls(ui: &mut Ui<'_>, running: bool, disabled: bool) -> (bool, bool) {
-    let mut send = false;
-    let mut stop = false;
-    ui.row().w_fill().gap(8).children(|ui| {
-        let label = if running {
-            stop = ui.button("停止生成").outline().clicked();
+    fn send_controls(&mut self, ui: &mut Ui<'_>, empty: bool, shortcut: bool) {
+        let run = self.state.activity.current_run.clone();
+        if let Some(id) = &run
+            && ui
+                .button("停止生成")
+                .icon(Icon::Stop)
+                .icon_only()
+                .tooltip("停止生成")
+                .outline()
+                .clicked()
+        {
+            self.send(ui, Command::Stop(id.clone()));
+            return;
+        }
+        let model = self.state.activity.models.get(self.composer.model);
+        let label = if run.is_some() {
             "补充并继续"
         } else {
             "发送"
         };
-        send = ui
+        let disabled = empty || model.is_none();
+        let clicked = ui
             .button(label)
+            .icon(Icon::ArrowUp)
+            .icon_only()
             .primary()
-            .w_fill()
+            .tooltip(format!("{label} · {}", Shortcut::command(Key::Enter)))
             .disabled(disabled)
             .clicked();
-    });
-    (stop, send)
+        if !empty
+            && (clicked || shortcut)
+            && let Some(model) = model
+        {
+            self.submit_prompt(ui, model.clone(), run);
+        }
+    }
+
+    fn submit_prompt(&mut self, ui: &Ui<'_>, model: String, run: Option<String>) {
+        let conversation = self.state.current.id.clone();
+        let request = Request {
+            text: self.composer.drafts[&conversation].clone(),
+            conversation,
+            model,
+            restrict: self.composer.restrict,
+            region: self.canvas.region_xywh(),
+            scope: Selection {
+                design: self.state.current.design.clone(),
+                base: self.state.revision,
+                ids: self.canvas.selected.clone(),
+            },
+        };
+        self.send(
+            ui,
+            match run {
+                Some(id) => Command::Redirect(id, request),
+                None => Command::Send(request),
+            },
+        );
+    }
+
+    fn scope_controls(&mut self, ui: &mut Ui<'_>) {
+        let selected = &self.canvas.selected;
+        if selected.is_empty() {
+            self.composer.restrict = false;
+        }
+        let (icon, name) = match selected.as_slice() {
+            [id] => (
+                Icon::Layers,
+                self.state.scene.name(id).unwrap_or(id).to_string(),
+            ),
+            [] => {
+                let Some([_, _, w, h]) = self.canvas.region_xywh() else {
+                    return;
+                };
+                (Icon::Crop, format!("区域  {w:.0} × {h:.0}"))
+            }
+            ids => (Icon::Layers, format!("{} 个对象", ids.len())),
+        };
+        ui.row()
+            .w_fill()
+            .bg_muted()
+            .rounded(8)
+            .px(6)
+            .py(3)
+            .gap(5)
+            .items_center()
+            .children(|ui| {
+                ui.icon(icon).size(14);
+                ui.text(&name).font_medium().text_sm().truncate();
+                ui.spacer();
+                if !self.canvas.selected.is_empty() {
+                    ui.checkbox(&mut self.composer.restrict, "仅改选区");
+                    self.selection_menu(ui);
+                }
+                if ui
+                    .button("移除指示")
+                    .ghost()
+                    .small()
+                    .icon(Icon::Close)
+                    .icon_only()
+                    .tooltip("移除指示")
+                    .clicked()
+                {
+                    self.clear_focus();
+                }
+            });
+    }
+
+    pub(super) fn clear_focus(&mut self) {
+        self.canvas.selected.clear();
+        self.canvas.cancel();
+        self.composer.restrict = false;
+        self.panels.edit_text = None;
+        self.text.clear();
+    }
+
+    fn model_picker(&mut self, ui: &mut Ui<'_>) {
+        let activity = &self.state.activity;
+        if activity.models.is_empty() {
+            if ui
+                .button("配置模型")
+                .icon(Icon::Cpu)
+                .ghost()
+                .small()
+                .clicked()
+            {
+                self.open_settings(ui);
+            }
+            ui.spacer();
+        } else {
+            let options = activity.models.iter().enumerate().collect::<Vec<_>>();
+            ui.combobox(&mut self.composer.model, &options)
+                .aria_label("切换模型")
+                .w_fill()
+                .tooltip(format!("{} · 会话、参考资料和画布预览", activity.service));
+        }
+    }
+}
+
+fn take_submit(ui: &mut Ui<'_>) -> bool {
+    // CPUI maps Command/Ctrl+Enter to a plain editing Enter. Consume it
+    // before the multiline editor inserts a newline, never during IME composition.
+    let submit = ui.input().preedit.is_empty()
+        && ui
+            .input()
+            .shortcuts
+            .contains(&Shortcut::command(Key::Enter));
+    if submit {
+        ui.take_key(Key::Enter);
+    }
+    submit
 }
