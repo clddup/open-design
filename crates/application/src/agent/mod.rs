@@ -120,7 +120,7 @@ impl Host {
         !self.jobs.active.is_empty()
     }
 
-    pub(super) fn start(&mut self, r: Request) -> Result<()> {
+    fn validate_request(&self, r: &Request) -> Result<()> {
         ensure!(self.preview.is_none(), "历史预览为只读");
         ensure!(
             r.conversation == self.current.id && self.current.design == r.scope.design,
@@ -132,7 +132,7 @@ impl Host {
             "选区过大，请缩小选区或改用圈定区域"
         );
         if let Some(region) = r.region {
-            self.editor().scene.crop(region, 1)?;
+            Scene::validate_region(region)?;
         }
         ensure!(doc.revision() == r.scope.base, "作品已更新，请重新发送");
         ensure!(
@@ -144,6 +144,11 @@ impl Host {
             !r.text.trim().is_empty() && r.text.len() <= 65536,
             "需求为空或过长"
         );
+        Ok(())
+    }
+
+    pub(super) fn start(&mut self, r: Request) -> Result<()> {
+        self.validate_request(&r)?;
         let jobs = &mut self.jobs;
         ensure!(
             !jobs

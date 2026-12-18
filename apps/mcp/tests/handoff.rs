@@ -98,6 +98,22 @@ fn scoped_continuous_handoff_over_stdio() {
     .unwrap();
     let access = host.snapshot().unwrap().grants.remove(0);
     let mut client = Client::new(&access.configuration().unwrap());
+    let args = verify_scope(&mut client, &id);
+    change(
+        &mut host,
+        vec![first],
+        Action::AddText("new version".into()),
+    );
+    verify_updates(&mut client, &id, &args);
+    verify_denials(&mut client, &id, &second);
+    assert!(access.seconds_since_access().is_some());
+    host.handle(Command::Revoke(access.id)).unwrap();
+    assert_eq!(client.call("get_design", args)["isError"], true);
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn verify_scope(client: &mut Client, id: &str) -> Value {
     let list = client.call("list_designs", json!({}));
     assert_eq!(list["structuredContent"]["designs"][0]["design_id"], id);
     let args = json!({"design_id":id,"revision":3});
@@ -114,11 +130,9 @@ fn scoped_continuous_handoff_over_stdio() {
         client.call("get_preview", args.clone())["content"][0]["type"],
         "image"
     );
-    change(
-        &mut host,
-        vec![first],
-        Action::AddText("new version".into()),
-    );
+    args
+}
+fn verify_updates(client: &mut Client, id: &str, args: &Value) {
     assert!(
         !client
             .call("get_nodes", args.clone())
@@ -146,6 +160,8 @@ fn scoped_continuous_handoff_over_stdio() {
             .len(),
         1
     );
+}
+fn verify_denials(client: &mut Client, id: &str, second: &str) {
     for (tool, input) in [
         (
             "get_preview",
@@ -165,9 +181,4 @@ fn scoped_continuous_handoff_over_stdio() {
     ] {
         assert_eq!(client.call(tool, input)["isError"], true);
     }
-    assert!(access.seconds_since_access().is_some());
-    host.handle(Command::Revoke(access.id)).unwrap();
-    assert_eq!(client.call("get_design", args)["isError"], true);
-    drop(host);
-    std::fs::remove_dir_all(dir).unwrap();
 }

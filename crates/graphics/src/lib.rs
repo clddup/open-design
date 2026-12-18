@@ -93,17 +93,7 @@ impl Scene {
         for list in children.values_mut() {
             list.sort_by_key(|node| node.z);
         }
-        let mut bounds = Rect::default();
-        for n in children.get(&None).into_iter().flatten() {
-            bounds.join(
-                geometry::local(n)
-                    .map_rect(Rect::from_wh(n.width, n.height))
-                    .0,
-            );
-        }
-        if bounds.is_empty() {
-            bounds = Rect::from_wh(1., 1.);
-        }
+        let bounds = scene_bounds(&children);
         let mut fonts = FontCollection::new();
         fonts.set_default_font_manager(FontMgr::new(), None);
         let mut recorder = PictureRecorder::new();
@@ -203,7 +193,7 @@ impl Scene {
         self.raster(self.bounds, max_edge)
     }
 
-    pub fn crop(&self, [x, y, w, h]: [f32; 4], max_edge: u32) -> Result<Vec<u8>> {
+    pub fn validate_region([x, y, w, h]: [f32; 4]) -> Result<()> {
         ensure!(
             x.abs() <= 1e8
                 && y.abs() <= 1e8
@@ -211,6 +201,11 @@ impl Scene {
                 && (0.01..=1e8).contains(&h),
             "invalid preview region"
         );
+        Ok(())
+    }
+
+    pub fn crop(&self, [x, y, w, h]: [f32; 4], max_edge: u32) -> Result<Vec<u8>> {
+        Self::validate_region([x, y, w, h])?;
         self.raster(Rect::from_xywh(x, y, w, h), max_edge)
     }
 
@@ -369,3 +364,18 @@ pub fn parse_path(d: &str) -> Result<Path> {
 
 #[cfg(test)]
 mod tests;
+
+fn scene_bounds(children: &Children<'_>) -> Rect {
+    let mut bounds = Rect::default();
+    for n in children.get(&None).into_iter().flatten() {
+        bounds.join(
+            geometry::local(n)
+                .map_rect(Rect::from_wh(n.width, n.height))
+                .0,
+        );
+    }
+    if bounds.is_empty() {
+        bounds = Rect::from_wh(1., 1.);
+    }
+    bounds
+}

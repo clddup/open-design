@@ -134,6 +134,10 @@ impl Node {
             "{}: only artboards may be roots",
             self.id
         );
+        self.validate_content()
+    }
+
+    fn validate_content(&self) -> Result<()> {
         match &self.content {
             Content::Image { asset, .. } => ensure!(
                 asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -230,6 +234,15 @@ impl Document {
             !undo.remove.is_empty() || !edit.remove.is_empty() || undo.put != edit.put,
             "no change"
         );
+        self.validate_hierarchy(edit, &overlay)?;
+        Ok(undo)
+    }
+
+    fn validate_hierarchy(
+        &self,
+        edit: &Edit,
+        overlay: &BTreeMap<&String, Option<&Node>>,
+    ) -> Result<()> {
         let lookup = |id: &String| {
             overlay
                 .get(id)
@@ -250,7 +263,7 @@ impl Document {
                 check_ancestry(node, &lookup)?;
             }
         }
-        Ok(undo)
+        Ok(())
     }
 
     pub fn apply(&mut self, base: u64, edit: &Edit) -> Result<Edit> {

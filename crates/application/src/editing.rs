@@ -30,41 +30,14 @@ impl Action {
         scene: &Scene,
         ids: Vec<String>,
     ) -> Result<(Edit, &'static str)> {
-        let mut nodes = ids
-            .iter()
-            .map(|id| doc.nodes().get(id).context("选择已失效").cloned())
-            .collect::<Result<Vec<_>>>()?;
-        nodes.retain(|n| {
-            let mut parent = &n.parent;
-            while let Some(id) = parent {
-                if ids.contains(id) {
-                    return false;
-                }
-                parent = &doc.nodes()[id].parent;
-            }
-            true
-        });
+        let mut nodes = selection_roots(doc, ids)?;
         let label = match self {
             Self::Artboard => {
                 nodes = vec![artboard(doc)];
                 "新建画板"
             }
             Self::Image(asset) => {
-                ensure!(nodes.len() <= 1, "请选择单个目标");
-                if !nodes
-                    .first()
-                    .is_some_and(|n| matches!(n.content, Content::Image { .. }))
-                {
-                    let mut node = heading(doc, nodes.first(), String::new())?;
-                    node.name = "图片".into();
-                    node.width = node.width.min(360.);
-                    node.height = 240.;
-                    nodes = vec![node];
-                }
-                nodes[0].content = Content::Image {
-                    asset,
-                    fit: design_core::Fit::Cover,
-                };
+                place_image(doc, &mut nodes, asset)?;
                 "放置图片"
             }
             Self::AddText(text) => {
@@ -73,27 +46,11 @@ impl Action {
             }
             Self::Copy | Self::Delete => return self.subtrees(doc, nodes),
             Self::Align => {
-                ensure!(
-                    nodes.len() >= 2 && nodes.iter().all(|n| n.parent == nodes[0].parent),
-                    "请选择同一容器中的多个对象"
-                );
-                let x = nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
-                for n in &mut nodes {
-                    n.x = x;
-                }
+                align_left(&mut nodes)?;
                 "左对齐"
             }
             Self::Text(value) => {
-                let Some(Content::Text {
-                    text, typography, ..
-                }) = nodes.first_mut().map(|n| &mut n.content)
-                else {
-                    anyhow::bail!("请选择文字")
-                };
-                if *text != value {
-                    typography.spans.clear();
-                    *text = value;
-                }
+                edit_text(&mut nodes, value)?;
                 "编辑文字"
             }
             Self::Move(dx, dy) => {
@@ -150,6 +107,59 @@ impl Action {
     }
 }
 
+fn selection_roots(doc: &Document, ids: Vec<String>) -> Result<Vec<Node>> {
+    let ids: BTreeSet<_> = ids.into_iter().collect();
+    let mut nodes = ids
+        .iter()
+        .map(|id| doc.nodes().get(id).context("选择已失效").cloned())
+        .collect::<Result<Vec<_>>>()?;
+    nodes.retain(|n| {
+        let mut parent = &n.parent;
+        while let Some(id) = parent {
+            if ids.contains(id) {
+                return false;
+            }
+            parent = &doc.nodes()[id].parent;
+        }
+        true
+    });
+    Ok(nodes)
+}
+
+fn place_image(doc: &Document, nodes: &mut Vec<Node>, asset: String) -> Result<()> {
+    ensure!(nodes.len() <= 1, "请选择单个目标");
+    if !nodes
+        .first()
+        .is_some_and(|n| matches!(n.content, Content::Image { .. }))
+    {
+        let mut node = heading(doc, nodes.first(), String::new())?;
+        node.name = "图片".into();
+        node.width = node.width.min(360.);
+        node.height = 240.;
+        *nodes = vec![node];
+    }
+    nodes[0].content = Content::Image {
+        asset,
+        fit: design_core::Fit::Cover,
+    };
+    Ok(())
+}
+
+fn edit_text(nodes: &mut [Node], value: String) -> Result<()> {
+    ensure!(nodes.len() == 1, "请选择一段文字");
+    let Some(Content::Text {
+        text, typography, ..
+    }) = nodes.first_mut().map(|n| &mut n.content)
+    else {
+        anyhow::bail!("请选择文字")
+    };
+    if *text != value {
+        typography.spans.clear();
+        *text = value;
+    }
+    Ok(())
+}
+
 fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
     ensure!(factor.is_finite() && factor > 0., "invalid scale");
     let count = nodes.len();
@@ -162,46 +172,48 @@ fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
             nodes.push(node);
         }
     }
-    for n in nodes {
-        n.width *= factor;
-        n.height *= factor;
-        n.radius *= factor;
-        if let Some(s) = &mut n.appearance.stroke {
-            s.width *= factor;
-        }
-        if let Some(shadow) = &mut n.appearance.shadow {
-            shadow.x *= factor;
-            shadow.y *= factor;
-            shadow.sigma *= factor;
-        }
-        n.appearance.blur *= factor;
-        if let Some(mask) = &mut n.appearance.mask {
-            *mask = graphics::scale_path(mask, factor)?;
-        }
-        if let Some(m) = &mut n.appearance.affine {
-            m[4] *= factor;
-            m[5] *= factor;
-        }
-        match &mut n.content {
-            Content::Text {
-                size, typography, ..
-            } => {
-                *size *= factor;
-                typography.tracking *= factor;
-                for s in &mut typography.spans {
-                    if let Some(size) = &mut s.size {
-                        *size *= factor;
-                    }
+    nodes.iter_mut().try_for_each(|n| scale_node(n, factor))
+}
+
+fn scale_node(n: &mut Node, factor: f32) -> Result<()> {
+    n.width *= factor;
+    n.height *= factor;
+    n.radius *= factor;
+    if let Some(s) = &mut n.appearance.stroke {
+        s.width *= factor;
+    }
+    if let Some(shadow) = &mut n.appearance.shadow {
+        shadow.x *= factor;
+        shadow.y *= factor;
+        shadow.sigma *= factor;
+    }
+    n.appearance.blur *= factor;
+    if let Some(mask) = &mut n.appearance.mask {
+        *mask = graphics::scale_path(mask, factor)?;
+    }
+    if let Some(m) = &mut n.appearance.affine {
+        m[4] *= factor;
+        m[5] *= factor;
+    }
+    match &mut n.content {
+        Content::Text {
+            size, typography, ..
+        } => {
+            *size *= factor;
+            typography.tracking *= factor;
+            for s in &mut typography.spans {
+                if let Some(size) = &mut s.size {
+                    *size *= factor;
                 }
             }
-            Content::Path { d, combine } => {
-                *d = graphics::scale_path(d, factor)?;
-                for operand in combine {
-                    operand.d = graphics::scale_path(&operand.d, factor)?;
-                }
-            }
-            _ => {}
         }
+        Content::Path { d, combine } => {
+            *d = graphics::scale_path(d, factor)?;
+            for operand in combine {
+                operand.d = graphics::scale_path(&operand.d, factor)?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -260,4 +272,16 @@ fn heading(doc: &Document, node: Option<&Node>, text: String) -> Result<Node> {
             typography: Default::default(),
         },
     })
+}
+
+fn align_left(nodes: &mut [Node]) -> Result<()> {
+    ensure!(
+        nodes.len() >= 2 && nodes.iter().all(|n| n.parent == nodes[0].parent),
+        "请选择同一容器中的多个对象"
+    );
+    let x = nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
+    for n in nodes {
+        n.x = x;
+    }
+    Ok(())
 }

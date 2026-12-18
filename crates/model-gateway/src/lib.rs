@@ -45,20 +45,7 @@ impl Gateway {
             "anthropic" => Provider::Anthropic,
             _ => anyhow::bail!("未知服务 OD_PROVIDER"),
         };
-        let models: Vec<_> = models
-            .split(',')
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(str::to_owned)
-            .collect();
-        ensure!(!models.is_empty(), "请设置模型名称");
-        ensure!(
-            models.len() <= 32
-                && models
-                    .iter()
-                    .all(|m| m.len() <= 256 && !m.contains(char::is_control)),
-            "模型列表无效"
-        );
+        let models = model_names(models)?;
         ensure!(
             url.len() <= 2048 && !url.contains(char::is_whitespace),
             "模型地址无效"
@@ -139,4 +126,22 @@ impl Gateway {
         let response = request.json(&body).send().await?.error_for_status()?;
         stream::read(response, self.provider, on_text).await
     }
+}
+
+fn model_names(models: &str) -> Result<Vec<String>> {
+    let models: Vec<_> = models
+        .split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
+        .collect();
+    ensure!(!models.is_empty(), "请设置模型名称");
+    ensure!(
+        models.len() <= 32
+            && models
+                .iter()
+                .all(|m| m.len() <= 256 && !m.contains(char::is_control)),
+        "模型列表无效"
+    );
+    Ok(models)
 }

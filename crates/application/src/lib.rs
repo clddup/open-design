@@ -239,44 +239,51 @@ impl Host {
             }
             Command::Undo => self.history(true),
             Command::Redo => self.history(false),
-            Command::Preview(revision) => {
-                self.preview = if let Some(r) = revision {
-                    let doc = self.store.load(&self.current.design, r)?;
-                    Some((
-                        r,
-                        Arc::new(Scene::with_assets(&doc, |id| self.store.asset(id))?),
-                    ))
-                } else {
-                    None
-                };
-                Ok(())
-            }
-            Command::Restore(rev) => {
-                let past = self.store.load(&self.current.design, rev)?;
-                let current = &self.editor().doc;
-                let edit = Edit {
-                    remove: current
-                        .nodes()
-                        .keys()
-                        .filter(|k| !past.nodes().contains_key(*k))
-                        .cloned()
-                        .collect(),
-                    put: past
-                        .nodes()
-                        .values()
-                        .filter(|n| current.nodes().get(&n.id) != Some(n))
-                        .cloned()
-                        .collect(),
-                };
-                let base = current.revision();
-                self.preview = None;
-                self.edit(base, edit, "恢复历史版本")
-            }
+            Command::Preview(revision) => self.preview_revision(revision),
+            Command::Restore(rev) => self.restore(rev),
             Command::Export(path, format) => self.export(path, format),
             Command::Import(path) => self.import(&path),
         }
     }
 
+    fn preview_revision(&mut self, revision: Option<u64>) -> Result<()> {
+        self.preview = if let Some(r) = revision {
+            let doc = self.store.load(&self.current.design, r)?;
+            Some((
+                r,
+                Arc::new(Scene::with_assets(&doc, |id| self.store.asset(id))?),
+            ))
+        } else {
+            None
+        };
+        Ok(())
+    }
+
+    fn restore(&mut self, rev: u64) -> Result<()> {
+        let past = self.store.load(&self.current.design, rev)?;
+        let current = &self.editor().doc;
+        let edit = Edit {
+            remove: current
+                .nodes()
+                .keys()
+                .filter(|k| !past.nodes().contains_key(*k))
+                .cloned()
+                .collect(),
+            put: past
+                .nodes()
+                .values()
+                .filter(|n| current.nodes().get(&n.id) != Some(n))
+                .cloned()
+                .collect(),
+        };
+        let base = current.revision();
+        let preview = self.preview.take();
+        let result = self.edit(base, edit, "恢复历史版本");
+        if result.is_err() {
+            self.preview = preview;
+        }
+        result
+    }
     fn export(&self, path: PathBuf, format: Format) -> Result<()> {
         ensure!(self.preview.is_none(), "请先退出历史预览");
         let e = self.editor();
