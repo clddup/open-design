@@ -296,7 +296,18 @@ impl App for Probe {
                 ui.text("OpenDesign");
             });
             if let Err(err) = self.frame(ui) {
-                eprintln!("Display error: {err}");
+                #[cfg(target_os = "macos")]
+                eprintln!(
+                    "visible={:?} occluded={}",
+                    Display::visible(ui),
+                    self.occluded
+                );
+                eprintln!(
+                    "Display error: {err:#} (warmup={} n={} applied_edits={})",
+                    self.warmup,
+                    self.intervals.len(),
+                    self.applied
+                );
                 std::process::exit(1);
             }
             ui.column().w(360).p(16).children(|ui| {
