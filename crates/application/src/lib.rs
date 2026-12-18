@@ -87,10 +87,12 @@ pub enum Command {
     Import(PathBuf),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Format {
     Png,
     Svg,
+    BoardPng(String),
+    BoardSvg(String),
     Design,
 }
 

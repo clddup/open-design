@@ -279,11 +279,15 @@ impl Scene {
     }
 
     pub fn svg(&self) -> Vec<u8> {
+        Self::vector(self.bounds, |c| self.export(c))
+    }
+
+    fn vector(bounds: Rect, draw: impl FnOnce(&Canvas)) -> Vec<u8> {
         let canvas = svg::Canvas::new(
-            Rect::from_wh(self.bounds.width(), self.bounds.height()),
+            Rect::from_wh(bounds.width(), bounds.height()),
             svg::canvas::Flags::CONVERT_TEXT_TO_PATHS,
         );
-        self.export(&canvas);
+        draw(&canvas);
         canvas.end().as_bytes().to_vec()
     }
 

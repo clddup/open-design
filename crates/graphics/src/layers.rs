@@ -191,6 +191,27 @@ impl Scene {
         self.layers.iter().position(|layer| layer.id == root.id)
     }
 
+    fn export_layer(&self, id: &str) -> Result<&Layer> {
+        self.layers
+            .iter()
+            .find(|layer| layer.id == id)
+            .map(Arc::as_ref)
+            .context("找不到要导出的画板，请重新选择")
+    }
+
+    pub fn board_png(&self, id: &str, max_edge: u32) -> Result<Vec<u8>> {
+        let layer = self.export_layer(id)?;
+        Self::raster(layer.bounds, max_edge, |c| layer.draw_clipped(c))
+    }
+
+    pub fn board_svg(&self, id: &str) -> Result<Vec<u8>> {
+        let layer = self.export_layer(id)?;
+        Ok(Self::vector(layer.bounds, |c| {
+            c.translate((-layer.bounds.left, -layer.bounds.top));
+            layer.draw_clipped(c);
+        }))
+    }
+
     fn review_target(&self, id: &str) -> Result<(Rect, &Picture)> {
         let b = self
             .object(id)
@@ -233,9 +254,15 @@ impl Scene {
             c.translate(((i as f32 + 0.5) * pane, height * 0.5));
             c.scale((scale, scale));
             c.translate((-b.center_x(), -b.center_y()));
-            c.clip_rect(b, None, false);
-            c.draw_picture(&layer.picture, None, None);
+            layer.draw_clipped(c);
             c.restore_to_count(count);
         }
+    }
+}
+
+impl Layer {
+    fn draw_clipped(&self, canvas: &Canvas) {
+        canvas.clip_rect(self.bounds, None, false);
+        canvas.draw_picture(&self.picture, None, None);
     }
 }

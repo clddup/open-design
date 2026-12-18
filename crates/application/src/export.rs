@@ -2,10 +2,10 @@ use super::*;
 use std::io::{ErrorKind, Write};
 
 impl Format {
-    pub fn extension(self) -> &'static str {
+    pub fn extension(&self) -> &'static str {
         match self {
-            Self::Png => "png",
-            Self::Svg => "svg",
+            Self::Png | Self::BoardPng(_) => "png",
+            Self::Svg | Self::BoardSvg(_) => "svg",
             Self::Design => "opendesign",
         }
     }
@@ -30,6 +30,8 @@ impl Host {
         let bytes = match format {
             Format::Png => e.scene.png(8192)?,
             Format::Svg => e.scene.svg(),
+            Format::BoardPng(id) => e.scene.board_png(&id, 8192)?,
+            Format::BoardSvg(id) => e.scene.board_svg(&id)?,
             Format::Design => package::encode(&e.doc, &self.store)?,
         };
         let mut out = tempfile::NamedTempFile::new_in(folder).context("无法创建导出临时文件")?;

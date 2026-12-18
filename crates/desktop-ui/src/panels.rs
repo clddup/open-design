@@ -66,26 +66,88 @@ impl Workbench {
         }
     }
 
+    fn selected_board(&self) -> Option<&str> {
+        let scene = &self.state.scene;
+        let (first, rest) = self.canvas.selected.split_first()?;
+        let index = scene.board_index(first)?;
+        if scene.board_count() < 2 || rest.iter().any(|id| scene.board_index(id) != Some(index)) {
+            return None;
+        }
+        scene.board_id(index)
+    }
+
+    fn image_group(ui: &mut Ui<'_>, scope: &str, png: Format, svg: Format) -> Option<Format> {
+        let muted = ui.theme().muted;
+        ui.key(scope, |ui| {
+            ui.row()
+                .items_center()
+                .gap(0)
+                .px(4)
+                .h(28)
+                .rounded(6)
+                .bg(muted)
+                .children(|ui| {
+                    if !scope.is_empty() {
+                        ui.text(scope).text_sm().muted();
+                    }
+                    let mut choice = None;
+                    for (label, format) in [("PNG", png), ("SVG", svg)] {
+                        let name = format!("{scope} {label}");
+                        if ui
+                            .button(label)
+                            .aria_label(name.trim())
+                            .ghost()
+                            .small()
+                            .clicked()
+                        {
+                            choice = Some(format);
+                        }
+                    }
+                    choice
+                })
+        })
+    }
+
+    fn export_options(&self, ui: &mut Ui<'_>) -> Option<Format> {
+        let board = self.selected_board();
+        let single = board.and_then(|id| {
+            Self::image_group(
+                ui,
+                "画板",
+                Format::BoardPng(id.into()),
+                Format::BoardSvg(id.into()),
+            )
+        });
+        let all = Self::image_group(
+            ui,
+            if board.is_some() { "全图" } else { "" },
+            Format::Png,
+            Format::Svg,
+        );
+        let package = ui.button("导出作品").ghost().small().clicked();
+        single.or(all).or(package.then_some(Format::Design))
+    }
+
     fn exports(&mut self, ui: &mut Ui<'_>) {
         if self.panels.exporting && ui.take_key(Key::Escape) {
             self.panels.exporting = false;
         }
-        for (kind, label) in [
-            (Format::Png, "PNG"),
-            (Format::Svg, "SVG"),
-            (Format::Design, "导出作品"),
-        ] {
-            if self.panels.exporting && ui.button(label).ghost().small().clicked() {
-                self.panels.exporting = false;
-                self.panels.pending_export = Some((self.state.target(), kind));
-                let ext = kind.extension();
-                ui.show_file_dialog(
-                    "export",
-                    FileDialog::save_file()
-                        .file_name(format!("Design.{ext}"))
-                        .filter(label, &[ext]),
-                );
-            }
+        if self.panels.exporting
+            && let Some(kind) = self.export_options(ui)
+        {
+            let name = match kind {
+                Format::BoardPng(_) | Format::BoardSvg(_) => "Artboard",
+                _ => "Design",
+            };
+            let ext = kind.extension();
+            self.panels.exporting = false;
+            self.panels.pending_export = Some((self.state.target(), kind));
+            ui.show_file_dialog(
+                "export",
+                FileDialog::save_file()
+                    .file_name(format!("{name}.{ext}"))
+                    .filter(ext, &[ext]),
+            );
         }
         ui.toggle(&mut self.panels.exporting, "导出")
             .icon(Icon::Download)
