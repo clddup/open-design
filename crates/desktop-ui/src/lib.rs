@@ -30,6 +30,10 @@ pub fn run(path: Option<std::path::PathBuf>) -> Result<()> {
     let options = Options::new("OpenDesign")
         .size(1420, 900)
         .min_size(750, 500);
+    #[cfg(not(target_os = "macos"))]
+    let options = options.icon(cpui::Bitmap::from_png(include_bytes!(
+        "../../../assets/OpenDesign.png"
+    ))?);
     cpui::run(options, app).map_err(|e| anyhow::anyhow!("{e}"))
 }
 

@@ -7,3 +7,6 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 desktop-ui.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"

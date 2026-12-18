@@ -28,6 +28,10 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           ditto "$mount/OpenDesign.app" "$RUNNER_TEMP/OpenDesign.app"
           codesign --verify --deep --strict "$RUNNER_TEMP/OpenDesign.app"
+          contents="$RUNNER_TEMP/OpenDesign.app/Contents"
+          icon=$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")
+          iconutil -c iconset "$contents/Resources/$icon" -o "$RUNNER_TEMP/OpenDesign.iconset"
+          test -s "$RUNNER_TEMP/OpenDesign.iconset/icon_512x512@2x.png"
           for exe in od-desktop od-agent od-mcp; do test -x "$RUNNER_TEMP/OpenDesign.app/Contents/MacOS/$exe"; done
       - name: Build, install twice and uninstall on Windows
         if: runner.os == 'Windows'

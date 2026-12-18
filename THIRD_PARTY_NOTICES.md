@@ -14,6 +14,7 @@
 | block2 | 0.6.2 | MIT |
 | objc2-app-kit、objc2-core-foundation、objc2-metal、objc2-quartz-core | 0.3.2 | Zlib / Apache-2.0 / MIT |
 | windows | 0.101.0 | MIT / Apache-2.0 |
+| embed-resource（Windows 构建） | 3.0.12 | MIT |
 | rusqlite | 0.44.0 | MIT，使用 bundled SQLite |
 | reqwest | 0.12.28 | MIT / Apache-2.0 |
 | tokio | 1.54.1 | MIT |

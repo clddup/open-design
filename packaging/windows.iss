@@ -2,6 +2,7 @@
 [Setup]
 AppId=dev.opendesign.desktop
 AppName=OpenDesign
+SetupIconFile=..\assets\OpenDesign.ico
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\OpenDesign
 PrivilegesRequired=lowest
