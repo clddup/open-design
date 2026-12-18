@@ -46,7 +46,19 @@ cargo run --release --locked -p desktop-ui --example stage_probe
 - Windows x64：安装 Python 3 和 Inno Setup 6 后，在 PowerShell 执行 `./packaging/windows.ps1`。目标是当前用户安装，卸载保留工作区。尚需 Windows 实机验证。
 - 两平台脚本都从本机构建产物收集第三方声明。CI 不替代真实的窗口合成、输入法、跨屏、性能与产品验收。
 
-当前阶段：已用独立进程和本机模拟模型测试生成、停止、按版本复核与只读交付。工作台框架待双平台验证。真实模型的四类作品质量和编程 Agent 的还原度尚未验收。见 [ADR-0001](docs/adr/0001-native-design-host.md)。
+当前阶段：已用独立进程和本机模拟模型测试生成、停止、按版本复核与只读交付。工作台框架待双平台验证。真实模型的四类作品质量尚未验收。见 [ADR-0001](docs/adr/0001-native-design-host.md)。
+
+### MCP 页面交付对照
+
+测试通过独立的 `od-mcp` 读取 Folio 测试作品，按同一 revision 收集结构、样式、组件及预览。根据这些数据实现的[静态页面](tests/handoff/index.html)不参与桌面构建。以下可选对照需要本机 Chrome、Python 3、Playwright 和 Pillow：
+
+```sh
+out=$(mktemp -d)
+OD_HANDOFF_CAPTURE="$out/folio.json" cargo test --locked -p od-mcp --test handoff web_design
+python3 tests/handoff/verify.py "$out/folio.json" "$out/browser.png"
+```
+
+在 1120 × 800、1× 下检查 26 个布局锚点（误差 ≤ 1 px）、全部文本、表格和组件复用。另记录 RGB 平均绝对误差及任一通道误差超过 16 的像素占比，字体与栅格化会影响结果。该样例验证读取与静态还原，不验证在线模型创作或自动生成业务逻辑。
 
 ### 真实模型验收（可选，可能计费）
 

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio · Lark Books</title>
+<style>
+  * { box-sizing: border-box }
+  :root {
+    --ink: #1b2821; --pine: #133d32; --muted: #65716a; --rule: #e1e6df;
+    --lime: #cbf589; --sage: #98bc71; --gold: #edb45d;
+    font: 14px/1.25 "Helvetica Neue", "Segoe UI", sans-serif;
+    color: var(--ink); background: #f7f8f5;
+  }
+  body, h1, h2, figure, ul { margin: 0 }
+  main, .bar { margin: auto; width: min(1020px, 94%) }
+  header { background: white; box-shadow: inset 0 -1px var(--rule) }
+  .bar, .brand, nav, .toolbar, button, .metric, .heading { display: flex; align-items: center }
+  .bar { height: 66px; font-weight: 500 }
+  .brand { width: 227px; gap: 7px; font-size: 25px; font-weight: 700; letter-spacing: -1px }
+  .brand svg { fill: var(--pine) }
+  nav { color: var(--muted); height: 100%; gap: 52px; padding-top: 2px }
+  [aria-current] { line-height: 64px; color: var(--pine); width: 63px; box-shadow: inset 0 -3px; margin-right: -3px }
+  .shop { margin-left: auto }
+  .avatar { margin-left: 14px; background: #dcebc7; color: var(--pine); width: 36px; text-align: center; font: bold 13px/36px "Helvetica Neue", sans-serif; border-radius: 50% }
+  .toolbar { margin: 34px 0 25px; gap: 12px }
+  h1 { font-size: 32px; letter-spacing: -.9px; margin-right: auto }
+  button { height: 40px; padding: 0 17px; border: none; border-radius: 9px; font: inherit; font-weight: 500; fill: currentColor }
+  .month { width: 145px; padding-right: 19px; justify-content: space-between; background: white; color: inherit }
+  .export { width: 123px; gap: 12px; color: white; background: var(--ink); font-weight: bold }
+  .summary { display: grid; grid-template-columns: 648fr 354fr; gap: 18px }
+  section { background: white; border-radius: 17px; min-width: 0 }
+  h2 { font-size: 18px; font-weight: 500; line-height: 22px }
+  .trend { background: var(--pine); color: white; padding: 24px 26px 19px }
+  .trend h2 { font-size: 15px; color: #ddeddf; line-height: 18px; font-weight: 500 }
+  .metric { margin: 7px 0 12px -2px; gap: 10px; font-size: 13px; color: #abc7bb }
+  .metric strong { font-size: 38px; letter-spacing: -1px; line-height: 50px; font-weight: 600; color: white; min-width: 158px }
+  .metric b { text-align: center; width: 76px; border-radius: 13px; line-height: 26px; color: var(--pine); background: var(--lime) }
+  figure svg { display: block; width: calc(100% + 2px); height: 102px }
+  figcaption { display: grid; grid-template-columns: repeat(4, 1fr) 56px; margin-top: 13px; font-size: 12px; color: #bfd3c9; line-height: 17px }
+  .channels { padding: 24px }
+  .split { display: grid; grid-template-columns: 180fr 89fr 29fr; gap: 4px; height: 14px; margin: 26px 0 26px }
+  .split i { border-radius: 4px; background: var(--channel) }
+  :is(.split, ul) > :first-child { --channel: var(--pine) }
+  :is(.split, ul) > :nth-child(2) { --channel: var(--sage) }
+  :is(.split, ul) > :last-child { --channel: var(--gold) }
+  ul { display: grid; padding: 0; gap: 18px }
+  li { display: grid; align-items: center; grid-template-columns: 22px 1fr auto 23.2%; line-height: 26px; font-weight: 500 }
+  li::before, .status::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--channel) }
+  li span { font-weight: normal; color: var(--muted) }
+  .orders { padding: 20px 26px 11px; margin: 22px auto 35px; overflow: auto }
+  .heading { justify-content: space-between; margin: 0 -1px 14px; font-weight: 500; color: var(--pine); white-space: pre }
+  .heading h2 { font-size: 19px; color: var(--ink); line-height: 26px }
+  table { width: 100%; min-width: 600px; border-spacing: 0; table-layout: fixed; text-align: left }
+  col:nth-child(1) { width: 16% } col:nth-child(2) { width: 29.25% }
+  col:nth-child(3) { width: 23.14% } col:nth-child(4) { width: 18% }
+  th, td { padding: 0 }
+  th, li b, tbody td:last-child { font-weight: 500 }
+  thead { font-size: 13px; color: var(--muted) }
+  thead tr { height: 33px } thead th { padding-bottom: 2px }
+  tbody tr { height: 53px }
+  tbody :is(th, td:not(:nth-child(4))) { padding-top: 1px }
+  tbody :is(th, td) { border-top: 1px solid var(--rule) }
+  tbody td:nth-child(3) { color: var(--muted) }
+  tr > :last-child, li span, figcaption :last-child { text-align: right }
+  .status { display: inline-flex; align-items: center; gap: 6px; padding-left: 11px; font-size: 13px; font-weight: 500;
+            line-height: 26px; border-radius: 13px; width: 61px; color: #1d6847; background: #e4f4e7; --channel: #268754 }
+  .status::before { width: 6px; height: 6px }
+  .pending { width: 86px; background: #fff3d9; color: #8e5611; --channel: #cc8123 }
+  @media (max-width: 900px) {
+    .summary { grid-template-columns: 1fr }
+    nav { gap: 20px } .brand { width: auto; margin-right: 30px }
+  }
+  @media (max-width: 660px) {
+    .bar, .toolbar { flex-wrap: wrap }
+    .bar { height: auto; padding-top: 15px }
+    h1, nav { width: 100% }
+    nav { order: 1; overflow: auto }
+    .metric strong { font-size: 28px; min-width: 0 }
+    .metric { flex-wrap: wrap }
+    .orders, .trend { padding-inline: 16px }
+  }
+</style>
+<header data-node="header">
+  <div class="bar">
+    <div class="brand">
+      <svg data-node="mark" width="32" height="30" aria-hidden="true"><path d="M1 1 L13 5 L13 29 L1 25 Z M16 5 L30 1 L30 10 L16 14 Z M16 17 L26 14 L26 22 L16 25 Z"/></svg>
+      Folio
+    </div>
+    <nav><span aria-current="page">Overview</span><span>Orders</span><span>Catalog</span><span>Customers</span></nav>
+    <span class="shop">Lark Books</span><span class="avatar" data-node="account">LB</span>
+  </div>
+</header>
+<main>
+  <div class="toolbar">
+    <h1>Sales overview</h1>
+    <button disabled class="month" data-node="month">June 2026
+      <svg width="13" height="8" aria-hidden="true"><path d="M0 1 L1 0 L6 5 L11 0 L12 1 L6 7 Z"/></svg>
+    </button>
+    <button disabled class="export" data-node="export">
+      <svg data-node="save" width="18" height="18" aria-hidden="true"><path d="M8 1H10V10L14 6L15.5 7.5L9 14L2.5 7.5L4 6L8 10Z M1 15H17V17H1Z"/></svg>
+      Export
+    </button>
+  </div>
+  <div class="summary">
+    <section class="trend" data-node="trend">
+      <h2>Net sales</h2>
+      <div class="metric"><strong>$32,840</strong><b data-node="growth">+18.6%</b>vs. last month</div>
+      <figure>
+        <svg data-node="series" viewBox="0 0 598 102" preserveAspectRatio="none" role="img" aria-label="Net sales rose through June">
+          <path stroke="#33594b" d="M0 10.5h596M0 55.5h596M0 100.5h596"/>
+          <path fill="none" stroke="#cbf589" stroke-width="3" d="M1 85 L25 80 L48 81 L70 64 L93 69 L119 62 L140 70 L171 47 L194 49 L219 36 L241 42 L268 44 L295 53 L326 42 L348 40 L372 32 L394 39 L415 24 L439 27 L468 19 L494 30 L518 34 L541 24 L565 29 L592 6"/>
+          <circle data-node="endpoint" cx="592" cy="6" r="5" fill="#cbf589"/>
+        </svg>
+        <figcaption><span>Jun 1</span><span>Jun 8</span><span>Jun 15</span><span>Jun 22</span><span>Jun 30</span></figcaption>
+      </figure>
+    </section>
+    <section class="channels" data-node="channels">
+      <h2>Sales by channel</h2>
+      <div class="split" aria-hidden="true">
+        <i data-node="channel_0_bar"></i><i data-node="channel_1_bar"></i><i data-node="channel_2_bar"></i>
+      </div>
+      <ul>
+        <li data-node="channel_0">Online store<b>$19,704</b><span>60%</span></li>
+        <li data-node="channel_1">Bookshop<b>$9,852</b><span>30%</span></li>
+        <li data-node="channel_2">Events<b>$3,284</b><span>10%</span></li>
+      </ul>
+    </section>
+  </div>
+  <section class="orders" data-node="orders_table">
+    <div class="heading"><h2 id="recent">Recent orders</h2><span>View all   →</span></div>
+    <table aria-labelledby="recent">
+      <colgroup><col><col><col><col><col></colgroup>
+      <thead><tr><th>Order</th><th>Customer</th><th>Channel</th><th>Status</th><th>Total</th></tr></thead>
+      <tbody>
+        <tr data-node="order_0"><th scope="row">#1048</th><td>Leah Park</td><td>Online store</td><td><span data-node="paid" class="status">Paid</span></td><td>$84.00</td></tr>
+        <tr data-node="order_1"><th scope="row">#1047</th><td>Mateo Silva</td><td>Bookshop</td><td><span data-node="order_1_paid" class="status">Paid</span></td><td>$56.50</td></tr>
+        <tr data-node="order_2"><th scope="row">#1046</th><td>Maya Kim</td><td>Online store</td><td><span data-node="pending" class="status pending">Pending</span></td><td>$126.00</td></tr>
+        <tr data-node="order_3"><th scope="row">#1045</th><td>Adam Ross</td><td>Events</td><td><span data-node="order_3_paid" class="status">Paid</span></td><td>$72.00</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</html>

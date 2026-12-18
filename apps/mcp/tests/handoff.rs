@@ -305,3 +305,67 @@ fn app_toggle_follows_only_the_active_design_until_disabled() {
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn read_pages(client: &mut Client, name: &str, id: &str, revision: u64) -> Vec<Value> {
+    let mut items = vec![];
+    loop {
+        let reply = client.call(
+            name,
+            json!({"design_id":id,"revision":revision,"offset":items.len()}),
+        );
+        let content = &reply["structuredContent"];
+        assert_eq!(content["revision"], revision, "{name}");
+        assert_eq!(content["design_id"], id);
+        let data = &content["data"];
+        let page = data["items"].as_array().unwrap();
+        assert!(page.len() <= 64);
+        items.extend(page.iter().cloned());
+        if data["next_offset"].is_null() {
+            return items;
+        }
+        assert!(!page.is_empty());
+        assert_eq!(data["next_offset"], items.len());
+    }
+}
+
+#[test]
+fn web_design_handoff_captures_one_complete_revision() {
+    let dir = std::env::temp_dir().join(format!("od-page-{}", Uuid::new_v4()));
+    let mut host = Host::open(&dir).unwrap();
+    let file = dir.join("folio.opendesign");
+    std::fs::write(&file, include_bytes!("../../../tests/fixtures/folio.json")).unwrap();
+    host.handle(Command::Import(file)).unwrap();
+    host.handle(Command::Mcp(true)).unwrap();
+    let view = host.snapshot().unwrap();
+    assert!(
+        view.scene.text_overflow().is_empty(),
+        "{:?}",
+        view.scene.text_overflow()
+    );
+    let mut client = Client::new(&view.grants[0].configuration().unwrap());
+    let list = client.call("list_designs", json!({}));
+    let id = list["structuredContent"]["designs"][0]["design_id"]
+        .as_str()
+        .unwrap();
+    let reply = client.call("get_design", json!({"design_id":id}));
+    let design = &reply["structuredContent"];
+    let revision = design["revision"].as_u64().unwrap();
+    let nodes = read_pages(&mut client, "get_nodes", id, revision);
+    let styles = read_pages(&mut client, "get_styles", id, revision);
+    let components = read_pages(&mut client, "get_components", id, revision);
+    assert!(nodes.len() > 64);
+    assert_eq!(nodes.len(), styles.len());
+    assert_eq!(design["data"]["count"], nodes.len());
+    assert_eq!(components.len(), 3);
+    let preview = client.call("get_preview", json!({"design_id":id,"revision":revision}));
+    let png = &preview["content"][0]["data"];
+    assert!(png.as_str().unwrap().starts_with("iVBOR"));
+    if let Some(output) = std::env::var_os("OD_HANDOFF_CAPTURE") {
+        let data = json!({"design":design,"nodes":nodes,"styles":styles,"components":components,"png":png});
+        let mut out = std::fs::File::create_new(output).unwrap();
+        serde_json::to_writer(&mut out, &data).unwrap();
+    }
+    host.handle(Command::Mcp(false)).unwrap();
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
