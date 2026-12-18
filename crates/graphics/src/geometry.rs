@@ -1,6 +1,8 @@
 use super::*;
 use design_core::BooleanOp;
 use skia_safe::{Matrix, PathOp, Point, RRect};
+mod coverage;
+pub use coverage::TextCoverage;
 
 pub(super) fn local(n: &Node) -> Matrix {
     let mut m = Matrix::translate((n.x, n.y));
@@ -38,6 +40,8 @@ pub(super) struct Hit {
     pub parent: Option<Arc<Hit>>,
     pub bounds: Rect,
     pub filtered: bool,
+    pub opaque: bool,
+    plain: bool,
     inverse: Matrix,
     pub shape: RRect,
     pub mask: Option<SharedPath>,
@@ -70,6 +74,12 @@ impl Hit {
             id: n.id.clone(),
             name: n.name.clone(),
             text: None,
+            opaque: false,
+            plain: n.appearance.mask.is_none()
+                && n.appearance.opacity.unwrap_or(1.) == 1.
+                && n.appearance.blur == 0.
+                && n.appearance.blend == design_core::Blend::Normal
+                && parent.as_ref().is_none_or(|p| p.plain),
             filtered: n.appearance.blur > 0.
                 || n.appearance.shadow.is_some()
                 || parent.as_ref().is_some_and(|p| p.filtered),

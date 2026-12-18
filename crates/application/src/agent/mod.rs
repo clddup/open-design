@@ -385,11 +385,12 @@ impl Run {
             images.push(STANDARD.encode(e.scene.crop(area, 1024)?));
         }
         let refs = assets::references(store, &self.conversation.id, &mut images)?;
+        let (issues, coverage) = inspect::text_issues(&e.scene);
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
             "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
             "recent_reads":self.reads.results(),
-            "text_issues":inspect::text_issues(&e.scene),
+            "text_issues":issues,"text_coverage":coverage,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
         Ok(Observation {
             context,

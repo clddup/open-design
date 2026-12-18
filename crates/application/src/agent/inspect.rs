@@ -41,8 +41,8 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
             visible.name.as_str()
         });
         let mut item = json!({"source":doc.nodes().get(id),"rendered":visible});
-        if let Some(metrics) = e.scene.text_metrics(id) {
-            item["text_metrics"] = text_metrics(metrics);
+        if let Some(metrics) = text_metrics(&e.scene, id) {
+            item["text_metrics"] = metrics;
         }
         entries.push(item);
     }
@@ -58,25 +58,31 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
     ))
 }
 
-fn text_metrics(m: &graphics::TextMetrics) -> Value {
+fn text_metrics(scene: &Scene, id: &str) -> Option<Value> {
+    let m = scene.text_metrics(id)?;
     let mut layout = crate::text_layout(m);
     layout["clipped_by"] = json!(m.clipped_by);
     layout["overflow"] = json!(m.overflow);
-    layout
+    if let Some(cover) = scene.text_coverage().covered_by.get(id) {
+        layout["covered_by"] = json!(cover);
+    }
+    Some(layout)
 }
 
-pub(super) fn text_issues(scene: &Scene) -> Value {
-    scene
-        .text_overflow()
-        .iter()
-        .take(16)
-        .filter_map(|id| {
-            scene
-                .text_metrics(id)
-                .map(|m| (id.clone(), text_metrics(m)))
-        })
-        .collect::<serde_json::Map<_, _>>()
-        .into()
+pub(super) fn text_issues(scene: &Scene) -> (Value, Value) {
+    let coverage = scene.text_coverage();
+    let mut issues = serde_json::Map::new();
+    for id in coverage.covered_by.keys().chain(scene.text_overflow()) {
+        if let Some(metrics) = text_metrics(scene, id) {
+            issues.insert(id.clone(), metrics);
+        }
+        if issues.len() == 16 {
+            break;
+        }
+    }
+    let counts = json!({"checked":coverage.checked,"limited":coverage.limited,
+        "covered":coverage.covered_by.len()});
+    (issues.into(), counts)
 }
 
 pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {

@@ -66,10 +66,8 @@ impl Bucket {
 }
 
 impl Index {
-    pub fn new(hits: &[Arc<Hit>]) -> Self {
-        let mut order: Vec<_> = (0..hits.len())
-            .filter(|&i| !hits[i].id.contains('/'))
-            .collect();
+    pub fn matching(hits: &[Arc<Hit>], include: impl Fn(&Hit) -> bool) -> Self {
+        let mut order: Vec<_> = (0..hits.len()).filter(|&i| include(&hits[i])).collect();
         let root = Bucket::build(hits, &mut order, 0);
         Self { order, root }
     }

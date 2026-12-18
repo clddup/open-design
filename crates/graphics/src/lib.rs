@@ -4,6 +4,7 @@ pub use layers::MotionCache;
 use std::sync::Arc;
 mod spatial;
 use geometry::Hit;
+pub use geometry::TextCoverage;
 mod paint;
 mod typography;
 use anyhow::{Context, Result, ensure};
@@ -78,6 +79,7 @@ pub struct Scene {
     spatial: spatial::Index,
     by_id: BTreeMap<String, usize>,
     overflow: Vec<String>,
+    coverage: std::sync::OnceLock<TextCoverage>,
 }
 
 type Children<'a> = BTreeMap<Option<&'a str>, Vec<&'a Node>>;
@@ -350,6 +352,7 @@ impl<'b> Painter<'_, 'b> {
                     c.draw_path(path.drawing(), &p);
                 }
                 None => {
+                    hit.opaque = p.alpha_f() == 1. && p.shader().is_none_or(|s| s.is_opaque());
                     c.draw_rrect(hit.shape, &p);
                 }
             },

@@ -164,7 +164,7 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
     }
     ensure!(after.current.last_turn.is_none(), "本轮未正常结束");
     ensure!(after.scene.board_count() == 1, "不是单一作品");
-    ensure!(after.scene.text_overflow().is_empty(), "存在文字溢出");
+    check_text(&after)?;
     ensure!(
         after
             .messages
@@ -173,6 +173,20 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
         "缺少最终版本的独立复核"
     );
     Ok(after)
+}
+
+fn check_text(after: &Snapshot) -> Result<()> {
+    ensure!(after.scene.text_overflow().is_empty(), "存在文字溢出");
+    let coverage = after.scene.text_coverage();
+    ensure!(
+        coverage.checked > 0 && !coverage.limited,
+        "文字遮挡检查未覆盖或超出预算"
+    );
+    ensure!(
+        coverage.covered_by.is_empty(),
+        "存在文字被不透明图层完全遮挡"
+    );
+    Ok(())
 }
 
 fn check_objects(file: &Path, case: &Case, expected: &str) -> Result<String> {

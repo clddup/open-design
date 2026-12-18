@@ -377,6 +377,9 @@ fn web_design_handoff_captures_one_complete_revision() {
         "{:?}",
         view.scene.text_overflow()
     );
+    let coverage = view.scene.text_coverage();
+    assert!(coverage.checked > 0 && !coverage.limited);
+    assert!(coverage.covered_by.is_empty(), "{:?}", coverage.covered_by);
     let mut client = Client::new(&view.grants[0].configuration().unwrap());
     let list = client.call("list_designs", json!({}));
     let id = list["structuredContent"]["designs"][0]["design_id"]

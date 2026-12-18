@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn covered_label_identifies_the_blocker_until_it_moves() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![label(320., true)]);
+        let (stream, clear) = author_request(&listener);
+        let put = json!({"changes":{"put":[{"id":"banner","name":"Banner","parent":"card",
+            "x":0,"y":0,"width":360,"height":72,"z":2,"fill":"#668899","content":{"kind":"rectangle"}}]}});
+        serve(stream, vec![tool("edit", put)]);
+        let (stream, hidden) = author_request(&listener);
+        serve(stream, vec![tool("inspect", json!({"ids":["label"]}))]);
+        let (stream, read) = author_request(&listener);
+        let move_down = json!({"changes":[{"id":"banner","y":104}]});
+        serve(stream, vec![tool("edit", move_down)]);
+        let (stream, fixed) = author_request(&listener);
+        serve(stream, vec![answer("已移开遮挡标题的色块。")]);
+        assert_eq!(clear["text_issues"], json!({}));
+        let issue = &hidden["text_issues"]["label"];
+        assert_eq!(
+            hidden["text_coverage"],
+            json!({"checked":1,"limited":false,"covered":1})
+        );
+        assert_eq!(issue["covered_by"], "banner");
+        assert_eq!(issue["overflow"], false);
+        assert_eq!(hidden["text_overflow_ids"], json!([]));
+        assert_eq!(&read["last_tool_result"]["items"][0]["text_metrics"], issue);
+        assert_eq!(fixed["revision"], 3);
+        assert_eq!(fixed["text_coverage"]["covered"], 0);
+        assert_eq!(fixed["text_issues"], json!({}));
+        assert_eq!(fixed["recent_reads"], json!([]));
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn inspected_nodes_survive_follow_up_reads_but_not_a_new_revision() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {

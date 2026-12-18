@@ -39,7 +39,10 @@ order, padding is top/right/bottom/left, grow shares spare space and absolute op
 The nodes list is authored input. resolved_geometry and inspect.rendered show actual post-layout values.
 last_tool_result is your latest feedback. recent_reads retains earlier inspections, pages and review notes
 from this exact revision only. It is size-limited. Inspect missing details instead of guessing.
-text_issues summarizes up to 16 overflows. Inspect a text ID for text_metrics from this rendering.
+text_issues summarizes up to 16 covered or overflowing labels. Inspect a text ID for text_metrics.
+covered_by identifies a later opaque layer covering the rendered ink. Inspect both IDs and correct
+unintended stacking or placement, not the text width. text_coverage counts checked labels and full
+covers. A limited scan or no findings does not rule out occlusion; check previews for partial overlaps.
 To avoid unintended wraps, allow unwrapped_width plus breathing room. For intentional wraps, allow
 required_height_at_current_width. If clipped_by is set, check that ancestor. Recheck the next preview.
 IDs with / are read-only expanded children: edit the owning instance's overrides or the master.

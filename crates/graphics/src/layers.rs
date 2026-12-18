@@ -11,7 +11,7 @@ pub(super) struct Layer {
     picture: Picture,
     cacheable: bool,
     damage: Option<(std::sync::Weak<Layer>, Rect)>,
-    hits: Vec<Arc<Hit>>,
+    pub(super) hits: Vec<Arc<Hit>>,
     overflow: Vec<String>,
 }
 
@@ -75,7 +75,8 @@ impl Scene {
         Self {
             layers,
             bounds,
-            spatial: spatial::Index::new(&hits),
+            spatial: spatial::Index::matching(&hits, |hit| !hit.id.contains('/')),
+            coverage: Default::default(),
             by_id: hits
                 .iter()
                 .enumerate()
