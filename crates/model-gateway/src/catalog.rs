@@ -120,6 +120,7 @@ impl Gateway {
             key,
             client,
             models: Vec::new(),
+            options: Default::default(),
         })
     }
 

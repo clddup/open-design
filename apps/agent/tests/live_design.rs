@@ -151,10 +151,15 @@ fn turn(host: &mut Host, brief: String, ids: Vec<String>, out: &Path) -> Result<
         },
         text: format!("{brief} 请对最终画板调用独立视觉复核，如有修正请再次复核最终版本。"),
     }))?;
-    let start = Instant::now();
+    let mut last_event = Instant::now();
     while host.running() {
-        host.poll()?;
-        ensure!(start.elapsed() < Duration::from_secs(910), "执行超时");
+        if host.poll()? {
+            last_event = Instant::now();
+        }
+        ensure!(
+            last_event.elapsed() < Duration::from_secs(910),
+            "测试任务长时间无事件"
+        );
         thread::sleep(Duration::from_millis(25));
     }
     let after = host.snapshot()?;

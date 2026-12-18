@@ -1,6 +1,6 @@
 use super::{Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
-use design_api::{Tool, WIRE_LIMIT, Worker};
+use design_api::{Answer, RunStart, ToolReceipt, WIRE_LIMIT, Worker};
 use model_gateway::{Gateway, Prompt, Update};
 use std::{path::PathBuf, process::Stdio, sync::mpsc::Sender};
 use tokio::{
@@ -10,7 +10,31 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-const MAX_TURNS: usize = 16;
+const IPC_WAIT: Duration = Duration::from_secs(30);
+
+async fn reply(
+    stdin: &mut tokio::process::ChildStdin,
+    payload: impl serde::Serialize,
+) -> Result<()> {
+    let mut data = serde_json::to_vec(&payload)?;
+    ensure!(data.len() < WIRE_LIMIT, "Agent 消息过大");
+    data.push(b'\n');
+    timeout(IPC_WAIT, stdin.write_all(&data))
+        .await
+        .context("Agent 未接收消息")??;
+    Ok(())
+}
+
+async fn wait(mut child: tokio::process::Child) -> Result<()> {
+    ensure!(
+        timeout(IPC_WAIT, child.wait())
+            .await
+            .context("Agent 退出超时")??
+            .success(),
+        "Agent 异常退出"
+    );
+    Ok(())
+}
 
 async fn receive(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Worker> {
     let mut line = Vec::new();
@@ -24,6 +48,7 @@ async fn receive(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Worker> {
 
 pub(super) struct Process {
     pub path: PathBuf,
+    pub prompt: String,
     pub gateway: Gateway,
     pub model: String,
     pub sender: Sender<Event>,
@@ -37,17 +62,13 @@ impl Process {
     }
 
     pub async fn run(self) {
-        let status = match timeout(Duration::from_secs(900), self.drive()).await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(format!("{error:#}")),
-            Err(_) => Err("执行超时，保留已提交内容".into()),
-        };
+        let status = self.drive().await.map_err(|e| format!("{e:#}"));
         if let Err(e) = self.send(Event::Stop(status)) {
             eprintln!("{e}");
         }
     }
 
-    async fn drive(&self) -> Result<()> {
+    fn spawn(&self) -> Result<tokio::process::Child> {
         let mut process = Command::new(&self.path);
         process
             .env_clear()
@@ -56,38 +77,59 @@ impl Process {
             .stdout(Stdio::piped());
         #[cfg(windows)]
         process.creation_flags(0x08000000);
-        let mut child = process
+        process
             .spawn()
-            .context("无法启动 od-agent，请构建完整工作区")?;
+            .context("无法启动 od-agent，请构建完整工作区")
+    }
+
+    async fn drive(&self) -> Result<()> {
+        let mut child = self.spawn()?;
         let mut stdin = child.stdin.take().context("agent stdin")?;
         let mut reader = BufReader::new(child.stdout.take().context("agent stdout")?);
-        let mut step = Step::Start;
-        for _ in 0..MAX_TURNS {
-            let Worker::Generate { instructions } = receive(&mut reader).await? else {
-                anyhow::bail!("Agent 未请求生成");
-            };
-            let response = self.generate(step, &instructions).await?;
-            stdin.write_all(&response).await?;
-            stdin.flush().await?;
-            step = match receive(&mut reader).await? {
-                Worker::Finish => {
-                    drop(stdin);
-                    ensure!(child.wait().await?.success(), "Agent 异常退出");
-                    return Ok(());
+        let max_turns = self.gateway.options().max_turns;
+        reply(
+            &mut stdin,
+            RunStart {
+                prompt: self.prompt.clone(),
+                max_turns,
+            },
+        )
+        .await?;
+        let mut observation = Some(self.observe(Step::Start).await?);
+        let mut calls = 0;
+        loop {
+            let event = timeout(IPC_WAIT, receive(&mut reader))
+                .await
+                .context("Agent 进程 30 秒未响应，保留已提交内容")??;
+            let step = match event {
+                Worker::Generate { instructions } => {
+                    calls += 1;
+                    ensure!(calls <= max_turns, "Agent 超出调用上限");
+                    let obs = observation.take().context("缺少工具执行结果")?;
+                    reply(&mut stdin, self.generate(obs, &instructions).await?).await?;
+                    continue;
                 }
-                Worker::Execute { operation } => Step::Execute(operation),
-                Worker::Retry { problem } => Step::Retry(problem),
-                Worker::Generate { .. } => anyhow::bail!("Agent 未返回操作"),
+                Worker::Finish if observation.is_none() => {
+                    drop(stdin);
+                    return wait(child).await;
+                }
+                Worker::BudgetReached => {
+                    anyhow::bail!("已达本次设计调用上限（{max_turns} 次），保留已提交内容")
+                }
+                Worker::Execute { operation } if observation.is_none() => Step::Execute(operation),
+                Worker::Retry { problem } if observation.is_none() => Step::Retry(problem),
+                _ => anyhow::bail!("Agent 消息顺序错误"),
             };
+            let obs = self.execute(step).await?;
+            reply(
+                &mut stdin,
+                ToolReceipt {
+                    result: obs.context["last_tool_result"].clone(),
+                },
+            )
+            .await?;
+            observation = Some(obs);
         }
-        // The budget caps author requests, not the edit already returned by the last one.
-        if matches!(&step, Step::Execute(Tool::Edit { .. })) {
-            let obs = self.observe(step).await?;
-            if let Some(reason) = obs.context["last_tool_result"]["failed"].as_str() {
-                anyhow::bail!("已达调用上限，末次修改失败：{reason}");
-            }
-        }
-        anyhow::bail!("已达本次设计调用上限，保留已提交内容")
     }
 
     async fn observe(&self, step: Step) -> Result<super::Observation> {
@@ -96,7 +138,7 @@ impl Process {
         rx.await.context("任务已停止")?
     }
 
-    async fn generate(&self, step: Step, instructions: &str) -> Result<Vec<u8>> {
+    async fn execute(&self, step: Step) -> Result<super::Observation> {
         let mut obs = self.observe(step).await?;
         if let Some(ticket) = obs.review.take() {
             let prompt = Prompt {
@@ -108,6 +150,10 @@ impl Process {
             let verdict = self.gateway.review(prompt).await;
             obs = self.observe(Step::Reviewed(ticket, verdict)).await?;
         }
+        Ok(obs)
+    }
+
+    async fn generate(&self, obs: super::Observation, instructions: &str) -> Result<Answer> {
         let request = Prompt {
             model: &self.model,
             instructions,
@@ -119,20 +165,18 @@ impl Process {
         if answer.arguments.is_some() {
             self.send(Event::Progress(Phase::Validating))?;
         }
-        let mut data = serde_json::to_vec(&answer)?;
-        ensure!(data.len() < WIRE_LIMIT, "response too large");
-        data.push(b'\n');
-        Ok(data)
+        Ok(answer)
     }
 
-    fn updates(&self) -> impl FnMut(Update<'_>) {
+    fn updates(&self) -> impl FnMut(Update) {
         let mut last = None;
         move |update| {
             let event = match update {
-                Update::Text(text) => Event::Text(false, text.into()),
-                Update::Summary(text) => Event::Text(true, text.into()),
+                Update::Text(text) => Event::Text(false, text),
+                Update::Summary(text) => Event::Text(true, text),
+                Update::Compacted => Event::Compacted,
                 Update::Connected => Event::Progress(Phase::Connected),
-                Update::ThinkingText(text) => Event::Thinking(text.into()),
+                Update::ThinkingText(text) => Event::Thinking(text),
                 Update::Thinking => Event::Progress(Phase::Thinking),
                 Update::Arguments(size) => Event::Progress(Phase::ReceivingTool(size)),
             };

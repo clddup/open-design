@@ -31,6 +31,16 @@ fn receive(stream: &TcpStream) -> Value {
     serde_json::from_slice(&buf).unwrap()
 }
 
+fn chat_context(body: &Value) -> Value {
+    let content = &body["messages"][1]["content"];
+    let text = if content.is_string() {
+        content
+    } else {
+        &content[0]["text"]
+    };
+    serde_json::from_str(text.as_str().unwrap()).unwrap()
+}
+
 fn serve(mut stream: TcpStream, events: Vec<Value>) {
     let mut response = String::new();
     for item in events {
@@ -52,12 +62,23 @@ fn create() -> (Host, TcpListener, PathBuf) {
 }
 
 fn fixture(provider: &str, endpoint: &str) -> (Host, TcpListener, PathBuf) {
+    configured_fixture(provider, endpoint, Default::default())
+}
+
+fn configured_fixture(
+    provider: &str,
+    endpoint: &str,
+    options: model_gateway::ModelOptions,
+) -> (Host, TcpListener, PathBuf) {
     let path = std::env::temp_dir().join(format!("od-run-{}", uuid::Uuid::new_v4()));
     let mut host = Host::open(&path).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1/{endpoint}", listener.local_addr().unwrap());
     host.configure(
-        Gateway::new(provider, &url, String::new(), "fixture").unwrap(),
+        Gateway::new(provider, &url, String::new(), "fixture")
+            .unwrap()
+            .with_options(options)
+            .unwrap(),
         env!("CARGO_BIN_EXE_od-agent").into(),
     );
     let s = host.snapshot().unwrap();
@@ -94,8 +115,7 @@ fn streaming_agent_reads_back_real_pixels_and_groups_undo() {
             let (stream, _) = listener.accept().unwrap();
             let body = receive(&stream);
             let content = &body["messages"][1]["content"];
-            let context: Value =
-                serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+            let context = chat_context(&body);
             assert_eq!(context["revision"], round);
             assert_eq!(context["conversation"][0]["body"], "请制作一张色卡");
             if round > 0 {
@@ -178,9 +198,7 @@ fn agent_inspects_exact_resolved_instance_and_authored_source() {
         for round in 0..3 {
             let (stream, _) = listener.accept().unwrap();
             let body = receive(&stream);
-            let context: Value =
-                serde_json::from_str(body["messages"][1]["content"][0]["text"].as_str().unwrap())
-                    .unwrap();
+            let context = chat_context(&body);
             let event = match round {
                 0 => {
                     let schema = body["tools"][0]["function"]["parameters"].to_string();
@@ -255,9 +273,7 @@ fn author_request(listener: &TcpListener) -> (TcpStream, Value) {
     let (stream, _) = listener.accept().unwrap();
     let body = receive(&stream);
     assert!(body["tools"].is_array());
-    let context: Value =
-        serde_json::from_str(body["messages"][1]["content"][0]["text"].as_str().unwrap()).unwrap();
-    (stream, context)
+    (stream, chat_context(&body))
 }
 
 #[test]
@@ -402,73 +418,8 @@ fn correction_revokes_only_the_previous_run_and_keeps_committed_work() {
     fs::remove_dir_all(path).unwrap();
 }
 
-fn anthropic_edit() -> Vec<Value> {
-    let call = edit("#345678");
-    let args = call["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
-        .as_str()
-        .unwrap();
-    let (first, last) = args.split_at(16);
-    vec![
-        json!({"type":"message_start","message":{"role":"assistant"}}),
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"正在绘制"}}),
-        json!({"type":"content_block_stop","index":0}),
-        json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"design","input":{}}}),
-        json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":first}}),
-        json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":last}}),
-        json!({"type":"content_block_stop","index":1}),
-        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
-        json!({"type":"message_stop"}),
-    ]
-}
-
-#[test]
-fn anthropic_streamed_edit_observes_image_and_text_without_openai_envelope() {
-    let (mut host, listener, path) = fixture("anthropic", "messages");
-    let provider = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let body = receive(&stream);
-        assert!(body["tools"][0]["input_schema"].is_object());
-        assert!(body["system"].is_string());
-        assert_eq!(body["messages"][0]["role"], "user");
-        serve(stream, anthropic_edit());
-        let (stream, _) = listener.accept().unwrap();
-        let body = receive(&stream);
-        let content = &body["messages"][0]["content"];
-        let context: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(context["revision"], 1);
-        assert_eq!(context["conversation"][1]["body"], "正在绘制");
-        assert_eq!(content[1]["type"], "image");
-        assert_eq!(content[1]["source"]["media_type"], "image/png");
-        assert!(
-            content[1]["source"]["data"]
-                .as_str()
-                .unwrap()
-                .starts_with("iVBOR")
-        );
-        serve(
-            stream,
-            vec![
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"已完成"}}),
-                json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
-                json!({"type":"message_stop"}),
-            ],
-        );
-    });
-    until(&mut host, |h| !h.running());
-    provider.join().unwrap();
-    let snapshot = host.snapshot().unwrap();
-    assert_eq!(snapshot.revision, 1);
-    let text: Vec<_> = snapshot
-        .messages
-        .iter()
-        .filter(|m| m.role == "assistant")
-        .map(|m| m.body.as_str())
-        .collect();
-    assert_eq!(text, ["正在绘制", "已完成"]);
-    drop(host);
-    fs::remove_dir_all(path).unwrap();
-}
+#[path = "roundtrip/anthropic.rs"]
+mod anthropic;
 
 #[test]
 fn review_cannot_execute_an_unexpected_tool_call() {

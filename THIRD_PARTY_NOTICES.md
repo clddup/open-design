@@ -17,6 +17,8 @@
 | windows | 0.101.0 | MIT / Apache-2.0 |
 | embed-resource（Windows 构建） | 3.0.12 | MIT |
 | rusqlite | 0.44.0 | MIT，使用 bundled SQLite |
+| [rig-core、rig-agent](https://github.com/0xPlaygrounds/rig) | 0.47.2 | MIT |
+| [futures](https://github.com/rust-lang/futures-rs) | 0.3.34 | MIT / Apache-2.0 |
 | reqwest | 0.12.28 | MIT / Apache-2.0 |
 | tokio | 1.54.1 | MIT |
 | schemars | 1.2.3 | MIT |

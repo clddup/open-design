@@ -301,6 +301,9 @@ fn live(ui: &mut Ui<'_>, p: &Progress, review: Option<u64>, has_preview: bool) {
             .text_sm()
             .muted();
     });
+    if p.compacted {
+        ui.text("本轮已压缩上下文").muted().text_sm();
+    }
     if idle >= 20 && review.is_none() {
         ui.text(format!("{idle} 秒未收到新内容")).muted().text_sm();
     }

@@ -15,6 +15,7 @@ pub enum Phase {
 
 #[derive(Clone, Debug)]
 pub struct Progress {
+    pub compacted: bool,
     pub started: Instant,
     pub last_event: Instant,
     pub phase: Phase,
@@ -25,6 +26,7 @@ impl Progress {
     pub(super) fn new(model: &str) -> Self {
         let now = Instant::now();
         Self {
+            compacted: false,
             started: now,
             last_event: now,
             phase: Phase::Preparing,

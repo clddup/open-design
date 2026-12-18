@@ -38,6 +38,7 @@ enum Step {
     Reviewed(review::Ticket, Result<String>),
 }
 enum Event {
+    Compacted,
     Observe(Step, oneshot::Sender<Result<Observation>>),
     Text(bool, String),
     Thinking(String),
@@ -217,6 +218,7 @@ impl Host {
         let id = Uuid::new_v4().to_string();
         let process = process::Process {
             path: jobs.executable.clone(),
+            prompt: r.text,
             model: r.model,
             gateway,
             sender,
@@ -296,6 +298,7 @@ impl Run {
             match event {
                 Event::Text(summary, delta) => self.append(store, summary, &delta)?,
                 Event::Thinking(text) => self.think(&text),
+                Event::Compacted => self.progress.compacted = true,
                 Event::Progress(phase) => self.progress.update(phase),
                 Event::Stop(status) => {
                     self.flush(store)?;
@@ -366,9 +369,8 @@ impl Run {
     }
 
     fn context(&self, e: &Editor, store: &Store, result: &Value) -> Result<Observation> {
-        let mut messages = store.messages(&self.conversation.id)?;
-        messages.retain(|m| m.role == "assistant" || m.role == "user");
-        let history = messages.split_off(messages.len().saturating_sub(32));
+        let mut history = store.messages(&self.conversation.id)?;
+        history.retain(|m| m.role == "assistant" || m.role == "user");
         let selected: Vec<_> = self
             .selected
             .iter()

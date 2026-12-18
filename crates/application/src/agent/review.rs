@@ -72,15 +72,12 @@ impl Run {
 
 impl Run {
     fn review_brief(&self, store: &Store) -> Result<Vec<String>> {
-        let mut brief: Vec<_> = store
+        let brief: Vec<_> = store
             .messages(&self.conversation.id)?
             .into_iter()
-            .rev()
             .filter(|m| m.role == "user")
-            .take(12)
             .map(|m| m.body)
             .collect();
-        brief.reverse();
         Ok(brief)
     }
 }

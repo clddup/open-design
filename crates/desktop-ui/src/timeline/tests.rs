@@ -56,6 +56,7 @@ fn running(app: &mut Workbench, id: &str) {
     app.state.activity.running.push(id.to_owned());
     app.state.activity.models = vec!["design-vision".into()];
     app.state.activity.progress = Some(Progress {
+        compacted: false,
         started: Instant::now() - Duration::from_secs(24),
         last_event: Instant::now(),
         model: "design-vision".into(),

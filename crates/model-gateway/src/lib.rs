@@ -7,12 +7,17 @@ use std::time::Duration;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 mod catalog;
+mod context;
+mod options;
+pub use options::{Effort, ModelOptions};
 mod stream;
+mod transport;
 pub use catalog::Provider;
 pub use stream::Update;
 
 #[derive(Clone)]
 pub struct Gateway {
+    options: ModelOptions,
     provider: Provider,
     base: Url,
     key: String,
@@ -46,11 +51,21 @@ impl Gateway {
         self.base.origin().ascii_serialization()
     }
 
-    pub async fn generate(
+    async fn request(
         &self,
         prompt: Prompt<'_>,
-        update: impl FnMut(Update<'_>),
+        tools: bool,
+        update: impl FnMut(Update),
     ) -> Result<Answer> {
+        tokio::time::timeout(
+            Duration::from_secs(900),
+            self.complete(prompt, tools, update),
+        )
+        .await
+        .context("单次模型请求超过 15 分钟，保留已提交内容")?
+    }
+
+    pub async fn generate(&self, prompt: Prompt<'_>, update: impl FnMut(Update)) -> Result<Answer> {
         self.request(prompt, true, update).await
     }
 
@@ -64,77 +79,6 @@ impl Gateway {
             "无效的视觉复核结果"
         );
         Ok(answer.text)
-    }
-
-    async fn request(
-        &self,
-        prompt: Prompt<'_>,
-        tools: bool,
-        mut update: impl FnMut(Update<'_>),
-    ) -> Result<Answer> {
-        ensure!(
-            self.models.iter().any(|m| m == prompt.model),
-            "未配置的模型"
-        );
-        let request = self.authorize(self.client.post(self.base.join(self.provider.path())?));
-        let mut content =
-            vec![json!({"type":"text","text":serde_json::to_string(prompt.context)?})];
-        let mut body = match self.provider {
-            Provider::OpenAi => {
-                for png in prompt.images {
-                    content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}));
-                }
-                json!({"model":prompt.model,"stream":true,
-                    "messages":[{"role":"system","content":prompt.instructions},{"role":"user","content":content}]})
-            }
-            Provider::Responses => {
-                content[0]["type"] = json!("input_text");
-                for png in prompt.images {
-                    content.push(json!({"type":"input_image","image_url":format!("data:image/png;base64,{png}")}));
-                }
-                json!({"model":prompt.model,"stream":true,"store":false,
-                    "instructions":prompt.instructions,"input":[{"role":"user","content":content}]})
-            }
-            Provider::Anthropic => {
-                for png in prompt.images {
-                    content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}));
-                }
-                json!({"model":prompt.model,"stream":true,"max_tokens":16000,
-                    "system":prompt.instructions,"messages":[{"role":"user","content":content}]})
-            }
-        };
-        if tools {
-            self.add_tools(&mut body);
-        }
-        let response = request
-            .json(&body)
-            .send()
-            .await
-            .map_err(request_error)?
-            .error_for_status()
-            .map_err(request_error)?;
-        update(Update::Connected);
-        stream::read(response, self.provider, update).await
-    }
-
-    fn add_tools(&self, body: &mut Value) {
-        let schema = tool_schema();
-        let description = "Inspect, review, learn a design method, or edit the current work.";
-        match self.provider {
-            Provider::OpenAi => {
-                body["parallel_tool_calls"] = json!(false);
-                body["tools"] = json!([{"type":"function","function":{"name":"design","description":description,"parameters":schema}}]);
-            }
-            Provider::Responses => {
-                body["parallel_tool_calls"] = json!(false);
-                body["tools"] = json!([{"type":"function","name":"design","description":description,"parameters":schema,"strict":false}]);
-            }
-            Provider::Anthropic => {
-                body["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});
-                body["tools"] =
-                    json!([{"name":"design","description":description,"input_schema":schema}]);
-            }
-        }
     }
 }
 

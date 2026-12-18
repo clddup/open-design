@@ -1,0 +1,149 @@
+use super::*;
+
+// Local estimate, not provider billing. Reserve room for framing and image tokens;
+// never use the base64 length as text or remove an image referenced by number.
+fn tokens(text: &str) -> usize {
+    let ascii = text.bytes().filter(u8::is_ascii).count();
+    ascii.div_ceil(3) + (text.len() - ascii).div_ceil(2)
+}
+
+impl ModelOptions {
+    pub(super) fn context(
+        &self,
+        prompt: &Prompt<'_>,
+        schema: Option<&Value>,
+    ) -> Result<(String, bool)> {
+        let fixed = self.max_output
+            + 512
+            + 2048 * prompt.images.len()
+            + tokens(prompt.instructions)
+            + schema.map_or(0, |v| tokens(&v.to_string()));
+        let available = self.window.saturating_sub(fixed);
+        let raw = serde_json::to_string(prompt.context)?;
+        if tokens(&raw) <= available {
+            return Ok((raw, false));
+        }
+        ensure!(
+            self.compression,
+            "预计超出上下文窗口，请开启自动压缩或增大窗口"
+        );
+        let mut value = prompt.context.clone();
+        if value["conversation"].is_array() {
+            compact(&mut value, available, "conversation")?;
+        } else if value["user_brief"].is_array() {
+            compact(&mut value, available, "user_brief")?;
+        }
+        let packed = serde_json::to_string(&value)?;
+        ensure!(
+            tokens(&packed) <= available,
+            "当前请求、设计和参考资料超出窗口，请增大上下文或降低输出上限"
+        );
+        Ok((packed, true))
+    }
+}
+
+// Keep the original brief, latest request, target scope and tool feedback intact.
+// Only redundant reads and the browsable node index can be dropped from the design.
+fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
+    let history = value[field].as_array_mut().context("无效的会话")?;
+    let messages = std::mem::take(history);
+    let user = |m: &Value| field == "user_brief" || m["role"] == "user";
+    let first = messages.iter().position(user).context("缺少用户请求")?;
+    let latest = messages.iter().rposition(user).context("缺少当前请求")?;
+    history.push(messages[first].clone());
+    if first != latest {
+        history.push(messages[latest].clone());
+    }
+    value["compacted"] = json!({"history":true,"browse_for_omitted_nodes":false});
+    for field in ["recent_reads", "nodes"] {
+        if tokens(&value.to_string()) <= available {
+            break;
+        }
+        if value.get(field).is_none() {
+            continue;
+        }
+        value[field] = json!([]);
+        value["compacted"]["browse_for_omitted_nodes"] = json!(true);
+    }
+    let mut space = available.saturating_sub(tokens(&value.to_string()));
+    let mut tail = Vec::new();
+    for (i, m) in messages.iter().enumerate().rev() {
+        if i == first || i == latest {
+            continue;
+        }
+        let cost = tokens(&m.to_string()) + 2;
+        if cost > space {
+            break;
+        }
+        space -= cost;
+        tail.push(i);
+    }
+    tail.extend([latest, first]);
+    tail.sort_unstable();
+    tail.dedup();
+    value[field] = Value::Array(tail.into_iter().map(|i| messages[i].clone()).collect());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_retains_original_and_latest_brief_without_author_messages() {
+        let mut review = json!({"user_brief":["first","x".repeat(4000),"last"],"revision":9});
+        compact(&mut review, 150, "user_brief").unwrap();
+        assert_eq!(review["user_brief"], json!(["first", "last"]));
+        assert!(review.get("conversation").is_none());
+    }
+
+    #[test]
+    fn compression_is_local_and_does_not_discard_the_active_target_or_request() {
+        let input = json!({"conversation":[{"role":"user","body":"原始需求"},
+            {"role":"assistant","body":"过往".repeat(50000)},{"role":"user","body":"改标题"},
+            {"role":"assistant","body":"收到"}],"revision":9,"only_edit_selection":true,
+            "selected":["title"],"last_tool_result":{"ok":true},"nodes":["x".repeat(150000)],
+            "reference_material":[{"image_number":1}]});
+        let prompt = Prompt {
+            model: "demo",
+            instructions: "",
+            context: &input,
+            images: &["abc".into()],
+        };
+        let mut options = ModelOptions {
+            window: 32768,
+            ..Default::default()
+        };
+        let (text, compressed) = options.context(&prompt, None).unwrap();
+        assert!(compressed);
+        let out: Value = serde_json::from_str(&text).unwrap();
+        for field in [
+            "revision",
+            "only_edit_selection",
+            "selected",
+            "last_tool_result",
+            "reference_material",
+        ] {
+            assert_eq!(out[field], input[field]);
+        }
+        assert_eq!(out["conversation"][0]["body"], "原始需求");
+        assert_eq!(out["conversation"][1]["body"], "改标题");
+        assert_eq!(out["conversation"][2]["body"], "收到");
+        assert_eq!(input["conversation"].as_array().unwrap().len(), 4);
+        options.compression = false;
+        assert!(options.context(&prompt, None).is_err());
+        let huge = json!({"conversation":[{"role":"user","body":"需求".repeat(50000)}]});
+        options.compression = true;
+        assert!(
+            options
+                .context(
+                    &Prompt {
+                        context: &huge,
+                        ..prompt
+                    },
+                    None
+                )
+                .is_err()
+        );
+    }
+}

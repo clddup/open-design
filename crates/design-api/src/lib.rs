@@ -48,6 +48,7 @@ pub enum Worker {
     Generate { instructions: String },
     Execute { operation: Tool },
     Retry { problem: String },
+    BudgetReached,
     Finish,
 }
 
@@ -60,3 +61,16 @@ pub struct Answer {
 
 pub const WIRE_LIMIT: usize = 4 * 1024 * 1024;
 pub mod read;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunStart {
+    pub prompt: String,
+    pub max_turns: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolReceipt {
+    pub result: Value,
+}

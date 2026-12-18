@@ -46,7 +46,7 @@ fn responses_stream_includes_real_image_and_commits_only_the_final_call() {
 fn finish_with_text(listener: &TcpListener) {
     let (stream, _) = listener.accept().unwrap();
     let second = receive(&stream);
-    let image = &second["input"][0]["content"][1];
+    let image = &second["input"][1]["content"][0];
     assert_eq!(image["type"], "input_image");
     assert!(
         image["image_url"]

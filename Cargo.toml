@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+rig-core = { version = "=0.47.2", default-features = false }
 design-api = { path = "crates/design-api" }
 agent-runtime = { path = "crates/agent-runtime" }
 model-gateway = { path = "crates/model-gateway" }
