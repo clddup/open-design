@@ -26,7 +26,7 @@ fn last_allowed_edit_is_not_lost_or_followed_by_an_extra_model_call() {
     let snapshot = host.snapshot().unwrap();
     assert_eq!(snapshot.revision, 1);
     let status = snapshot.messages.last().unwrap();
-    assert_eq!(status.role, "status");
+    assert_eq!(status.role, "failed");
     assert!(status.body.contains("调用上限"), "{}", status.body);
     host.handle(Command::Undo).unwrap();
     assert!(host.snapshot().unwrap().scene.empty());

@@ -1,6 +1,8 @@
 mod inspect;
 mod process;
+mod progress;
 mod review;
+pub use progress::{Phase, Progress};
 
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -37,7 +39,8 @@ enum Step {
 }
 enum Event {
     Observe(Step, oneshot::Sender<Result<Observation>>),
-    Text(String),
+    Text(bool, String),
+    Progress(Phase),
     Stop(Result<(), String>),
 }
 struct Run {
@@ -47,6 +50,8 @@ struct Run {
     region: Option<[f32; 4]>,
     restrict: bool,
     partial: String,
+    summary: bool,
+    progress: Progress,
     reviewing: Option<u64>,
     reads: inspect::ReadHistory,
     last_error: Option<String>,
@@ -70,6 +75,8 @@ pub struct Activity {
     pub running: Vec<String>,
     pub current_run: Option<String>,
     pub partial: String,
+    pub summary: bool,
+    pub progress: Option<Progress>,
     pub reviewing: Option<u64>,
 }
 
@@ -135,6 +142,8 @@ impl Jobs {
             if job.conversation.id == session {
                 a.current_run = Some(id.clone());
                 a.partial = job.partial.clone();
+                a.summary = job.summary;
+                a.progress = Some(job.progress.clone());
                 a.reviewing = job.reviewing;
             }
         }
@@ -215,6 +224,8 @@ impl Host {
             region: r.region,
             restrict: r.restrict,
             partial: String::new(),
+            summary: false,
+            progress: Progress::new(&process.model),
             reviewing: None,
             reads: Default::default(),
             last_error: None,
@@ -229,9 +240,9 @@ impl Host {
         let mut job = self.jobs.active.remove(id).context("任务已结束")?;
         job.worker.abort();
         // Preserve already received text but never execute a queued operation after revocation.
-        for event in job.events.try_iter() {
-            if let Event::Text(delta) = event {
-                job.partial.push_str(&delta);
+        while let Ok(event) = job.events.try_recv() {
+            if let Event::Text(summary, delta) = event {
+                job.append(&mut self.store, summary, &delta)?;
             }
         }
         job.flush(&mut self.store)?;
@@ -278,7 +289,8 @@ impl Run {
             };
             *changed = true;
             match event {
-                Event::Text(delta) => self.partial.push_str(&delta),
+                Event::Text(summary, delta) => self.append(store, summary, &delta)?,
+                Event::Progress(phase) => self.progress.update(phase),
                 Event::Stop(status) => {
                     self.flush(store)?;
                     let (role, text) = match &status {
@@ -304,14 +316,6 @@ impl Run {
         Ok(true)
     }
 
-    fn flush(&mut self, store: &mut Store) -> Result<()> {
-        if !self.partial.is_empty() {
-            store.message(&self.conversation.id, "assistant", &self.partial)?;
-            self.partial.clear();
-        }
-        Ok(())
-    }
-
     fn observe(
         &mut self,
         e: &mut Editor,
@@ -320,11 +324,19 @@ impl Run {
         task: &str,
     ) -> Result<Observation> {
         self.reviewing = None;
+        self.progress.update(Phase::Preparing);
+        let activity = step.activity();
         let is_read = matches!(
             &step,
             Step::Execute(Tool::Browse { .. } | Tool::Inspect { .. }) | Step::Reviewed(..)
         );
-        let result = match self.perform(e, store, step, task) {
+        let feedback = self.perform(e, store, step, task);
+        if feedback.is_ok()
+            && let Some((role, body)) = activity
+        {
+            store.message(&self.conversation.id, role, &body)?;
+        }
+        let result = match feedback {
             Ok(Feedback::Critique(capture)) => {
                 self.reviewing = Some(self.base);
                 return Ok(capture);
@@ -339,6 +351,7 @@ impl Run {
                     self.last_error.as_ref() != Some(&why),
                     "重复操作失败：{why}"
                 );
+                store.message(&self.conversation.id, "retry", &why)?;
                 self.last_error = Some(why.clone());
                 json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."})
             }
@@ -415,7 +428,11 @@ impl Run {
                 let next = offset + nodes.len();
                 Ok(json!({"items":nodes,"next_offset":(next<e.doc.nodes().len()).then_some(next)}))
             }
-            Step::Execute(Tool::Inspect { ids }) => inspect::inspect(&e.doc, &ids),
+            Step::Execute(Tool::Inspect { ids }) => {
+                let (data, names) = inspect::inspect(&e.doc, &ids)?;
+                store.message(&self.conversation.id, "inspect", &names)?;
+                Ok(data)
+            }
             Step::Execute(Tool::Edit { label, changes }) => {
                 ensure!(
                     !label.trim().is_empty() && label.len() <= 512,

@@ -15,7 +15,7 @@ mod assets;
 mod package;
 pub use assets::Reference;
 mod share;
-pub use agent::{Activity, Request};
+pub use agent::{Activity, Phase, Progress, Request};
 pub use model_gateway::Provider;
 pub use share::Access;
 mod editing;
@@ -91,6 +91,7 @@ impl Snapshot {
 }
 
 pub struct Snapshot {
+    pub thumbnails: HashMap<String, Arc<[u8]>>,
     pub attachments: Vec<storage::Attachment>,
     pub grants: Vec<Access>,
     pub activity: Activity,
@@ -114,6 +115,7 @@ struct Editor {
 }
 
 pub struct Host {
+    thumbnails: std::cell::RefCell<HashMap<String, Arc<[u8]>>>,
     shares: Vec<share::Service>,
     jobs: agent::Jobs,
     store: Store,
@@ -131,6 +133,7 @@ impl Host {
         let current = store.list()?.remove(0);
         let editor = Editor::load(&store, &current.design)?;
         Ok(Self {
+            thumbnails: Default::default(),
             shares: Vec::new(),
             jobs: agent::Jobs::new()?,
             store,
@@ -176,11 +179,13 @@ impl Host {
             .find(|c| c.id == self.current.id)
             .context("会话不存在")?
             .clone();
+        let messages = self.store.messages(&current.id)?;
         Ok(Snapshot {
+            thumbnails: self.thumbnails(&messages),
             attachments: self.store.attachments(&current.id)?,
             grants: self.grants(),
             activity: self.jobs.activity(&self.current.id),
-            messages: self.store.messages(&current.id)?,
+            messages,
             current,
             conversations,
             scene: self

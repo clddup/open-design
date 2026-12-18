@@ -7,6 +7,7 @@ use std::time::Duration;
 mod catalog;
 mod stream;
 pub use catalog::Provider;
+pub use stream::Update;
 
 #[derive(Clone)]
 pub struct Gateway {
@@ -43,8 +44,12 @@ impl Gateway {
         self.base.origin().ascii_serialization()
     }
 
-    pub async fn generate(&self, prompt: Prompt<'_>, on_text: impl FnMut(&str)) -> Result<Answer> {
-        self.request(prompt, true, on_text).await
+    pub async fn generate(
+        &self,
+        prompt: Prompt<'_>,
+        update: impl FnMut(Update<'_>),
+    ) -> Result<Answer> {
+        self.request(prompt, true, update).await
     }
 
     /// Separate turn with no design tools, author transcript or streaming UI messages.
@@ -63,7 +68,7 @@ impl Gateway {
         &self,
         prompt: Prompt<'_>,
         tools: bool,
-        on_text: impl FnMut(&str),
+        mut update: impl FnMut(Update<'_>),
     ) -> Result<Answer> {
         ensure!(
             self.models.iter().any(|m| m == prompt.model),
@@ -99,8 +104,15 @@ impl Gateway {
         if tools {
             self.add_tools(&mut body);
         }
-        let response = request.json(&body).send().await?.error_for_status()?;
-        stream::read(response, self.provider, on_text).await
+        let response = request
+            .json(&body)
+            .send()
+            .await
+            .map_err(request_error)?
+            .error_for_status()
+            .map_err(request_error)?;
+        update(Update::Connected);
+        stream::read(response, self.provider, update).await
     }
 
     fn add_tools(&self, body: &mut Value) {
@@ -121,5 +133,15 @@ impl Gateway {
                     json!([{"name":"design","description":description,"input_schema":schema}]);
             }
         }
+    }
+}
+
+fn request_error(error: reqwest::Error) -> anyhow::Error {
+    if let Some(status) = error.status() {
+        anyhow::anyhow!("模型服务返回 HTTP {}", status.as_u16())
+    } else if error.is_timeout() {
+        anyhow::anyhow!("等待模型服务超时")
+    } else {
+        anyhow::anyhow!("模型连接失败：{}", error.without_url())
     }
 }

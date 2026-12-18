@@ -28,11 +28,17 @@ impl ReadHistory {
     }
 }
 
-pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<Value> {
+pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<(Value, String)> {
     ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
     let mut entries = Vec::new();
+    let mut names = Vec::new();
     for id in ids {
         let visible = doc.resolved(id).context("unknown inspect id")?;
+        names.push(if visible.name.is_empty() {
+            id.as_str()
+        } else {
+            visible.name.as_str()
+        });
         entries.push(json!({
             "source":doc.nodes().get(id),
             "rendered":visible,
@@ -44,7 +50,10 @@ pub(super) fn inspect(doc: &Document, ids: &[String]) -> Result<Value> {
         .take(128)
         .map(|n| [n.id.as_str(), &n.name])
         .collect();
-    Ok(json!({"items":entries,"children":children}))
+    Ok((
+        json!({"items":entries,"children":children}),
+        names.join("、"),
+    ))
 }
 
 pub(super) fn geometry(doc: &Document, selected: &[String]) -> Vec<Value> {

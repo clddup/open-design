@@ -283,6 +283,7 @@ fn isolated_visual_review_can_inform_a_real_refinement() {
     drop(host);
     let state = Host::open(&path).unwrap().snapshot().unwrap();
     assert_eq!(state.revision, 2);
+    activity::check_preview(&state);
     let review = state.messages.iter().find(|m| m.role == "review").unwrap();
     assert_eq!(review.revision, Some(1));
     assert!(review.body.contains("对比过强"));
@@ -487,12 +488,13 @@ fn review_cannot_execute_an_unexpected_tool_call() {
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
-
 #[path = "roundtrip/budget.rs"]
 mod budget;
 
 #[path = "roundtrip/observations.rs"]
 mod observations;
 
+#[path = "roundtrip/activity.rs"]
+mod activity;
 #[path = "roundtrip/responses.rs"]
 mod responses;

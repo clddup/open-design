@@ -98,3 +98,37 @@ pub(super) fn references(
     }
     Ok(refs)
 }
+
+impl Host {
+    pub(super) fn thumbnails(&self, messages: &[Message]) -> HashMap<String, Arc<[u8]>> {
+        let mut cache = self.thumbnails.borrow_mut();
+        let mut visible = HashMap::new();
+        let images = messages
+            .iter()
+            .rev()
+            .flat_map(|m| &m.references)
+            .filter(|a| a.image);
+        for a in images {
+            if visible.len() >= 32 {
+                break;
+            }
+            let digest = &a.digest;
+            let bytes = cache.entry(digest.clone()).or_insert_with(|| {
+                match self
+                    .store
+                    .asset(digest)
+                    .and_then(|data| graphics::normalize(&data, 192))
+                {
+                    Ok(png) => png.into(),
+                    Err(error) => {
+                        eprintln!("附件预览不可用：{error}");
+                        Arc::default()
+                    }
+                }
+            });
+            visible.insert(digest.clone(), Arc::clone(bytes));
+        }
+        cache.retain(|key, _| visible.contains_key(key));
+        visible
+    }
+}

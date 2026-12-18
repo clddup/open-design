@@ -1,7 +1,7 @@
-use super::{Event, Step};
+use super::{Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{Tool, WIRE_LIMIT, Worker};
-use model_gateway::{Gateway, Prompt};
+use model_gateway::{Gateway, Prompt, Update};
 use std::{path::PathBuf, process::Stdio, sync::mpsc::Sender};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -39,7 +39,7 @@ impl Process {
     pub async fn run(self) {
         let status = match timeout(Duration::from_secs(900), self.drive()).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(format!("执行失败：{error:#}")),
+            Ok(Err(error)) => Err(format!("{error:#}")),
             Err(_) => Err("执行超时，保留已提交内容".into()),
         };
         if let Err(e) = self.send(Event::Stop(status)) {
@@ -114,17 +114,41 @@ impl Process {
             context: &obs.context,
             images: &obs.images,
         };
-        let answer = self
-            .gateway
-            .generate(request, |delta| {
-                if let Err(e) = self.send(Event::Text(delta.into())) {
-                    eprintln!("{e}");
-                }
-            })
-            .await?;
+        self.send(Event::Progress(Phase::Waiting))?;
+        let answer = self.gateway.generate(request, self.updates()).await?;
+        if answer.arguments.is_some() {
+            self.send(Event::Progress(Phase::Validating))?;
+        }
         let mut data = serde_json::to_vec(&answer)?;
         ensure!(data.len() < WIRE_LIMIT, "response too large");
         data.push(b'\n');
         Ok(data)
+    }
+
+    fn updates(&self) -> impl FnMut(Update<'_>) {
+        let mut last = None;
+        move |update| {
+            let event = match update {
+                Update::Text(text) => Event::Text(false, text.into()),
+                Update::Summary(text) => Event::Text(true, text.into()),
+                Update::Connected => Event::Progress(Phase::Connected),
+                Update::Thinking => Event::Progress(Phase::Thinking),
+                Update::Arguments(size) => Event::Progress(Phase::ReceivingTool(size)),
+            };
+            // Long argument streams can contain thousands of fragments. Never throttle text.
+            if let Event::Progress(phase) = &event {
+                let kind = std::mem::discriminant(phase);
+                let now = std::time::Instant::now();
+                if last.is_some_and(|(prev, at)| {
+                    prev == kind && now.duration_since(at) < Duration::from_millis(120)
+                }) {
+                    return;
+                }
+                last = Some((kind, now));
+            }
+            if let Err(error) = self.send(event) {
+                eprintln!("{error}");
+            }
+        }
     }
 }

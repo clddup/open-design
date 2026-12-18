@@ -1,0 +1,115 @@
+use super::*;
+use application::Phase;
+use std::sync::mpsc;
+
+fn send_fragments(listener: &TcpListener, next: mpsc::Receiver<()>) {
+    let (mut s, _) = author_request(listener);
+    write!(
+        s,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let op = edit("#123456");
+    let function = &op["choices"][0]["delta"]["tool_calls"][0]["function"];
+    let (a, b) = function["arguments"].as_str().unwrap().split_at(10);
+    let chunks = [
+        json!({"delta":{"reasoning_content":"private thought"}}),
+        json!({"delta":{"content":"先调整配色。"}}),
+        json!({"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":a}}]}}),
+        json!({"delta":{"tool_calls":[{"index":0,"function":{"arguments":b}}]},"finish_reason":"tool_calls"}),
+    ];
+    for chunk in chunks {
+        write!(s, "data: {}\r\n\r\n", json!({"choices":[chunk]})).unwrap();
+        // Hold the socket open even after the terminal choice, without a [DONE] sentinel.
+        next.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+}
+
+#[test]
+fn live_activity_precedes_commit_and_reopens_in_order() {
+    let (mut host, listener, path) = create();
+    let (tx, rx) = mpsc::channel();
+    let provider = thread::spawn(move || {
+        send_fragments(&listener, rx);
+        let (stream, _) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool(json!({"action":"inspect","ids":["card"]}))],
+        );
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["conversation"].as_array().unwrap().len(), 2);
+        serve(stream, vec![answer("完成")]);
+    });
+    for phase in [Phase::Thinking, Phase::Replying, Phase::ReceivingTool(10)] {
+        until(&mut host, |h| {
+            h.snapshot().unwrap().activity.progress.map(|p| p.phase) == Some(phase)
+        });
+        let s = host.snapshot().unwrap();
+        assert_eq!(s.revision, 0);
+        assert_eq!(
+            s.activity.partial,
+            if phase == Phase::Thinking {
+                ""
+            } else {
+                "先调整配色。"
+            }
+        );
+        tx.send(()).unwrap();
+    }
+    until(&mut host, |h| h.snapshot().unwrap().revision == 1);
+    tx.send(()).unwrap();
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    check_history(&path);
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn check_history(path: &std::path::Path) {
+    let messages = Host::open(path).unwrap().snapshot().unwrap().messages;
+    assert_eq!(
+        messages.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+        [
+            "user",
+            "assistant",
+            "edit",
+            "inspect",
+            "assistant",
+            "status"
+        ]
+    );
+    assert_eq!(messages[1].body, "先调整配色。");
+    assert_eq!(messages[3].body, "Morrow");
+    assert_eq!(messages[4].body, "完成");
+    assert!(!format!("{messages:?}").contains("private thought"));
+}
+
+#[test]
+fn broken_stream_keeps_the_reply_but_never_runs_a_partial_edit() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        let mut event = edit("#abcdef");
+        event["choices"][0]["delta"]["content"] = json!("先试试浅蓝色。");
+        event["choices"][0]["finish_reason"] = Value::Null;
+        serve(stream, vec![event]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    let s = Host::open(&path).unwrap().snapshot().unwrap();
+    assert_eq!(s.revision, 0);
+    assert_eq!(s.messages[1].body, "先试试浅蓝色。");
+    assert_eq!(s.messages[2].role, "failed");
+    assert!(s.activity.progress.is_none());
+    fs::remove_dir_all(path).unwrap();
+}
+
+pub(super) fn check_preview(s: &application::Snapshot) {
+    let capture = s.messages.iter().find(|m| m.role == "capture").unwrap();
+    assert_eq!(capture.references.len(), 1);
+    let image = &capture.references[0];
+    assert_eq!(image.name, "Morrow");
+    assert!(s.thumbnails[&image.digest].starts_with(b"\x89PNG"));
+    assert!(s.attachments.is_empty());
+}

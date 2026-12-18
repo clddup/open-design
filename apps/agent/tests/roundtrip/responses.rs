@@ -27,6 +27,9 @@ fn responses_stream_includes_real_image_and_commits_only_the_final_call() {
     provider.join().unwrap();
     let result = host.snapshot().unwrap();
     assert_eq!(result.revision, 1);
+    assert_eq!(result.messages[2].role, "summary");
+    assert_eq!(result.messages[2].body, "检查颜色");
+    assert_eq!(result.messages[3].role, "assistant");
     assert_eq!(
         result
             .messages
@@ -54,6 +57,7 @@ fn finish_with_text(listener: &TcpListener) {
     serve(
         stream,
         vec![
+            json!({"type":"response.reasoning_summary_text.delta","delta":"检查颜色"}),
             json!({"type":"response.output_text.delta","delta":"完成"}),
             json!({"type":"response.completed","response":{"status":"completed","output":[
                 {"type":"message","content":[{"type":"output_text","text":"完成。"}]}]}}),

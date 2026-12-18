@@ -3,6 +3,15 @@ use anyhow::{Context, Result, ensure};
 use design_api::WIRE_LIMIT;
 use serde_json::Value;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Update<'a> {
+    Connected,
+    Thinking,
+    Summary(&'a str),
+    Text(&'a str),
+    Arguments(usize),
+}
+
 #[derive(Default)]
 struct Stream {
     text: String,
@@ -10,9 +19,64 @@ struct Stream {
     args: String,
     complete: bool,
     block: Option<u64>,
+    response_args: usize,
 }
 
 impl Stream {
+    fn consume(
+        &mut self,
+        provider: Provider,
+        event: &Value,
+        update: impl FnMut(Update<'_>),
+    ) -> Result<()> {
+        ensure!(event.get("error").is_none(), "模型服务返回流错误");
+        let previous = (self.text.len(), self.args.len());
+        let result = match provider {
+            Provider::Anthropic if event["type"] == "message_stop" => {
+                anyhow::bail!("模型未完成响应")
+            }
+            Provider::Anthropic => self.anthropic(event),
+            Provider::OpenAi => self.openai(event),
+            Provider::Responses => self.responses(event),
+        };
+        ensure!(
+            self.text.len() + self.args.len() < WIRE_LIMIT / 2,
+            "model output too large"
+        );
+        self.report(event, previous, update);
+        result
+    }
+
+    fn report(
+        &mut self,
+        event: &Value,
+        previous: (usize, usize),
+        mut update: impl FnMut(Update<'_>),
+    ) {
+        let delta = &event["choices"][0]["delta"];
+        if delta["reasoning_content"].is_string()
+            || delta["reasoning"].is_string()
+            || event["delta"]["type"] == "thinking_delta"
+            || event["item"]["type"] == "reasoning"
+        {
+            update(Update::Thinking);
+        }
+        if event["type"] == "response.reasoning_summary_text.delta"
+            && let Some(summary) = event["delta"].as_str()
+        {
+            update(Update::Summary(summary));
+        }
+        if self.text.len() > previous.0 {
+            update(Update::Text(&self.text[previous.0..]));
+        }
+        if event["type"] == "response.function_call_arguments.delta" {
+            self.response_args += event["delta"].as_str().map_or(0, str::len);
+            update(Update::Arguments(self.response_args));
+        } else if self.args.len() > previous.1 {
+            update(Update::Arguments(self.args.len()));
+        }
+    }
+
     fn openai(&mut self, event: &Value) -> Result<()> {
         let Some(choice) = event["choices"].get(0) else {
             return Ok(());
@@ -167,12 +231,18 @@ impl Stream {
 pub(super) async fn read(
     mut response: reqwest::Response,
     provider: Provider,
-    mut update: impl FnMut(&str),
+    mut update: impl FnMut(Update<'_>),
 ) -> Result<Answer> {
     let mut stream = Stream::default();
     let mut buffer = Vec::<u8>::new();
     let mut total = 0;
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response.chunk().await.map_err(super::request_error)? {
+        if total == 0 {
+            ensure!(
+                chunk.trim_ascii_start().first() != Some(&b'{'),
+                "模型服务未返回流式响应，请检查协议或网关设置"
+            );
+        }
         total += chunk.len();
         ensure!(total <= WIRE_LIMIT * 4, "response too large");
         buffer.extend_from_slice(&chunk);
@@ -187,22 +257,8 @@ pub(super) async fn read(
                 return stream.finish();
             }
             let event: Value = serde_json::from_str(raw)?;
-            ensure!(event.get("error").is_none(), "模型服务返回流错误");
-            let previous = stream.text.len();
-            match provider {
-                Provider::Anthropic if event["type"] == "message_stop" => return stream.finish(),
-                Provider::Anthropic => stream.anthropic(&event)?,
-                Provider::OpenAi => stream.openai(&event)?,
-                Provider::Responses => stream.responses(&event)?,
-            }
-            ensure!(
-                stream.text.len() + stream.args.len() < WIRE_LIMIT / 2,
-                "model output too large"
-            );
-            if stream.text.len() > previous {
-                update(&stream.text[previous..]);
-            }
-            if matches!(provider, Provider::Responses) && stream.complete {
+            stream.consume(provider, &event, &mut update)?;
+            if stream.complete {
                 return stream.finish();
             }
         }
