@@ -67,6 +67,16 @@ impl Run {
                     "expected":{"minimum":e.min,"maximum":e.max},"actual":e.value,"recovery":recovery
                 }),
             )
+        } else if let Some(e) = error.downcast_ref::<design_core::GradientError>() {
+            let path = format!("operation.changes.put[{}].appearance.{}", e.index, e.field);
+            (
+                format!("invalid_gradient:{path}"),
+                json!({
+                    "failed":why, "message":why, "code":"invalid_gradient","path":path,
+                    "expected":e.expected,"actual":e.actual,
+                    "recovery":format!("Nothing committed. Correct {path}: {}. Resubmit the batch.", e.expected)
+                }),
+            )
         } else {
             (
                 why.clone(),

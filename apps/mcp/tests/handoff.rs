@@ -449,3 +449,45 @@ fn clients_only_observe_drag_on_release() {
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn radial_gradient_survives_package_restart_and_stdio() {
+    use application::Format;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let dir = std::env::temp_dir().join(format!("od-gradient-{}", Uuid::new_v4()));
+    let mut host = Host::open(&dir).unwrap();
+    let file = dir.join("glow.opendesign");
+    let gradient = json!({"kind":"radial","center":[0.5,0.25],"radii":[0.5,0.5],
+        "stops":[{"offset":0.5,"color":"#aabbcc80"},{"offset":1.0,"color":"#aabbcc00"}]});
+    let design = json!({"format":"opendesign","version":1,"assets":{},"nodes":{
+        "glow":{"id":"glow","name":"Glow","x":0,"y":0,"width":240,"height":96,"z":0,
+        "fill":"#aabbcc","content":{"kind":"artboard"},"appearance":{"gradient":gradient}}
+    }});
+    std::fs::write(&file, design.to_string()).unwrap();
+    host.handle(Command::Import(file)).unwrap();
+    let copy = dir.join("copy.opendesign");
+    host.handle(Command::Export(copy.clone(), Format::Design))
+        .unwrap();
+    let original = host.snapshot().unwrap().scene.png(240).unwrap();
+    host.handle(Command::Import(copy)).unwrap();
+    drop(host);
+
+    let mut host = Host::open(&dir).unwrap();
+    host.handle(Command::Mcp(true)).unwrap();
+    let view = host.snapshot().unwrap();
+    assert_eq!(view.scene.png(240).unwrap(), original);
+    let mut client = Client::new(&view.grants[0].configuration().unwrap());
+    let args = json!({"design_id":view.current.design,"revision":view.revision});
+    for method in ["get_styles", "get_nodes"] {
+        let response = client.call(method, args.clone());
+        let item = &response["structuredContent"]["data"]["items"][0];
+        assert_eq!(item["appearance"]["gradient"], gradient);
+        assert_eq!(item["fill"], "#aabbcc");
+    }
+    let preview = client.call("get_preview", args);
+    assert_eq!(preview["content"][0]["type"], "image");
+    assert_eq!(preview["content"][0]["data"], STANDARD.encode(&original));
+    host.handle(Command::Mcp(false)).unwrap();
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}

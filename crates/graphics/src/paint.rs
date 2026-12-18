@@ -58,7 +58,11 @@ pub fn fill(n: &Node) -> Result<Paint> {
     let mut paint = Paint::default();
     let start = color(&n.fill)?;
     paint.set_color(start).set_anti_alias(true);
-    if let Some(end) = &n.appearance.gradient_to {
+    if let Some(spec) = &n.appearance.gradient {
+        paint
+            .set_color(Color::WHITE)
+            .set_shader(shader(n, spec, start)?);
+    } else if let Some(end) = &n.appearance.gradient_to {
         let colors = [Color4f::from(start), Color4f::from(color(end)?)];
         let gradient = Gradient::new(
             Colors::new(&colors, None, TileMode::Clamp, None),
@@ -70,6 +74,33 @@ pub fn fill(n: &Node) -> Result<Paint> {
         );
     }
     Ok(paint)
+}
+
+fn shader(n: &Node, spec: &design_core::Gradient, start: Color) -> Result<skia_safe::Shader> {
+    use design_core::Gradient::{Linear, Radial};
+    let mut colors = Vec::with_capacity(1 + spec.stops().len());
+    let mut positions = Vec::with_capacity(1 + spec.stops().len());
+    colors.push(Color4f::from(start));
+    positions.push(0.);
+    for stop in spec.stops() {
+        colors.push(Color4f::from(color(&stop.color)?));
+        positions.push(stop.offset);
+    }
+    let gradient = Gradient::new(
+        Colors::new(&colors, Some(&positions), TileMode::Clamp, None),
+        Interpolation::default(),
+    );
+    let local = |[x, y]: [f32; 2]| (x * n.width, y * n.height);
+    match spec {
+        Linear { from, to, .. } => {
+            gradient::shaders::linear_gradient((local(*from), local(*to)), &gradient, None)
+        }
+        Radial { center, radii, .. } => {
+            let transform = skia_safe::Matrix::scale_translate(local(*radii), local(*center));
+            gradient::shaders::radial_gradient(((0., 0.), 1.), &gradient, &transform)
+        }
+    }
+    .context("cannot create gradient")
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Image> {

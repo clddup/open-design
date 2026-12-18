@@ -434,4 +434,5 @@ fn patches_cover_old_and_new_bounds_and_dependent_styles() -> Result<()> {
     Ok(())
 }
 
+mod gradients;
 mod type_bounds;

@@ -11,5 +11,6 @@ design-api.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 application.workspace = true
 uuid.workspace = true

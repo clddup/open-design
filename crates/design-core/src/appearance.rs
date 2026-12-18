@@ -18,6 +18,9 @@ pub struct Appearance {
     pub mask: Option<String>,
     /// End color for a diagonal linear gradient starting with fill.
     pub gradient_to: Option<String>,
+    /// Directional or elliptical gradient. Starts with fill at offset 0. Omit gradient_to when used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Box<Gradient>>,
     pub stroke: Option<Stroke>,
     pub shadow: Option<Shadow>,
     /// Gaussian sigma for this layer and its children, not a backdrop blur. Omit for sharp edges.
@@ -116,6 +119,9 @@ impl Appearance {
             check_range(index, "appearance.shadow.y", s.y, -MAX_OFFSET, MAX_OFFSET)?;
             check_range(index, "appearance.shadow.sigma", s.sigma, 0., MAX_BLUR)?;
             ensure!(valid_color(&s.color), "invalid shadow color");
+        }
+        if let Some(gradient) = &self.gradient {
+            gradient.validate(index, self.gradient_to.is_some())?;
         }
         ensure!(
             self.gradient_to.as_deref().is_none_or(valid_color),

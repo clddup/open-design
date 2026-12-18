@@ -1,6 +1,8 @@
 //! The document owns geometry and paint order. No UI or renderer handles live here.
 mod appearance;
 mod components;
+mod gradient;
+pub use gradient::*;
 mod layout;
 mod projection;
 mod ranges;

@@ -174,3 +174,74 @@ fn check_design_limits(params: &Value) {
         assert_eq!(param["maximum"].as_f64(), Some(limit), "{param}");
     }
 }
+
+fn gradient_edit(last_offset: f32) -> Value {
+    tool(
+        json!({"action":"edit","label":"柔光","changes":{"remove":[],"put":[{
+            "id":"glow","name":"Glow","x":0,"y":0,"width":256,"height":128,"z":0,
+            "fill":"#7866ff66","content":{"kind":"artboard"},
+            "appearance":{"gradient":{"kind":"radial","center":[0.5,0.5],"radii":[0.5,0.5],
+                "stops":[{"offset":0.5,"color":"#7866ff22"},{"offset":last_offset,"color":"#7866ff00"}]}}
+        }]}}),
+    )
+}
+
+#[test]
+fn gradient_stop_feedback_and_schema_reach_the_model() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let body = receive(&stream);
+        let schema = &body["tools"][0]["function"]["parameters"];
+        let variants = schema["properties"]["operation"]["oneOf"]
+            .as_array()
+            .unwrap();
+        let node = variants
+            .iter()
+            .find_map(|v| v.pointer("/properties/changes/properties/put/items/properties"))
+            .unwrap();
+        check_gradient_schema(&node["appearance"]["properties"]["gradient"]);
+        serve(stream, vec![gradient_edit(0.25)]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 0);
+        let issue = &ctx["last_tool_result"];
+        assert_eq!(issue["code"], "invalid_gradient");
+        assert_eq!(
+            issue["path"],
+            "operation.changes.put[0].appearance.gradient.stops[1].offset"
+        );
+        assert_eq!(issue["actual"], 0.25);
+        assert!(issue["recovery"].as_str().unwrap().contains("0.5"));
+        serve(stream, vec![gradient_edit(1.)]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 1);
+        assert_eq!(ctx["nodes"][0]["appearance"]["gradient"]["kind"], "radial");
+        serve(stream, vec![answer("完成")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().revision, 1);
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+fn check_gradient_schema(schema: &Value) {
+    let variants = schema["anyOf"][0]["oneOf"].as_array().unwrap();
+    let field = |name: &str| {
+        variants
+            .iter()
+            .find_map(|v| v["properties"].get(name))
+            .unwrap()
+    };
+    assert_eq!(field("from")["minItems"], 2);
+    assert_eq!(
+        field("radii")["items"]["minimum"].as_f64().unwrap() as f32,
+        0.001
+    );
+    let stops = field("stops");
+    assert_eq!(stops["maxItems"], 15);
+    assert_eq!(
+        stops["items"]["properties"]["offset"]["exclusiveMinimum"],
+        0
+    );
+}
