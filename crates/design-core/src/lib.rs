@@ -93,7 +93,8 @@ pub struct Node {
     /// Stable within the document. Reuse it to replace an object.
     pub id: String,
     pub name: String,
-    /// Omit only on top-level artboards. Position is relative to the parent.
+    /// ID of a container in the document or this batch. Use a frame for a card with
+    /// children, not a rectangle. Omit only on artboards. Positions are parent-local.
     #[serde(default)]
     pub parent: Option<String>,
     #[schemars(range(min = -MAX_COORD, max = MAX_COORD))]
@@ -345,14 +346,44 @@ fn is_container(n: &Node) -> bool {
     )
 }
 
+#[derive(Debug)]
+pub struct ParentError {
+    pub child: String,
+    pub parent: String,
+    pub missing: bool,
+}
+
+impl std::fmt::Display for ParentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let reason = if self.missing {
+            "不存在"
+        } else {
+            "不是容器"
+        };
+        write!(
+            f,
+            "{} 的父层 {}{}，请使用有效容器作为父层",
+            self.child, self.parent, reason
+        )
+    }
+}
+
+impl std::error::Error for ParentError {}
+
 fn check_ancestry<'a>(node: &Node, lookup: &impl Fn(&String) -> Option<&'a Node>) -> Result<()> {
-    let mut parent = node.parent.as_ref();
+    let mut child = node;
     for _ in 0..32 {
-        let Some(id) = parent else { return Ok(()) };
-        let ancestor = lookup(id)
+        let Some(id) = child.parent.as_ref() else {
+            return Ok(());
+        };
+        let parent = lookup(id);
+        child = parent
             .filter(|n| is_container(n))
-            .ok_or_else(|| anyhow::anyhow!("{}: missing or invalid parent {id}", node.id))?;
-        parent = ancestor.parent.as_ref();
+            .ok_or_else(|| ParentError {
+                child: child.id.clone(),
+                parent: id.chars().take(128).collect(),
+                missing: parent.is_none(),
+            })?;
     }
     anyhow::bail!("{}: cyclic or too deep", node.id)
 }

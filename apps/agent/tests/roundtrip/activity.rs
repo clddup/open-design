@@ -2,6 +2,43 @@ use super::*;
 use application::Phase;
 use std::sync::mpsc;
 
+#[test]
+fn parent_failures_identify_the_broken_link_before_retrying() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit("#123456")]);
+        let (mut stream, _) = author_request(&listener);
+        let batch = |parent: &str, kind: &str| {
+            let card = json!({"id":"panel","name":"Panel","parent":"card","x":0,"y":0,
+                "width":200,"height":200,"z":1,"fill":"#222222","content":{"kind":kind}});
+            let child = json!({"id":"label","name":"Label","parent":parent,"x":0,"y":0,
+                "width":120,"height":24,"z":1,"fill":"#FFFFFF",
+                "content":{"kind":"text","text":"Submit","size":14}});
+            tool("edit", json!({"changes":{"put":[card,child]}}))
+        };
+        for (parent, code) in [("absent", "missing_parent"), ("panel", "not_container")] {
+            serve(stream, vec![batch(parent, "rectangle")]);
+            let (next, ctx) = author_request(&listener);
+            assert_eq!(ctx["revision"], 1);
+            let issue = &ctx["last_tool_result"];
+            assert_eq!(issue["code"], code);
+            assert_eq!(issue["path"], r#"nodes["label"].parent"#);
+            assert_eq!(issue["actual"], parent);
+            assert!(issue["recovery"].as_str().unwrap().contains("frame"));
+            stream = next;
+        }
+        serve(stream, vec![batch("panel", "frame")]);
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["revision"], 2);
+        serve(stream, vec![answer("完成")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
 fn send_fragments(listener: &TcpListener, next: mpsc::Receiver<()>) {
     let (mut s, _) = author_request(listener);
     write!(

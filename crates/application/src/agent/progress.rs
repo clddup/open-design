@@ -147,6 +147,8 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: &str) -> (String, Val
             json!(e.actual),
             &format!("Correct {why}. {}", e.recovery()),
         )
+    } else if let Some(e) = error.downcast_ref::<design_core::ParentError>() {
+        parent_issue(e, why)
     } else if let Some(e) = error.downcast_ref::<design_core::BatchSizeError>() {
         issue(
             why,
@@ -182,6 +184,28 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: &str) -> (String, Val
             json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."}),
         )
     }
+}
+
+fn parent_issue(e: &design_core::ParentError, why: &str) -> (String, Value) {
+    let (code, recovery) = if e.missing {
+        (
+            "missing_parent",
+            "Use an existing container ID or include the missing frame in this batch.",
+        )
+    } else {
+        (
+            "not_container",
+            "Use a frame instead of a leaf shape for the parent, or put both layers under the same container with corrected local coordinates.",
+        )
+    };
+    issue(
+        why,
+        code,
+        &format!("nodes[{}].parent", json!(e.child)),
+        json!("container ID"),
+        json!(e.parent),
+        recovery,
+    )
 }
 
 fn issue(
