@@ -248,3 +248,29 @@ fn changed_board_rerecords_without_reloading_unaffected_assets() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn overlapping_artboards_can_be_compared_without_color_bleed() -> Result<()> {
+    let blue = Node {
+        id: "blue".into(),
+        fill: "#0000ff".into(),
+        z: 1,
+        ..board()
+    };
+    let first = Node {
+        fill: "#ff0000".into(),
+        ..board()
+    };
+    let s = scene(vec![first, blue, child(Content::Rectangle)])?;
+    assert_eq!(s.board_count(), 2);
+    assert_eq!(s.board_index("object"), Some(0));
+    assert_eq!(s.hit((10., 10.)), Some("blue"));
+    let mut surface = surfaces::raster_n32_premul((896, 348)).context("test surface")?;
+    let canvas = surface.canvas();
+    s.present_boards(canvas, (896., 348.), 1, Some(0));
+    let pixels = canvas.peek_pixels().context("pixels")?;
+    assert_eq!(pixels.get_color((32, 32)), Color::RED);
+    assert_eq!(pixels.get_color((480, 32)), Color::BLUE);
+    assert_eq!(pixels.get_color((448, 32)), Color::from_rgb(29, 30, 33));
+    Ok(())
+}

@@ -157,3 +157,48 @@ impl Resources {
         })
     }
 }
+
+impl Scene {
+    pub fn board_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    pub fn board_name(&self, index: usize) -> Option<&str> {
+        self.name(&self.layers.get(index)?.id)
+    }
+
+    pub fn board_index(&self, id: &str) -> Option<usize> {
+        let mut root = self.object(id)?;
+        while let Some(parent) = root.parent.as_deref() {
+            root = parent;
+        }
+        self.layers.iter().position(|layer| layer.id == root.id)
+    }
+
+    /// Draw directly from isolated recordings, even when artboards overlap in world space.
+    pub fn present_boards(
+        &self,
+        c: &Canvas,
+        size: (f32, f32),
+        current: usize,
+        pinned: Option<usize>,
+    ) {
+        c.clear(Color::from_rgb(29, 30, 33));
+        let (width, height) = size;
+        let pane = if pinned.is_some() { width * 0.5 } else { width };
+        for (i, index) in pinned.into_iter().chain([current]).enumerate() {
+            let Some(layer) = self.layers.get(index) else {
+                continue;
+            };
+            let b = layer.bounds;
+            let scale = ((pane - 48.).max(1.) / b.width()).min((height - 48.).max(1.) / b.height());
+            let count = c.save();
+            c.translate(((i as f32 + 0.5) * pane, height * 0.5));
+            c.scale((scale, scale));
+            c.translate((-b.center_x(), -b.center_y()));
+            c.clip_rect(b, None, false);
+            c.draw_picture(&layer.picture, None, None);
+            c.restore_to_count(count);
+        }
+    }
+}

@@ -14,10 +14,23 @@ struct Frame {
 
 #[derive(Default)]
 pub(super) struct Stage {
-    display: Option<Display>,
+    pub(super) display: Option<Display>,
     frame: Option<Frame>,
     saved: Option<View>,
     fit: bool,
+}
+
+impl Stage {
+    pub(super) fn invalidate(&mut self) {
+        self.frame = None;
+    }
+
+    pub(super) fn init(&mut self, ui: &Ui<'_>) -> Result<()> {
+        if !cfg!(test) && self.display.is_none() {
+            self.display = Some(Display::new(ui)?);
+        }
+        Ok(())
+    }
 }
 
 impl Workbench {
@@ -74,9 +87,7 @@ impl Workbench {
         if s.frame.as_ref() == Some(&frame) {
             return Ok(());
         }
-        if !cfg!(test) && s.display.is_none() {
-            s.display = Some(Display::new(ui)?);
-        }
+        s.init(ui)?;
         let canvas = &self.canvas;
         if let Some(display) = &mut s.display {
             display.present(area, |c| {

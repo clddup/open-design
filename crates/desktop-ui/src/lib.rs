@@ -1,6 +1,7 @@
 mod bridge;
 mod composer;
 mod panels;
+mod presentation;
 mod references;
 mod settings;
 mod share;
@@ -37,6 +38,7 @@ fn workbench(host: Host) -> Result<Workbench> {
         bridge,
         state,
         stage: Stage::default(),
+        presentation: None,
         canvas: Canvas::default(),
         notice: String::new(),
         panels: Panels::new(),
@@ -51,6 +53,7 @@ struct Workbench {
     bridge: Bridge,
     state: Snapshot,
     stage: Stage,
+    presentation: Option<presentation::Presentation>,
     canvas: Canvas,
     notice: String,
     panels: Panels,
@@ -97,6 +100,10 @@ impl Panels {
 impl App for Workbench {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.drain();
+        if self.presentation.is_some() {
+            self.present_boards(ui);
+            return;
+        }
         self.files(ui);
         self.header(ui);
         ui.separator();

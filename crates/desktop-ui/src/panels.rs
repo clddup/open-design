@@ -26,6 +26,7 @@ impl Workbench {
                 ui.text("/").muted();
                 ui.text(&self.state.current.title).truncate();
                 ui.spacer();
+                self.presentation_button(ui);
                 if let Some(r) = self.state.preview {
                     ui.text(format!("预览 v{r}")).muted();
                     if ui.button("恢复此版").small().clicked() {
