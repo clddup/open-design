@@ -7,3 +7,9 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
+design-api.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+application.workspace = true
+uuid.workspace = true

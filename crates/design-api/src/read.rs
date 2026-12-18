@@ -1,0 +1,87 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Default, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct List {}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Design {
+    pub design_id: String,
+    /// Omit to read the latest revision. Use this version for the rest of the batch.
+    pub revision: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub design_id: String,
+    pub revision: u64,
+    /// Up to 64 node IDs. Omit to page through the authorized scope.
+    #[serde(default)]
+    pub ids: Vec<String>,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    pub design_id: String,
+    pub revision: u64,
+    pub since: u64,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Asset {
+    pub design_id: String,
+    pub revision: u64,
+    pub id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    pub design_id: String,
+    pub revision: u64,
+    pub artboard: Option<String>,
+}
+
+macro_rules! tools {
+    ($($variant:ident($ty:ty) => $name:literal, $help:literal);* $(;)?) => {
+        #[derive(Debug,Serialize,Deserialize)]
+        #[serde(tag="name",content="arguments",deny_unknown_fields)]
+        pub enum Read {
+            $(#[serde(rename=$name)] $variant($ty)),*
+        }
+        pub fn descriptions()->Value{
+            json!([$({
+                "name":$name,"description":$help,"inputSchema":schemars::schema_for!($ty),
+                "annotations":{"readOnlyHint":true,"openWorldHint":false}
+            }),*])
+        }
+    }
+}
+
+tools! {
+    List(List) => "list_designs","List the designs this local session may read.";
+    Design(Design) => "get_design","Read the authorized artboards and pin a revision.";
+    Nodes(Page) => "get_nodes","Read editable node structure. Positions are relative to the parent; ascending z paints first.";
+    Styles(Page) => "get_styles","Inspect paint and typography for authorized objects.";
+    Components(Page) => "get_components","Inspect reusable definitions and references in this version.";
+    Preview(Preview) => "get_preview","Render the design or one authorized artboard as PNG.";
+    Asset(Asset) => "get_asset","Retrieve a referenced asset by ID, never a file path.";
+    Changes(Changes) => "get_changes","List changed and removed IDs since an authorized revision.";
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Query {
+    pub capability: String,
+    pub read: Read,
+}

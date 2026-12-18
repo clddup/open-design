@@ -1,6 +1,7 @@
 mod bridge;
 mod composer;
 mod panels;
+mod share;
 mod stage;
 use anyhow::Result;
 use application::{Action, Command, Format, Selection, Snapshot};
@@ -41,6 +42,9 @@ struct Workbench {
 
 #[derive(Default)]
 struct Panels {
+    mcp: bool,
+    client: String,
+    board_only: bool,
     hide_left: bool,
     hide_right: bool,
     left: f32,

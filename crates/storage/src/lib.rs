@@ -236,3 +236,17 @@ impl Store {
         Ok(())
     }
 }
+
+impl Store {
+    /// The read service cannot write even if a query accidentally uses a mutating statement.
+    pub fn reader(root: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(
+            root.join("workspace.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        Ok(Self {
+            db,
+            root: root.to_owned(),
+        })
+    }
+}

@@ -52,7 +52,7 @@ struct Run {
 pub(super) struct Jobs {
     gateway: Result<Gateway>,
     executable: PathBuf,
-    runtime: Runtime,
+    pub(super) runtime: Runtime,
     active: HashMap<String, Run>,
     tx: Sender<Update>,
     rx: Receiver<Update>,

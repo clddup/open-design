@@ -34,6 +34,10 @@ impl Workbench {
                     ui.text(format!("v{}", self.state.revision))
                         .text_sm()
                         .muted();
+                    if ui.button("MCP").outline().small().clicked() {
+                        self.panels.mcp = !self.panels.mcp;
+                        self.panels.hide_right = false;
+                    }
                     self.exports(ui);
                 }
                 if ui.button("会话").outline().small().clicked() {
@@ -160,6 +164,10 @@ impl Workbench {
 
     pub(super) fn details(&mut self, ui: &mut Ui<'_>, width: f32) {
         ui.column().w(width).h_fill().p(14).gap(12).children(|ui| {
+            if self.panels.mcp {
+                self.sharing(ui);
+                return;
+            }
             self.session_header(ui);
             ui.scroll().fill().stick_to_end().gap(10).children(|ui| {
                 if self.state.messages.is_empty() {

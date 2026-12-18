@@ -11,14 +11,24 @@ use storage::{Conversation, Message, Store};
 use uuid::Uuid;
 
 mod agent;
+mod share;
 pub use agent::{Activity, Request};
+pub use share::Access;
 mod editing;
 pub use editing::{Action, Selection};
 
 pub enum Command {
+    Grant {
+        design: String,
+        client: String,
+        board: Option<String>,
+    },
+    Revoke(String),
     Send(Request),
     Stop(String),
-    New { reuse: bool },
+    New {
+        reuse: bool,
+    },
     Switch(String),
     Properties(Conversation),
     View(String, [f32; 3]),
@@ -38,6 +48,7 @@ pub enum Format {
 }
 
 pub struct Snapshot {
+    pub grants: Vec<Access>,
     pub activity: Activity,
     pub conversations: Vec<Conversation>,
     pub current: Conversation,
@@ -58,6 +69,7 @@ struct Editor {
 }
 
 pub struct Host {
+    shares: Vec<share::Service>,
     jobs: agent::Jobs,
     store: Store,
     current: Conversation,
@@ -74,6 +86,7 @@ impl Host {
         let current = store.list()?.remove(0);
         let editor = Editor::load(&store, &current.design)?;
         Ok(Self {
+            shares: Vec::new(),
             jobs: agent::Jobs::new()?,
             store,
             editors: HashMap::from([(current.design.clone(), editor)]),
@@ -117,6 +130,7 @@ impl Host {
             .context("会话不存在")?
             .clone();
         Ok(Snapshot {
+            grants: self.grants(),
             activity: self.jobs.activity(&self.current.id),
             messages: self.store.messages(&current.id)?,
             current,
@@ -134,6 +148,12 @@ impl Host {
 
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::Grant {
+                design,
+                client,
+                board,
+            } => self.grant(design, client, board),
+            Command::Revoke(id) => self.revoke(id),
             Command::Send(request) => self.start(request),
             Command::Stop(session) => self.stop(&session),
             Command::New { reuse } => {

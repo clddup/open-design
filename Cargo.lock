@@ -2101,7 +2101,11 @@ name = "od-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "application",
+ "design-api",
+ "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
