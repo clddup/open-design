@@ -51,6 +51,12 @@ pub enum Command {
     Switch(String),
     Properties(Conversation),
     View(String, [f32; 3]),
+    PreviewMove(
+        Selection,
+        (f32, f32),
+        std::sync::mpsc::Sender<Result<Arc<Scene>>>,
+    ),
+    CancelMove,
     Change(Selection, Action),
     Undo,
     Redo,
@@ -102,6 +108,7 @@ struct Editor {
     last_task: Option<String>,
     doc: Document,
     scene: Arc<Scene>,
+    movement: Option<Arc<Scene>>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
 }
@@ -154,6 +161,7 @@ impl Host {
                 .insert(c.design.clone(), Editor::load(&self.store, &c.design)?);
         }
         self.store.activate(id)?;
+        self.cancel_move();
         self.current = c;
         self.follow_design(revision);
         self.preview = None;
@@ -196,6 +204,7 @@ impl Host {
                 | Command::Restore(_)
                 | Command::Preview(_)
                 | Command::New { reuse: true }
+                | Command::PreviewMove(..)
                 | Command::Change(..)
                 | Command::Grant { .. }
         ) {
@@ -244,6 +253,11 @@ impl Host {
             Command::Switch(id) => self.switch(&id),
             Command::Properties(c) => self.store.update(&c),
             Command::View(id, view) => self.store.save_view(&id, view),
+            Command::PreviewMove(s, delta, reply) => self.send_move(s, delta, reply),
+            Command::CancelMove => {
+                self.cancel_move();
+                Ok(())
+            }
             Command::Change(s, a) => self.change(s, a),
             Command::Undo => self.history(true),
             Command::Redo => self.history(false),
@@ -271,15 +285,13 @@ impl Host {
     }
 
     fn change(&mut self, s: Selection, a: Action) -> Result<()> {
-        ensure!(s.design == self.current.design, "目标已切换");
-        let doc = &self.editor().doc;
-        ensure!(doc.revision() == s.base, "设计版本已经变化，请重新选择");
-        let (edit, label) = a.build(doc, &self.editor().scene, s.ids)?;
-        assets::authorize(doc, &self.store, &self.current.id, &edit)?;
-        self.edit(s.base, edit, label)
+        let base = s.base;
+        let (edit, label) = self.prepare_change(s, a)?;
+        self.edit(base, edit, label)
     }
 
     fn preview_revision(&mut self, revision: Option<u64>) -> Result<()> {
+        self.cancel_move();
         self.preview = if let Some(r) = revision {
             let doc = self.store.load(&self.current.design, r)?;
             Some((
@@ -428,6 +440,7 @@ impl Editor {
         Ok(Self {
             doc,
             scene,
+            movement: None,
             last_task: None,
             undo: vec![],
             redo: vec![],
@@ -443,12 +456,16 @@ impl Editor {
         (label, task): (&str, &str),
         selection: Option<&[String]>,
     ) -> Result<Edit> {
+        let cached = self.movement.take().filter(|_| self.doc.has_preview(edit));
         let (inverse, scene) = self.doc.commit_scoped(base, edit, selection, |doc| {
-            let scene = self.scene.updated(doc, |id| store.asset(id))?;
+            let scene = match cached {
+                Some(scene) => scene,
+                None => Arc::new(self.scene.updated(doc, |id| store.asset(id))?),
+            };
             store.append(session, doc, edit, label, task)?;
             Ok(scene)
         })?;
-        self.scene = Arc::new(scene);
+        self.scene = scene;
         Ok(inverse)
     }
 }

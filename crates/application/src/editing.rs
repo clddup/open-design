@@ -23,6 +23,57 @@ fn fresh() -> String {
     Uuid::new_v4().to_string()
 }
 
+impl Host {
+    pub(super) fn prepare_change(&self, s: Selection, a: Action) -> Result<(Edit, &'static str)> {
+        ensure!(self.preview.is_none(), "历史预览为只读");
+        ensure!(s.design == self.current.design, "目标已切换");
+        let editor = self.editor();
+        ensure!(
+            editor.doc.revision() == s.base,
+            "设计版本已经变化，请重新选择"
+        );
+        let (edit, label) = a.build(&editor.doc, &editor.scene, s.ids)?;
+        assets::authorize(&editor.doc, &self.store, &self.current.id, &edit)?;
+        Ok((edit, label))
+    }
+
+    pub(super) fn send_move(
+        &mut self,
+        s: Selection,
+        delta: (f32, f32),
+        reply: std::sync::mpsc::Sender<Result<Arc<Scene>>>,
+    ) -> Result<()> {
+        if reply.send(self.preview_move(s, delta)).is_err() {
+            self.cancel_move();
+        }
+        Ok(())
+    }
+
+    fn preview_move(&mut self, s: Selection, (x, y): (f32, f32)) -> Result<Arc<Scene>> {
+        let base = s.base;
+        let (edit, _) = self.prepare_change(s, Action::Move(x, y))?;
+        let editor = self
+            .editors
+            .get_mut(&self.current.design)
+            .context("作品不可用")?;
+        let scene = editor.doc.preview(base, edit, |doc| {
+            editor
+                .scene
+                .updated(doc, |id| self.store.asset(id))
+                .map(Arc::new)
+        })?;
+        editor.movement = Some(scene.clone());
+        Ok(scene)
+    }
+
+    pub(super) fn cancel_move(&mut self) {
+        if let Some(editor) = self.editors.get_mut(&self.current.design) {
+            editor.doc.discard_preview();
+            editor.movement = None;
+        }
+    }
+}
+
 impl Action {
     pub(super) fn build(
         self,
