@@ -401,7 +401,7 @@ impl Run {
             .take(100)
             .map(|n| json!([n.id, n.name, n.width, n.height]))
             .collect();
-        let nodes = inspect::context_nodes(&e.doc, &e.recent_ids);
+        let (nodes, region_objects) = inspect::context_nodes(e, self.region)?;
         let mut images = Vec::new();
         if !e.scene.empty() {
             images.push(STANDARD.encode(e.scene.png(1440)?));
@@ -414,7 +414,7 @@ impl Run {
         let (issues, coverage) = inspect::text_issues(&e.scene);
         let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":history,"revision":self.base,"artboards":summary,
             "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
-            "resolved_geometry":inspect::geometry(&e.doc,&self.selected),
+            "region_objects":region_objects,"resolved_geometry":inspect::geometry(&e.doc,&self.selected),
             "recent_reads":self.reads.results(),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});

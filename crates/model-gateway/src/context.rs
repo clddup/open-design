@@ -103,6 +103,7 @@ mod tests {
             {"role":"assistant","body":"过往".repeat(50000)},{"role":"user","body":"改标题"},
             {"role":"assistant","body":"收到"}],"revision":9,"only_edit_selection":true,
             "selected":["title"],"last_tool_result":{"ok":true},"nodes":["x".repeat(150000)],
+            "region_objects":{"items":[{"id":"title","parent":"card","world_xywh":[1,2,3,4]}],"truncated":false},
             "run_progress":{"turn":12,"recent_commits":[{"committed":9,"label":"更新标题"}]},
             "prior_edits":[{"revision":8,"label":"调整配色"}],"reference_material":[{"image_number":1}]});
         let prompt = Prompt {
@@ -122,6 +123,7 @@ mod tests {
             "revision",
             "only_edit_selection",
             "selected",
+            "region_objects",
             "last_tool_result",
             "run_progress",
             "prior_edits",

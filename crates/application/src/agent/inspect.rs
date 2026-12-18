@@ -44,28 +44,49 @@ impl Editor {
     }
 }
 
-// Keep the bounded sample in stable ID order, but don't make a large document's
-// last edit invisible just because its IDs sort after the first page.
-pub(super) fn context_nodes<'a>(doc: &'a Document, recent: &[String]) -> Vec<&'a Node> {
-    let nodes = doc.nodes();
-    if nodes.len() <= LIMIT || recent.is_empty() {
-        return nodes.values().take(LIMIT).collect();
+fn region_objects(e: &Editor, region: Option<[f32; 4]>) -> Result<(Vec<&Node>, Value)> {
+    let Some(area) = region else {
+        return Ok((Vec::new(), Value::Null));
+    };
+    let mut hits = e.scene.intersecting(area);
+    let mut layers = Vec::new();
+    let mut items = Vec::new();
+    for (id, bounds) in hits.by_ref().take(32) {
+        let node = e.doc.nodes().get(id).context("圈定区域与当前作品不一致")?;
+        layers.push(node);
+        items.push(json!({"id":id,"parent":node.parent,"world_xywh":bounds}));
     }
+    Ok((
+        layers,
+        json!({"items":items,"truncated":hits.next().is_some()}),
+    ))
+}
+
+// Reserve the sample for the user's focus and the last edit before adding
+// parents and filling the remaining slots in stable ID order.
+pub(super) fn context_nodes(e: &Editor, region: Option<[f32; 4]>) -> Result<(Vec<&Node>, Value)> {
+    let nodes = e.doc.nodes();
+    let (mut priority, objects) = region_objects(e, region)?;
+    if nodes.len() <= LIMIT || (priority.is_empty() && e.recent_ids.is_empty()) {
+        return Ok((nodes.values().take(LIMIT).collect(), objects));
+    }
+    priority.extend(e.recent_ids.iter().filter_map(|id| nodes.get(id)));
     let mut sample = std::collections::BTreeMap::new();
-    for node in recent.iter().filter_map(|id| nodes.get(id)) {
-        sample.insert(&node.id, node);
-    }
-    let parents = recent.iter().filter_map(|id| {
-        let parent = nodes.get(id)?.parent.as_ref()?;
-        nodes.get(parent)
-    });
-    for node in parents.chain(nodes.values()) {
+    let parents = priority
+        .iter()
+        .filter_map(|n| nodes.get(n.parent.as_ref()?));
+    for node in priority
+        .iter()
+        .copied()
+        .chain(parents)
+        .chain(nodes.values())
+    {
         if sample.len() == LIMIT {
             break;
         }
         sample.insert(&node.id, node);
     }
-    sample.into_values().collect()
+    Ok((sample.into_values().collect(), objects))
 }
 
 #[derive(Default)]

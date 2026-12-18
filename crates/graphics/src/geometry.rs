@@ -153,6 +153,24 @@ fn vector(n: &Node) -> Result<Option<Path>> {
 }
 
 impl Scene {
+    /// Authored layers in front-to-back order. Clipped world bounds are candidates,
+    /// not proof of visible pixels through a mask or an overlapping layer.
+    pub fn intersecting(&self, [x, y, w, h]: [f32; 4]) -> impl Iterator<Item = (&str, [f32; 4])> {
+        let area = Rect::from_xywh(x, y, w, h);
+        self.spatial
+            .candidates(area)
+            .into_iter()
+            .rev()
+            .filter_map(move |i| {
+                let hit = &self.hits[i];
+                let b = hit.bounds;
+                let mut overlap = b;
+                overlap
+                    .intersect(area)
+                    .then(|| (hit.id.as_str(), [b.left, b.top, b.width(), b.height()]))
+            })
+    }
+
     pub fn hit(&self, point: (f32, f32)) -> Option<&str> {
         let p = Point::from(point);
         self.spatial

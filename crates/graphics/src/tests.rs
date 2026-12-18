@@ -110,6 +110,30 @@ fn scene(objects: Vec<Node>) -> Result<Scene> {
 }
 
 #[test]
+fn region_overlaps_clipped_world_bounds_without_changing_marquee_selection() -> Result<()> {
+    let mut frame = child(Content::Frame);
+    frame.appearance.rotation = 180.;
+    let rect = Node {
+        id: "rect".into(),
+        parent: Some("object".into()),
+        x: 220.,
+        y: 0.,
+        width: 60.,
+        ..child(Content::Rectangle)
+    };
+    let s = scene(vec![board(), frame, rect])?;
+    let layers: Vec<_> = s.intersecting([45., 125., 10., 10.]).collect();
+    assert_eq!(layers[0], ("rect", [50., 100., 20., 96.]));
+    assert_eq!(layers[1].0, "object");
+    assert_eq!(layers[2].0, "board");
+    assert!(s.inside([(45., 125.), (55., 135.)]).next().is_none());
+    let touching = s.intersecting([40., 125., 10., 10.]);
+    assert_eq!(touching.map(|(id, _)| id).collect::<Vec<_>>(), ["board"]);
+    assert!(s.intersecting([-200., 5., 10., 10.]).next().is_none());
+    Ok(())
+}
+
+#[test]
 fn holes_rounding_and_parent_masks_reject_hit_tests() -> Result<()> {
     let ring = child(Content::Path {
         d: "M0 0 H100 V90 H0 Z".into(),
