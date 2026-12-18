@@ -34,7 +34,7 @@ impl SharedPath {
 pub(super) struct Hit {
     pub id: String,
     pub name: String,
-    pub text: Option<String>,
+    pub text: Option<Box<typography::ShapedText>>,
     pub parent: Option<Arc<Hit>>,
     pub bounds: Rect,
     pub filtered: bool,
@@ -69,10 +69,7 @@ impl Hit {
         Ok(Self {
             id: n.id.clone(),
             name: n.name.clone(),
-            text: match &n.content {
-                Content::Text { text, .. } => Some(text.clone()),
-                _ => None,
-            },
+            text: None,
             filtered: n.appearance.blur > 0.
                 || n.appearance.shadow.is_some()
                 || parent.as_ref().is_some_and(|p| p.filtered),
@@ -84,6 +81,25 @@ impl Hit {
             outline: outline.map(SharedPath::new),
             shape,
         })
+    }
+
+    // Only infer clipping for axis-aligned rectangular bounds in the ancestor's
+    // local space. A rotated bounding box alone is not evidence of lost ink.
+    pub fn clipping_parent(&self, mut ink: Rect) -> Option<&str> {
+        if !ink.intersect(self.shape.rect()) {
+            return None;
+        }
+        let world = self.inverse.invert()?;
+        let mut current = self.parent.as_deref();
+        while let Some(parent) = current {
+            let transform = Matrix::concat(&parent.inverse, &world);
+            let (bounds, rectangular) = transform.map_rect(ink);
+            if rectangular && !parent.shape.rect().with_outset((0.5, 0.5)).contains(bounds) {
+                return Some(&parent.id);
+            }
+            current = parent.parent.as_deref();
+        }
+        None
     }
 
     fn contains(&self, world: Point) -> bool {
@@ -155,7 +171,7 @@ impl Scene {
     pub fn editable_text(&self, id: &str) -> Option<(&str, &str)> {
         let hit = self.object(id)?;
         if let Some(text) = hit.text.as_deref() {
-            return Some((&hit.id, text));
+            return Some((&hit.id, &text.value));
         }
         let prefix = format!("{id}/");
         let mut matches = self
@@ -165,7 +181,7 @@ impl Scene {
             .filter_map(|(key, &i)| {
                 let target = key.strip_prefix(&prefix)?;
                 let text = self.hits[i].text.as_deref()?;
-                (!target.contains('/')).then_some((target, text))
+                (!target.contains('/')).then_some((target, text.value.as_str()))
             });
         let first = matches.next()?;
         matches.next().is_none().then_some(first)

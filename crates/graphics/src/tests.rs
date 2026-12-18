@@ -433,3 +433,5 @@ fn patches_cover_old_and_new_bounds_and_dependent_styles() -> Result<()> {
     assert_eq!(cache.patches(), 1);
     Ok(())
 }
+
+mod type_bounds;

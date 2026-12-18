@@ -15,6 +15,7 @@ use skia_safe::{
     Rect, surfaces, svg,
 };
 use std::collections::BTreeMap;
+pub use typography::TextMetrics;
 
 #[cfg(windows)]
 mod d3d;
@@ -342,7 +343,7 @@ impl<'b> Painter<'_, 'b> {
                 c.clip_rrect(hit.shape, None, true);
                 paint::image_rect(c, &self.images[asset], rect, *fit);
             }
-            Content::Text { .. } => self.text(n, &p)?,
+            Content::Text { .. } => hit.text = Some(self.text(n, &p, hit)?),
             Content::Group => {}
             _ => match &mut hit.path {
                 Some(path) => {
