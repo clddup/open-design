@@ -204,7 +204,7 @@ fn export_formats_only_appear_when_requested() -> Result<()> {
 }
 
 #[test]
-fn ime_and_plain_enter_do_not_send_but_the_button_sends_the_world_region() -> Result<()> {
+fn ime_and_shift_enter_do_not_send_but_plain_enter_sends_the_world_region() -> Result<()> {
     let mut desk = Desk::new(750., 500.)?;
     desk.click("圈定");
     desk.drag(desk.point(15., 15.), desk.point(390., 172.));
@@ -219,13 +219,23 @@ fn ime_and_plain_enter_do_not_send_but_the_button_sends_the_world_region() -> Re
         .input
         .push_shortcut(cpui::Shortcut::command(Key::Enter));
     desk.frame();
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::new(Key::Enter));
+    desk.frame();
+    assert!(requests.try_recv().is_err());
     desk.context.input.preedit.clear();
-    desk.context.input.push_key(Key::Enter);
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::new(Key::Enter).shift());
     desk.frame();
     desk.context.input.text.push_str("太挤了");
     desk.frame();
     assert!(requests.try_recv().is_err());
-    desk.click("发送");
+    desk.context
+        .input
+        .push_shortcut(cpui::Shortcut::new(Key::Enter));
+    desk.frame();
     let (_, Command::Send(request), _) = requests.try_recv()? else {
         panic!("missing send")
     };
@@ -430,5 +440,57 @@ fn intervening_revision_cancels_a_held_gesture_and_ignores_late_results() -> Res
     );
     assert_eq!(desk.app.state.revision, 2);
     assert_eq!(desk.app.state.scene.hit((100., 127.)), Some("primary"));
+    Ok(())
+}
+
+#[test]
+fn composer_swaps_one_action_in_place_and_enter_never_stops() -> Result<()> {
+    let mut desk = Desk::new(750., 500.)?;
+    let send = desk.find("发送");
+    let (bridge, requests) = Bridge::recording();
+    desk.app.bridge = bridge;
+    desk.app.state.activity.current_run = Some("active".into());
+    desk.frame();
+    desk.frame();
+    assert_eq!(desk.find("停止生成"), send);
+    assert!(
+        !desk
+            .context
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| matches!(n.label(), Some("发送" | "补充并继续")))
+    );
+    desk.click("设计需求");
+    desk.context.input.push_key(Key::Enter);
+    desk.frame();
+    assert!(requests.try_recv().is_err());
+    desk.click("停止生成");
+    assert!(matches!(requests.try_recv()?.1,Command::Stop(id) if id=="active"));
+    desk.click("设计需求");
+    desk.context.input.text.push_str("改成深色");
+    desk.frame();
+    desk.frame();
+    assert_eq!(desk.find("补充并继续"), send);
+    assert!(
+        !desk
+            .context
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("停止生成"))
+    );
+    desk.context.input.push_key(Key::Escape);
+    desk.frame();
+    assert!(matches!(requests.try_recv()?.1,Command::Stop(id) if id=="active"));
+    desk.click("设计需求");
+    desk.context.input.push_key(Key::Enter);
+    desk.frame();
+    let (_, Command::Redirect(id, request), _) = requests.try_recv()? else {
+        panic!("missing redirect")
+    };
+    assert_eq!(id, "active");
+    assert_eq!(request.text, "改成深色");
+    assert!(requests.try_recv().is_err());
     Ok(())
 }

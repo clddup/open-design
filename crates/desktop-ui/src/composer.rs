@@ -44,6 +44,14 @@ impl Workbench {
             }
             return;
         }
+        if self.composer.focused
+            && let Some(id) = &self.state.activity.current_run
+            && ui.input().preedit.is_empty()
+            && ui.key_pressed(Key::Escape)
+        {
+            ui.take_key(Key::Escape);
+            self.send(ui, Command::Stop(id.clone()));
+        }
         self.attachment_list(ui);
         ui.column()
             .w_fill()
@@ -98,38 +106,39 @@ impl Workbench {
 
     fn send_controls(&mut self, ui: &mut Ui<'_>, empty: bool, shortcut: bool) {
         let run = self.state.activity.current_run.clone();
-        if let Some(id) = &run
-            && ui
-                .button("停止生成")
-                .icon(Icon::Stop)
-                .icon_only()
-                .tooltip("停止生成")
-                .outline()
-                .clicked()
-        {
-            self.send(ui, Command::Stop(id.clone()));
-            return;
-        }
         let model = self.state.activity.models.get(self.composer.model);
-        let label = if run.is_some() {
-            "补充并继续"
+        let can_send = !empty && model.is_some();
+        let stopping = run.is_some() && !can_send;
+        let (label, icon, hint) = if stopping {
+            ("停止生成", Icon::Stop, "停止生成 · Esc")
+        } else if run.is_some() {
+            (
+                "补充并继续",
+                Icon::ArrowUp,
+                "Enter 补充并继续 · Esc 停止生成",
+            )
         } else {
-            "发送"
+            ("发送", Icon::ArrowUp, "Enter 发送 · Shift+Enter 换行")
         };
-        let disabled = empty || model.is_none();
         let clicked = ui
             .button(label)
-            .icon(Icon::ArrowUp)
+            .icon(icon)
             .icon_only()
             .primary()
-            .tooltip(format!("{label} · {}", Shortcut::command(Key::Enter)))
-            .disabled(disabled)
+            .tooltip(hint)
+            .disabled(!can_send && !stopping)
             .clicked();
-        if !empty
+        if let Some(id) = &run
+            && clicked
+            && stopping
+        {
+            self.send(ui, Command::Stop(id.clone()));
+        } else if !empty
             && (clicked || shortcut)
             && let Some(model) = model
         {
             self.submit_prompt(ui, model.clone(), run);
+            self.composer.refocus = clicked;
         }
     }
 
@@ -240,15 +249,15 @@ impl Workbench {
 }
 
 fn take_submit(ui: &mut Ui<'_>) -> bool {
-    // CPUI maps Command/Ctrl+Enter to a plain editing Enter. Consume it
-    // before the multiline editor inserts a newline, never during IME composition.
-    let submit = ui.input().preedit.is_empty()
-        && ui
-            .input()
-            .shortcuts
-            .contains(&Shortcut::command(Key::Enter));
-    if submit {
-        ui.take_key(Key::Enter);
+    let input = ui.input();
+    if !input.preedit.is_empty() {
+        return false;
     }
-    submit
+    // Use the modifiers at key-down even if Shift was released before this frame.
+    let enter = Shortcut::new(Key::Enter);
+    let send = match input.shortcuts.iter().find(|s| s.key == enter.key) {
+        Some(key) => *key == enter || *key == Shortcut::command(Key::Enter),
+        None => !input.shift,
+    };
+    send && ui.take_key(Key::Enter)
 }
