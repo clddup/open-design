@@ -105,6 +105,13 @@ OD_LIVE_DESIGN=1 cargo test --locked -p od-agent --test live_design -- --ignored
 
 Web 用例在两版中都要求同一组件至少有两处互不重叠的排版位置。独立复核可以对照截图和匿名的组件位置，检查列表行距、卡片对齐与重复控件的尺寸。是否复用了正确的工单内容、页面是否完整仍需人工评审。见 [ADR-0030](docs/adr/0030-web-review.md)。
 
+Logo 整板复核会告知模型：排除路径图层后，32、64、128 像素的对照图各有多少像素变化。验收用例另存移走路径几何后的 `*.control.png` 和 `*.control.svg`。使用上述 MCP 对照相同的本地 Chrome、Python 3、Playwright 和 Pillow，在验收目录的 `first.svg` 和 `final.svg` 上分别执行 `python3 tests/logo/verify.py <SVG路径>`，检查浏览器中路径图形是否可见、位置是否与 PNG 对应。只运行 Rust 测试不包含此检查。见 [ADR-0031](docs/adr/0031-logo-path-evidence.md)。不调用模型也可验证固定样例：
+
+```sh
+OD_LAYOUT_CAPTURES="$PWD/target/ui-live" cargo test --locked -p od-agent --test live_design logo_requires
+python3 tests/logo/verify.py target/ui-live/logo.svg
+```
+
 手机用例指定 390×844 逻辑点，在初版与改字后分别检查标题和「开始导航」按钮容器的画板内位置（顶部至少 48、底部至少 34），按钮裁剪后的包围框至少 44×44。这是该用例的设计要求，不代表真实设备安全区或交互热区已验证。见 [ADR-0024](docs/adr/0024-mobile-review.md)。
 
 海报用例检查初版和修改版实际 PNG 为 1800×2400，且与当前画布及重开后的渲染一致。另在隔离副本中隐藏指定照片，若输出不变则验收失败。控制台记录可测的素材尺寸、裁剪尺寸和放大倍率，仍需人工判断清晰度和图文融合效果。

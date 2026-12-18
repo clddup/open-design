@@ -11,6 +11,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "live_design/logo_checks.rs"]
+mod logo_checks;
 #[path = "live_design/poster_checks.rs"]
 mod poster_checks;
 #[path = "live_design/web_checks.rs"]
@@ -51,13 +53,17 @@ fn mobile() -> Result<()> {
 #[test]
 #[ignore = "需要已授权的视觉模型，可能计费"]
 fn logo() -> Result<()> {
-    run(Case {
+    run(logo_case())
+}
+
+fn logo_case() -> Case {
+    Case {
         name: "logo",
         brief: "为精品咖啡店 Morrow 设计一套单一的组合标志。独立可编辑的 Morrow 字标，搭配原创矢量路径图形，缩小时保持清晰。",
         title: "Morrow",
         revision: "MORROW",
         required: &["text", "path"],
-    })
+    }
 }
 
 #[test]
@@ -256,10 +262,7 @@ fn check_objects(file: &Path, case: &Case, expected: &str, state: &Snapshot) -> 
             ensure!(width == 1800. && height == 2400., "海报尺寸不符");
             poster_checks::check(file, design, state)?;
         }
-        "logo" => ensure!(
-            fs::read_to_string(file.with_extension("svg"))?.contains("<path"),
-            "SVG 缺少矢量路径"
-        ),
+        "logo" => logo_checks::check(file, design, state)?,
         _ => {}
     }
     Ok(id)
