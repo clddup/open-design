@@ -1,6 +1,7 @@
 mod budget;
 mod icons;
 mod inspect;
+mod preview;
 mod process;
 mod progress;
 mod review;
@@ -404,23 +405,17 @@ impl Run {
             .map(|n| json!([n.id, n.name, n.width, n.height]))
             .collect();
         let (nodes, region_objects) = inspect::context_nodes(e, self.region)?;
-        let mut images = Vec::new();
-        if !e.scene.empty() {
-            images.push(STANDARD.encode(e.scene.png(1440)?));
-        }
-        let focus = self.region.or_else(|| e.scene.focus(&self.selected));
-        if let Some(area) = focus {
-            images.push(STANDARD.encode(e.scene.crop(area, 1024)?));
-        }
-        let refs = assets::references(store, &self.references, &mut images)?;
         let (issues, coverage, contrast) = inspect::text_issues(&e.scene);
-        let context = json!({"reference_material":refs,"canvas_is_first_image":!e.scene.empty(),"conversation":messages,"resuming":resuming,"revision":self.base,"artboards":summary,
-            "selected":selected,"focus_world_xywh":focus,"focus_image_number":focus.map(|_|if e.scene.empty(){1}else{2}),"only_edit_selection":self.restrict,"nodes":nodes,
+        let mut context = json!({"conversation":messages,"resuming":resuming,"revision":self.base,"artboards":summary,
+            "selected":selected,"only_edit_selection":self.restrict,"nodes":nodes,
             "region_objects":region_objects,"resolved_geometry":inspect::geometry(&e.doc,&self.selected),
             "run_progress":{"reworked_ids":self.rework.ids(self.base)},
             "recent_reads":self.reads.previous(result),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,"text_contrast":contrast,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
+        let mut images = self.previews(&e.scene, &mut context)?;
+        context["reference_material"] =
+            Value::Array(assets::references(store, &self.references, &mut images)?);
         Ok(Observation {
             context,
             images,
@@ -485,6 +480,7 @@ impl Run {
         );
         assets::authorize(&e.doc, &self.references, &changes)?;
         let selected = self.restrict.then_some(self.selected.as_slice());
+        let before = Arc::clone(&e.scene);
         let inverse = e.submit(
             store,
             &self.conversation,
@@ -493,7 +489,10 @@ impl Run {
             (&label, task),
             selected,
         )?;
-        let receipt = inspect::receipt(e, &label, &changes, &inverse, &mut self.rework);
+        let mut receipt = inspect::receipt(e, &label, &changes, &inverse, &mut self.rework);
+        if let Some(board) = e.scene.single_updated_board(&before) {
+            receipt["artboard_id"] = json!(board);
+        }
         e.record(task, inverse);
         Ok(receipt)
     }

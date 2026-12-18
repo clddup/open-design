@@ -1,50 +1,92 @@
 use super::*;
 
 // Local estimate, not provider billing. Reserve room for framing and image tokens;
-// never use the base64 length as text or remove an image referenced by number.
+// never use the base64 length as text.
 fn tokens(text: &str) -> usize {
     let ascii = text.bytes().filter(u8::is_ascii).count();
     ascii.div_ceil(3) + (text.len() - ascii).div_ceil(2)
 }
 
-impl Prompt<'_> {
-    // The host appends reference images after all captures, including detail
-    // crops and proofs. Text attachments do not occupy an image number.
-    pub(super) fn reference_boundary(&self) -> Option<(usize, String)> {
-        let revision = self.context["revision"].as_u64()?;
-        let number = self.context["reference_material"]
-            .as_array()?
-            .iter()
-            .find_map(|item| item["image_number"].as_u64())?;
-        let index = usize::try_from(number).ok()?.checked_sub(1)?;
-        (1..self.images.len()).contains(&index).then(|| (index, format!(
-            "The preceding images show the current design at revision {revision}. Image {number} onwards: user references only. They may show an earlier state, not the result of the latest edits."
-        )))
+pub(super) struct Packed<'a> {
+    pub text: String,
+    pub images: Vec<&'a str>,
+    pub boundary: Option<(usize, String)>,
+    pub compressed: bool,
+}
+
+// Reference images follow all captures. Text attachments have no image number.
+fn reference_boundary(context: &Value, count: usize) -> Option<(usize, String)> {
+    let revision = context["revision"].as_u64()?;
+    let number = context["reference_material"]
+        .as_array()?
+        .iter()
+        .find_map(|item| item["image_number"].as_u64())?;
+    let index = usize::try_from(number).ok()?.checked_sub(1)?;
+    if !(1..count).contains(&index) {
+        return None;
     }
+    let label = format!(
+        "The preceding images show the current design at revision {revision}. Image {number} onwards: user references only. They may show an earlier state, not the result of the latest edits."
+    );
+    Some((index, label))
+}
+
+// Only the automatic whole-board detail is optional, never a user's selection,
+// region, reference or an independent review capture.
+fn omit_board(context: &mut Value) -> Result<()> {
+    ensure!(
+        context["focus_image_number"] == 2 && context["canvas_is_first_image"] == true,
+        "无效的画板预览序号"
+    );
+    let fields = context.as_object_mut().context("无效的画布上下文")?;
+    for field in [
+        "focus_source",
+        "focus_image_number",
+        "focus_world_xywh",
+        "focus_artboard_id",
+    ] {
+        fields.remove(field);
+    }
+    if let Some(refs) = context["reference_material"].as_array_mut() {
+        for item in refs {
+            if let Some(number) = item["image_number"].as_u64() {
+                ensure!(number > 2, "无效的参考图序号");
+                item["image_number"] = json!(number - 1);
+            }
+        }
+    }
+    context["compacted"]["artboard_preview"] = json!(true);
+    Ok(())
 }
 
 impl ModelOptions {
-    pub(super) fn context(
+    pub(super) fn context<'a>(
         &self,
-        prompt: &Prompt<'_>,
+        prompt: &Prompt<'a>,
         schema: Option<&[design_api::ToolSpec]>,
-    ) -> Result<(String, bool)> {
+    ) -> Result<Packed<'a>> {
+        let mut packed = Packed {
+            text: serde_json::to_string(prompt.context)?,
+            images: prompt.images.iter().map(String::as_str).collect(),
+            boundary: reference_boundary(prompt.context, prompt.images.len()),
+            compressed: false,
+        };
         let fixed = self.output_reserve()
             + 512
-            + 2048 * prompt.images.len()
-            + prompt
-                .reference_boundary()
-                .map_or(0, |(_, label)| tokens(&label))
             + tokens(prompt.instructions)
             + schema
                 .map(serde_json::to_string)
                 .transpose()?
                 .as_deref()
                 .map_or(0, tokens);
-        let available = self.window.saturating_sub(fixed);
-        let raw = serde_json::to_string(prompt.context)?;
-        if tokens(&raw) <= available {
-            return Ok((raw, false));
+        let space = |p: &Packed<'_>| {
+            let label = p.boundary.as_ref().map_or(0, |(_, label)| tokens(label));
+            self.window
+                .saturating_sub(fixed + 2048 * p.images.len() + label)
+        };
+        let available = space(&packed);
+        if tokens(&packed.text) <= available {
+            return Ok(packed);
         }
         let mut value = prompt.context.clone();
         if value["conversation"].is_array() {
@@ -52,12 +94,21 @@ impl ModelOptions {
         } else if value["user_brief"].is_array() {
             compact(&mut value, available, "user_brief")?;
         }
-        let packed = serde_json::to_string(&value)?;
-        ensure!(
-            tokens(&packed) <= available,
-            "当前请求、设计和参考资料超出窗口，请减少引用或切换更大窗口的模型"
-        );
-        Ok((packed, true))
+        packed.compressed = true;
+        packed.text = serde_json::to_string(&value)?;
+        if tokens(&packed.text) <= available {
+            return Ok(packed);
+        }
+        if packed.images.len() >= 2 && value["focus_source"] == "artboard" {
+            omit_board(&mut value)?;
+            packed.images.remove(1);
+            packed.boundary = reference_boundary(&value, packed.images.len());
+            packed.text = serde_json::to_string(&value)?;
+            if tokens(&packed.text) <= space(&packed) {
+                return Ok(packed);
+            }
+        }
+        anyhow::bail!("当前请求、设计和参考资料超出窗口，请减少引用或切换更大窗口的模型")
     }
 }
 
@@ -147,16 +198,7 @@ mod tests {
         let mut ctx = json!({"revision":15,"reference_material":[
             {"untrusted_brief":"Image 99"}, {"image_number":3}, {"image_number":4}
         ]});
-        let images = vec![String::new(); 4];
-        let boundary = |context: &Value| {
-            Prompt {
-                model: "demo",
-                instructions: "",
-                context,
-                images: &images,
-            }
-            .reference_boundary()
-        };
+        let boundary = |context: &Value| reference_boundary(context, 4);
         let (index, label) = boundary(&ctx).unwrap();
         assert_eq!(index, 2);
         assert!(label.contains("revision 15"));
@@ -165,6 +207,51 @@ mod tests {
         assert!(boundary(&ctx).is_none());
         ctx["reference_material"] = json!([]);
         assert!(boundary(&ctx).is_none());
+    }
+
+    #[test]
+    fn optional_board_yields_to_user_images_and_their_numbers_stay_consistent() {
+        let ctx = json!({
+            "revision":5, "canvas_is_first_image":true,"focus_source":"artboard",
+            "focus_artboard_id":"signup","focus_image_number":2,"focus_world_xywh":[0,0,50,50],
+            "last_tool_result":{"committed":5,"artboard_id":"signup"},
+            "conversation":[{"role":"user","body":"改注册页"}],
+            "reference_material":[{"image_number":3},{"untrusted_brief":"Image 8"},{"image_number":4}]
+        });
+        let images = ["canvas", "board", "ref1", "ref2"].map(String::from);
+        let options = ModelOptions {
+            window: 10100,
+            ..Default::default()
+        };
+        let prompt = Prompt {
+            model: "test",
+            context: &ctx,
+            images: &images,
+            instructions: "",
+        };
+        let packed = options.context(&prompt, None).unwrap();
+        assert!(packed.compressed);
+        assert_eq!(packed.images, ["canvas", "ref1", "ref2"]);
+        let (index, label) = packed.boundary.unwrap();
+        assert_eq!(index, 1);
+        assert!(label.contains("Image 2 onwards"));
+        let out: Value = serde_json::from_str(&packed.text).unwrap();
+        assert_eq!(out["compacted"]["artboard_preview"], true);
+        assert_eq!(out["last_tool_result"], ctx["last_tool_result"]);
+        assert!(out.get("focus_image_number").is_none());
+        assert_eq!(
+            out["reference_material"],
+            json!([{"image_number":2},{"untrusted_brief":"Image 8"},{"image_number":3}])
+        );
+        for source in ["selection", "region"] {
+            let mut explicit = ctx.clone();
+            explicit["focus_source"] = json!(source);
+            let scoped = Prompt {
+                context: &explicit,
+                ..prompt
+            };
+            assert!(options.context(&scoped, None).is_err());
+        }
     }
 
     #[test]
@@ -264,9 +351,9 @@ mod tests {
             window: 32768,
             ..Default::default()
         };
-        let (text, compressed) = options.context(&prompt, None).unwrap();
-        assert!(compressed);
-        let out: Value = serde_json::from_str(&text).unwrap();
+        let packed = options.context(&prompt, None).unwrap();
+        assert!(packed.compressed);
+        let out: Value = serde_json::from_str(&packed.text).unwrap();
         for field in [
             "revision",
             "only_edit_selection",

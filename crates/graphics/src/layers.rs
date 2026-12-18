@@ -183,12 +183,44 @@ impl Scene {
         self.name(&self.layers.get(index)?.id)
     }
 
-    pub fn board_index(&self, id: &str) -> Option<usize> {
+    fn owner_board(&self, id: &str) -> Option<&str> {
         let mut root = self.object(id)?;
         while let Some(parent) = root.parent.as_deref() {
             root = parent;
         }
-        self.layers.iter().position(|layer| layer.id == root.id)
+        Some(&root.id)
+    }
+
+    pub fn board_index(&self, id: &str) -> Option<usize> {
+        let root = self.owner_board(id)?;
+        self.layers.iter().position(|layer| layer.id == root)
+    }
+
+    pub fn common_board(&self, ids: &[String]) -> Option<&str> {
+        let (first, rest) = ids.split_first()?;
+        let board = self.owner_board(first)?;
+        rest.iter()
+            .all(|id| self.owner_board(id) == Some(board))
+            .then_some(board)
+    }
+
+    /// Use recording identity, not sampled edit IDs. A master edit can also
+    /// rebuild other boards, and removing a child leaves no current hit.
+    pub fn single_updated_board(&self, previous: &Scene) -> Option<&str> {
+        if self.layers.len() < 2 || self.layers.len() < previous.layers.len() {
+            return None;
+        }
+        let mut old: BTreeMap<_, _> = previous.layers.iter().map(|l| (&l.id, l)).collect();
+        let mut changed = None;
+        for layer in &self.layers {
+            if old.remove(&layer.id).is_some_and(|l| Arc::ptr_eq(l, layer)) {
+                continue;
+            }
+            if changed.replace(layer.id.as_str()).is_some() {
+                return None;
+            }
+        }
+        changed.filter(|_| old.is_empty())
     }
 
     fn export_layer(&self, id: &str) -> Result<&Layer> {
@@ -202,6 +234,15 @@ impl Scene {
     pub fn board_png(&self, id: &str, max_edge: u32) -> Result<Vec<u8>> {
         let layer = self.export_layer(id)?;
         Self::raster(layer.bounds, max_edge, |c| layer.draw_clipped(c))
+    }
+
+    pub fn board_crop(&self, id: &str, area: [f32; 4], max_edge: u32) -> Result<Vec<u8>> {
+        Self::validate_region(area)?;
+        let [x, y, w, h] = area;
+        let layer = self.export_layer(id)?;
+        Self::raster(Rect::from_xywh(x, y, w, h), max_edge, |c| {
+            layer.draw_clipped(c)
+        })
     }
 
     pub fn board_svg(&self, id: &str) -> Result<Vec<u8>> {

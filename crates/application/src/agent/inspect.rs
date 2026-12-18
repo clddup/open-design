@@ -191,6 +191,11 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
     }
     let (names_by_id, layout) = children(doc, ids.iter().map(String::as_str));
     let mut result = json!({"items":entries,"children":names_by_id,"child_layout":layout});
+    if e.scene.board_count() > 1
+        && let Some(board) = e.scene.common_board(ids)
+    {
+        result["artboard_id"] = json!(board);
+    }
     let mut summary = names.join("、");
     if !missing.is_empty() {
         result["missing_ids"] = json!(missing);

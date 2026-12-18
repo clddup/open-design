@@ -45,18 +45,17 @@ impl Gateway {
             .context("未配置的模型")?;
         let options = self.options.for_model(model);
         let specs = tools.then(|| TOOLS.as_slice());
-        let (text, compressed) = options.context(prompt, specs)?;
-        let mut parts = vec![UserContent::text(text)];
-        let boundary = prompt.reference_boundary();
-        for (index, image) in prompt.images.iter().enumerate() {
-            if let Some((at, label)) = &boundary
+        let packed = options.context(prompt, specs)?;
+        let mut parts = vec![UserContent::text(packed.text)];
+        for (index, image) in packed.images.into_iter().enumerate() {
+            if let Some((at, label)) = &packed.boundary
                 && index == *at
             {
                 parts.push(UserContent::text(label.clone()));
             }
             parts.push(UserContent::Image(Image {
                 media_type: Some(ImageMediaType::PNG),
-                data: DocumentSourceKind::Base64(image.clone()),
+                data: DocumentSourceKind::Base64(image.to_owned()),
                 detail: None,
                 native: None,
             }));
@@ -81,7 +80,7 @@ impl Gateway {
             }
         }
         req.additional_params = Some(extra);
-        Ok((req, compressed))
+        Ok((req, packed.compressed))
     }
 
     pub(super) async fn complete(

@@ -1,12 +1,12 @@
 use super::*;
 
-fn next_request(listener: &TcpListener) -> (TcpStream, Value) {
+pub(super) fn next_request(listener: &TcpListener) -> (TcpStream, Value) {
     let (stream, _) = listener.accept().unwrap();
     let body = receive(&stream);
     (stream, body)
 }
 
-fn image(body: &Value, number: usize) -> &str {
+pub(super) fn image(body: &Value, number: usize) -> &str {
     body["messages"][1]["content"]
         .as_array()
         .unwrap()

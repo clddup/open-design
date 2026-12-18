@@ -68,12 +68,10 @@ impl Workbench {
 
     fn selected_board(&self) -> Option<&str> {
         let scene = &self.state.scene;
-        let (first, rest) = self.canvas.selected.split_first()?;
-        let index = scene.board_index(first)?;
-        if scene.board_count() < 2 || rest.iter().any(|id| scene.board_index(id) != Some(index)) {
+        if scene.board_count() < 2 {
             return None;
         }
-        scene.board_id(index)
+        scene.common_board(&self.canvas.selected)
     }
 
     fn image_group(ui: &mut Ui<'_>, scope: &str, png: Format, svg: Format) -> Option<Format> {
