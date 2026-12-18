@@ -162,3 +162,51 @@ fn region_preview_and_axis_snapping_use_world_units() -> Result<()> {
     assert!(s.crop([0., 0., f32::NAN, 2.], 1024).is_err());
     Ok(())
 }
+
+#[test]
+fn ten_thousand_objects_keep_paint_order_and_exact_selection() -> Result<()> {
+    let mut nodes = vec![Node {
+        width: 2000.,
+        height: 2000.,
+        ..board()
+    }];
+    for i in 0..10000 {
+        nodes.push(Node {
+            id: format!("tile{i}"),
+            x: ((i % 100) * 20) as f32,
+            y: ((i / 100) * 20) as f32,
+            width: 22.,
+            height: 22.,
+            z: 10000 - i,
+            ..child(Content::Rectangle)
+        });
+    }
+    let s = scene(nodes)?;
+    for (x, y) in [
+        (0., 0.),
+        (1999., 1999.),
+        (21., 21.),
+        (421., 381.),
+        (340., 378.),
+        (2001., 0.),
+    ] {
+        let p = skia_safe::Point::new(x, y);
+        let expected = s.hits.iter().rev().find(|h| h.bounds.contains(p));
+        assert_eq!(s.hit((x, y)), expected.map(|h| h.id.as_str()));
+        let candidates = s.spatial.candidates(Rect::new(x, y, x, y));
+        assert!(candidates.len() < 256, "{} candidates", candidates.len());
+    }
+    let r = Rect::new(200., 300., 842., 940.);
+    let expected: Vec<_> = s
+        .hits
+        .iter()
+        .filter(|h| r.contains(h.bounds))
+        .map(|h| &h.id)
+        .collect();
+    assert_eq!(
+        s.inside([(842., 940.), (200., 300.)]).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(s.hit((21., 21.)), Some("tile0"));
+    Ok(())
+}

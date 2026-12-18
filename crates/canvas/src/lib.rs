@@ -123,11 +123,13 @@ impl Canvas {
             .is_some_and(|g| g.kind == Kind::Marquee)
             && let Some(range) = self.marquee()
         {
-            for id in scene.inside(range) {
-                if !self.selected.contains(id) {
-                    self.selected.push(id.clone());
-                }
-            }
+            let selected: std::collections::HashSet<_> = self.selected.iter().collect();
+            let added: Vec<_> = scene
+                .inside(range)
+                .filter(|id| !selected.contains(id))
+                .cloned()
+                .collect();
+            self.selected.extend(added);
         }
         self.gesture = None;
         (delta != (0., 0.) && !self.selected.is_empty()).then_some(delta)

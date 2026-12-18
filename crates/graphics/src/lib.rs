@@ -1,4 +1,5 @@
 mod geometry;
+mod spatial;
 use geometry::Hit;
 mod paint;
 mod typography;
@@ -63,6 +64,8 @@ pub struct Scene {
     picture: Picture,
     bounds: Rect,
     hits: Vec<Hit>,
+    spatial: spatial::Index,
+    by_id: BTreeMap<String, usize>,
     overflow: Vec<String>,
 }
 
@@ -98,6 +101,10 @@ impl Scene {
         for list in children.values_mut() {
             list.sort_by_key(|node| node.z);
         }
+        Self::record(children, images)
+    }
+
+    fn record(children: Children<'_>, images: BTreeMap<String, skia_safe::Image>) -> Result<Self> {
         let bounds = scene_bounds(&children);
         let mut fonts = FontCollection::new();
         fonts.set_default_font_manager(FontMgr::new(), None);
@@ -120,6 +127,12 @@ impl Scene {
         Ok(Self {
             picture,
             bounds,
+            spatial: spatial::Index::new(&hits),
+            by_id: hits
+                .iter()
+                .enumerate()
+                .map(|(i, h)| (h.id.clone(), i))
+                .collect(),
             hits,
             overflow,
         })
@@ -129,20 +142,19 @@ impl Scene {
         &self.overflow
     }
     pub fn inside(&self, [(x, y), (u, v)]: [(f32, f32); 2]) -> impl Iterator<Item = &String> {
-        self.hits
-            .iter()
-            .filter(move |hit| {
-                let r = &hit.bounds;
-                !hit.id.contains('/')
-                    && r.left >= x.min(u)
-                    && r.top >= y.min(v)
-                    && r.right <= x.max(u)
-                    && r.bottom <= y.max(v)
-            })
+        let area = Rect::new(x.min(u), y.min(v), x.max(u), y.max(v));
+        self.spatial
+            .candidates(area)
+            .into_iter()
+            .map(|i| &self.hits[i])
+            .filter(move |hit| area.contains(hit.bounds))
             .map(|h| &h.id)
     }
+    fn object(&self, id: &str) -> Option<&Hit> {
+        self.by_id.get(id).map(|&i| &self.hits[i])
+    }
     pub fn has(&self, id: &str) -> bool {
-        self.hits.iter().any(|h| h.id == id)
+        self.by_id.contains_key(id)
     }
     pub fn empty(&self) -> bool {
         self.hits.is_empty()
@@ -185,11 +197,8 @@ impl Scene {
         }
         if !selected.is_empty() {
             c.translate(delta);
-            let ids: std::collections::HashSet<_> = selected.iter().collect();
-            for h in &self.hits {
-                if ids.contains(&h.id) {
-                    c.draw_rect(h.bounds, &p);
-                }
+            for h in selected.iter().filter_map(|id| self.object(id)) {
+                c.draw_rect(h.bounds, &p);
             }
         }
         c.restore();
@@ -220,10 +229,8 @@ impl Scene {
             return None;
         }
         let mut bounds = Rect::default();
-        for hit in &self.hits {
-            if ids.contains(&hit.id) {
-                bounds.join(hit.bounds);
-            }
+        for hit in ids.iter().filter_map(|id| self.object(id)) {
+            bounds.join(hit.bounds);
         }
         (!bounds.is_empty()).then_some([bounds.left, bounds.top, bounds.width(), bounds.height()])
     }

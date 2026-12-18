@@ -125,13 +125,12 @@ fn vector(n: &Node) -> Result<Option<Path>> {
 impl Scene {
     pub fn hit(&self, point: (f32, f32)) -> Option<&str> {
         let p = Point::from(point);
-        self.hits
-            .iter()
+        self.spatial
+            .candidates(Rect::new(p.x, p.y, p.x, p.y))
+            .into_iter()
             .rev()
+            .map(|i| &self.hits[i])
             .find(|h| {
-                if h.id.contains('/') {
-                    return false;
-                }
                 let mut current = Some(*h);
                 while let Some(item) = current {
                     if !item.contains(p) {
@@ -145,22 +144,25 @@ impl Scene {
     }
 
     pub fn name(&self, id: &str) -> Option<&str> {
-        self.hits
-            .iter()
-            .find(|h| h.id == id)
-            .map(|h| h.name.as_str())
+        self.object(id).map(|h| h.name.as_str())
     }
 
     /// Direct editing of a one-label instance creates an override, not an edit of its master.
     pub fn editable_text(&self, id: &str) -> Option<(&str, &str)> {
-        let mut matches = self.hits.iter().filter_map(|h| {
-            let text = h.text.as_deref()?;
-            if h.id == id {
-                return Some((h.id.as_str(), text));
-            }
-            let (owner, target) = h.id.split_once('/')?;
-            (owner == id && !target.contains('/')).then_some((target, text))
-        });
+        let hit = self.object(id)?;
+        if let Some(text) = hit.text.as_deref() {
+            return Some((&hit.id, text));
+        }
+        let prefix = format!("{id}/");
+        let mut matches = self
+            .by_id
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .filter_map(|(key, &i)| {
+                let target = key.strip_prefix(&prefix)?;
+                let text = self.hits[i].text.as_deref()?;
+                (!target.contains('/')).then_some((target, text))
+            });
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
@@ -170,11 +172,7 @@ impl Scene {
     }
 
     pub fn parent_delta(&self, id: &str, delta: (f32, f32)) -> Result<(f32, f32)> {
-        let hit = self
-            .hits
-            .iter()
-            .find(|h| h.id == id)
-            .context("object not visible")?;
+        let hit = self.object(id).context("object not visible")?;
         let Some(parent) = hit.parent else {
             return Ok(delta);
         };
@@ -186,7 +184,7 @@ impl Scene {
 impl Scene {
     /// Snap to sibling edges/centers and the containing frame; tolerance is in world units.
     pub fn snap(&self, id: &str, delta: (f32, f32), tolerance: f32) -> (f32, f32) {
-        let Some(active) = self.hits.iter().find(|h| h.id == id) else {
+        let Some(active) = self.object(id) else {
             return delta;
         };
         let mut dx = None;
