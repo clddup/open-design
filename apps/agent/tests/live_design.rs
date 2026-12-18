@@ -36,7 +36,7 @@ fn web() -> Result<()> {
 fn mobile() -> Result<()> {
     run(Case {
         name: "mobile",
-        brief: "做一个手机端徒步 App 的路线详情页，标题为「白沙岭」。突出路线难度、里程和开始导航操作，留好安全区。",
+        brief: "做一个手机端徒步 App 的路线详情页，标题为「白沙岭」。突出路线难度、里程和主操作。使用 390×844 逻辑点画板，顶部预留 48、底部预留 34，标题和主操作都放在安全区内。「开始导航」文字直接放在独立的按钮 Frame 内，按钮至少 44×44。",
         title: "白沙岭",
         revision: "青松岭",
         required: &["text"],
@@ -95,7 +95,7 @@ fn run(case: Case) -> Result<()> {
     }
     let brief = format!("{} 标题或字标放在独立的文字对象中。", case.brief);
     let first = turn(&mut host, case.name, brief, vec![], &dir.join("first"))?;
-    let id = check_objects(&dir.join("first.opendesign"), &case, case.title)?;
+    let id = check_objects(&dir.join("first.opendesign"), &case, case.title, &first)?;
     let edit = format!(
         "仅把选中的文字改为「{}」，保持其他对象不变。",
         case.revision
@@ -107,7 +107,7 @@ fn run(case: Case) -> Result<()> {
         vec![id.clone()],
         &dir.join("final"),
     )?;
-    let updated = check_objects(&dir.join("final.opendesign"), &case, case.revision)?;
+    let updated = check_objects(&dir.join("final.opendesign"), &case, case.revision, &last)?;
     ensure!(updated == id, "文字节点身份发生变化");
     ensure!(
         first.scene.png(1440)? != last.scene.png(1440)?,
@@ -221,7 +221,7 @@ fn check_text(after: &Snapshot) -> Result<()> {
     Ok(())
 }
 
-fn check_objects(file: &Path, case: &Case, expected: &str) -> Result<String> {
+fn check_objects(file: &Path, case: &Case, expected: &str, state: &Snapshot) -> Result<String> {
     let design: Value = serde_json::from_slice(&fs::read(file)?)?;
     let nodes = design["nodes"].as_object().context("缺少节点")?;
     for kind in case.required {
@@ -236,8 +236,15 @@ fn check_objects(file: &Path, case: &Case, expected: &str) -> Result<String> {
         .context("缺少画板")?;
     let width = board["width"].as_f64().context("画板宽度")?;
     let height = board["height"].as_f64().context("画板高度")?;
+    let (id, _) = nodes
+        .iter()
+        .find(|(_, n)| n["content"]["kind"] == "text" && n["content"]["text"] == expected)
+        .context("未找到独立可编辑标题")?;
     match case.name {
-        "mobile" => ensure!(height > width, "缺少手机竖屏布局"),
+        "mobile" => {
+            ensure!(width == 390. && height == 844., "手机画板尺寸不符");
+            check_mobile(state, nodes, id)?;
+        }
         "poster" => ensure!(width == 1800. && height == 2400., "海报尺寸不符"),
         "logo" => ensure!(
             fs::read_to_string(file.with_extension("svg"))?.contains("<path"),
@@ -245,9 +252,55 @@ fn check_objects(file: &Path, case: &Case, expected: &str) -> Result<String> {
         ),
         _ => {}
     }
-    let (id, _) = nodes
-        .iter()
-        .find(|(_, n)| n["content"]["kind"] == "text" && n["content"]["text"] == expected)
-        .context("未找到独立可编辑标题")?;
     Ok(id.clone())
+}
+
+fn check_mobile(
+    state: &Snapshot,
+    nodes: &serde_json::Map<String, Value>,
+    title: &str,
+) -> Result<()> {
+    let (label, action) = nodes
+        .iter()
+        .find(|(_, n)| n["content"]["kind"] == "text" && n["content"]["text"] == "开始导航")
+        .context("缺少开始导航文字")?;
+    let button = action["parent"].as_str().context("缺少主按钮容器")?;
+    let frame = nodes.get(button).context("主按钮容器不存在")?;
+    ensure!(frame["content"]["kind"] == "frame", "主按钮不是独立 Frame");
+    let bounds = |id: &str| {
+        state
+            .scene
+            .focus(&[id.into()])
+            .context("对象未进入渲染范围")
+    };
+    let board = state.scene.board_id(0).context("缺少手机画板")?;
+    bounds(label)?;
+    check_mobile_bounds(bounds(board)?, bounds(title)?, bounds(button)?)
+}
+
+fn check_mobile_bounds([_, y, w, h]: [f32; 4], title: [f32; 4], button: [f32; 4]) -> Result<()> {
+    ensure!(w == 390. && h == 844., "渲染后的手机画板尺寸不符");
+    for (name, [_, top, _, height]) in [("标题", title), ("主按钮", button)] {
+        let bottom = h - (top - y) - height;
+        ensure!(top - y >= 48. && bottom >= 34., "{name}超出测试安全区");
+    }
+    ensure!(
+        button[2] >= 44. && button[3] >= 44.,
+        "主按钮裁剪后不足 44×44"
+    );
+    Ok(())
+}
+
+#[test]
+fn mobile_fixture_checks_visual_boxes_relative_to_the_screen() {
+    let board = [-20., 300., 390., 844.];
+    let title = [0., 348., 180., 36.];
+    let button = [0., 1066., 350., 44.];
+    assert!(check_mobile_bounds(board, title, button).is_ok());
+    for (index, value) in [(1, 1067.), (2, 43.), (3, 43.)] {
+        let mut small_or_clipped = button;
+        small_or_clipped[index] = value;
+        assert!(check_mobile_bounds(board, title, small_or_clipped).is_err());
+    }
+    assert!(check_mobile_bounds(board, [0., 347., 180., 36.], button).is_err());
 }

@@ -125,6 +125,8 @@ fn compare_reviews(domains: [&'static str; 2]) {
             assert_eq!(ctx["domain"], domain);
             assert_eq!(ctx["revision"], 1);
             assert_eq!(ctx.get("logo_proof").is_some(), domain == "logo");
+            let layout = ctx["design_captures"][0].get("mobile_layout");
+            assert_eq!(layout.is_some(), domain == "mobile");
             let instructions = review["messages"][0].to_string();
             for (name, focus) in [
                 ("logo", "logo_proof"),
@@ -269,4 +271,92 @@ fn repeated_review_uses_one_critique_until_an_edit_changes_the_revision() {
     for role in ["capture", "review"] {
         assert_eq!(state.messages.iter().filter(|m| m.role == role).count(), 2);
     }
+}
+
+fn mobile_screen() -> Value {
+    let nodes = json!([
+        {"id":"screen","name":"Phone","x":-20,"y":300,"width":390,"height":844,
+         "fill":"#ffffff","z":0,"content":{"kind":"artboard"}},
+        {"id":"footer","parent":"screen","name":"Private layer","x":20,"y":740,"width":350,
+         "height":70,"fill":"#eeeeee","z":1,"content":{"kind":"frame"},
+         "layout":{"stack":{"axis":"column","padding":[20,0,0,10]}}},
+        {"id":"button","parent":"footer","name":"Private button","x":0,"y":0,"width":330,
+         "height":60,"fill":"#112233","z":0,"content":{"kind":"rectangle"}},
+        {"id":"invisible","parent":"screen","name":"Outside","x":0,"y":900,"width":200,
+         "height":80,"fill":"#ffffff","z":2,"content":{"kind":"frame"}},
+        {"id":"overlap","name":"Other","x":-20,"y":300,"width":390,"height":844,
+         "fill":"#aaaaaa","z":2,"content":{"kind":"artboard"}},
+        {"id":"foreign","parent":"overlap","name":"Other label","x":0,"y":0,"width":100,
+         "height":30,"fill":"#112233","z":1,"content":{"kind":"text","text":"Other","size":14}}
+    ]);
+    tool("edit", json!({"changes":{"put":nodes}}))
+}
+
+fn review_mobile(edit: Value, other: &'static str) -> Value {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![edit]);
+        let (stream, _) = author_request(&listener);
+        serve(
+            stream,
+            vec![tool(
+                "review",
+                json!({"ids":["screen",other],"domain":"mobile"}),
+            )],
+        );
+        let (stream, review) = next_request(&listener);
+        serve(stream, vec![answer("检查完成。")]);
+        let (stream, _) = author_request(&listener);
+        serve(stream, vec![answer("已复核")]);
+        chat_context(&review)
+    });
+    until(&mut host, |h| !h.running());
+    let ctx = provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+    ctx
+}
+
+#[test]
+fn mobile_review_measures_clipped_layout_only_on_the_requested_full_board() {
+    let ctx = review_mobile(mobile_screen(), "footer");
+    let captures = &ctx["design_captures"];
+    let layout = &captures[0]["mobile_layout"];
+    assert_eq!(
+        layout["boxes"],
+        json!([
+            ["container", 20., 740., 350., 70., 34.],
+            ["shape", 30., 760., 330., 50., 34.]
+        ])
+    );
+    assert_eq!(layout["truncated"], false);
+    assert!(!ctx.to_string().contains("Private"));
+    assert!(captures[1].get("mobile_layout").is_none());
+}
+
+#[test]
+fn dense_mobile_sample_keeps_the_edges_and_skips_transformed_boards() {
+    let mut nodes = vec![
+        json!({"id":"screen","name":"Phone","x":0,"y":0,"width":390,"height":844,
+                "fill":"#ffffff","z":0,"content":{"kind":"artboard"}}),
+        json!({"id":"tilt","name":"Phone","x":420,"y":0,"width":390,"height":844,
+                "fill":"#ffffff","z":1,"appearance":{"rotation":10},"content":{"kind":"artboard"}}),
+    ];
+    for row in 0..53 {
+        nodes.push(
+            json!({"id":format!("layer-{row}"),"parent":"screen","name":"Row",
+                "x":10,"y":row*16,"width":300,"height":12,"fill":"#113355",
+                "z":row,"content":{"kind":"rectangle"}}),
+        );
+    }
+    let ctx = review_mobile(tool("edit", json!({"changes":{"put":nodes}})), "tilt");
+    let captures = &ctx["design_captures"];
+    let layout = &captures[0]["mobile_layout"];
+    let boxes = layout["boxes"].as_array().unwrap();
+    assert_eq!(layout["truncated"], true);
+    assert_eq!(boxes.len(), 48);
+    assert_eq!(boxes[0][2], 0.);
+    assert_eq!(boxes[47][5], 0.);
+    assert!(captures[1].get("mobile_layout").is_none());
 }

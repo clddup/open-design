@@ -3,6 +3,40 @@ use design_api::Domain;
 
 pub(super) type Key = (Option<Domain>, Vec<String>);
 
+// Use the same clipped scene bounds as the capture, not authored coordinates
+// or a world-space query that could include a different, overlapping board.
+fn mobile_layout(e: &Editor, id: &str, [left, top, _, height]: [f32; 4]) -> Option<Value> {
+    const LIMIT: usize = 48;
+    let board = e.doc.nodes().get(id)?;
+    if !matches!(board.content, Content::Artboard)
+        || board.appearance.rotation != 0.
+        || board.appearance.affine.is_some()
+    {
+        return None;
+    }
+    let mut boxes = Vec::new();
+    for node in e.doc.rendered(Some(id)) {
+        let kind = match node.content {
+            Content::Artboard => continue,
+            Content::Text { .. } => "text",
+            Content::Image { .. } => "image",
+            Content::Rectangle | Content::Ellipse | Content::Path { .. } => "shape",
+            _ => "container",
+        };
+        if let Some([x, y, w, h]) = e.scene.focus(std::slice::from_ref(&node.id)) {
+            let y = y - top;
+            boxes.push((kind, x - left, y, w, h, height - y - h));
+        }
+    }
+    let truncated = boxes.len() > LIMIT;
+    if truncated {
+        boxes.select_nth_unstable_by(LIMIT, |a, b| a.2.min(a.5).total_cmp(&b.2.min(b.5)));
+        boxes.truncate(LIMIT);
+    }
+    boxes.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)));
+    Some(json!({"boxes":boxes,"truncated":truncated}))
+}
+
 pub(super) struct Ticket {
     revision: u64,
     ids: Vec<String>,
@@ -74,7 +108,13 @@ impl Run {
         for id in &ticket.ids {
             let (area, png) = e.scene.object_preview(id, 1920)?;
             let number = add(progress::object_name(&e.doc, id), png)?;
-            captures.push(json!({"id":id,"image_number":number,"world_xywh":area}));
+            let mut capture = json!({"id":id,"image_number":number,"world_xywh":area});
+            if ticket.domain == Some(Domain::Mobile)
+                && let Some(layout) = mobile_layout(e, id, area)
+            {
+                capture["mobile_layout"] = layout;
+            }
+            captures.push(capture);
         }
         let mut context = json!({"revision":ticket.revision,"domain":ticket.domain,
             "design_captures":captures});

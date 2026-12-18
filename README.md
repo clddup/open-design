@@ -97,3 +97,5 @@ OD_LIVE_DESIGN=1 cargo test --locked -p od-agent --test live_design -- --ignored
 ```
 
 每个用例在 `target/acceptance` 的新目录中保存测试工作区、初版与修改版 PNG、SVG 和可编辑作品。检查单一画板、分类对象、文字溢出、覆盖最终画板和对应领域的同版本复核记录、选区修改、撤销重做、重启和重新导入。Logo 另存 `first.sizes.png` 和 `final.sizes.png`。目录含会话内容，不要提交或直接分享。通过只证明这些检查成立；还要对照[四类作品质量标准](docs/product-and-architecture.md)人工评审两版成品，不能把存在复核记录当成视觉合格。
+
+手机用例指定 390×844 逻辑点，在初版与改字后分别检查标题和「开始导航」按钮容器的画板内位置（顶部至少 48、底部至少 34），按钮裁剪后的包围框至少 44×44。这是该用例的设计要求，不代表真实设备安全区或交互热区已验证。见 [ADR-0024](docs/adr/0024-mobile-review.md)。

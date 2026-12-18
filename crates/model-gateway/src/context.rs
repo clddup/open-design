@@ -96,7 +96,19 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
 }
 
 fn trim_samples(value: &mut Value, available: usize) {
-    if tokens(&value.to_string()) > available
+    let oversized = tokens(&value.to_string()) > available;
+    if oversized
+        && let Some(captures) = value
+            .get_mut("design_captures")
+            .and_then(Value::as_array_mut)
+    {
+        for capture in captures {
+            if let Some(layout) = capture.get_mut("mobile_layout") {
+                *layout = json!({"boxes":[], "truncated":true});
+            }
+        }
+    }
+    if oversized
         && let Some(commits) = value
             .pointer_mut("/run_progress/recent_commits")
             .and_then(Value::as_array_mut)
@@ -188,6 +200,23 @@ mod tests {
         assert_eq!(progress["reworked_ids"], json!(["title"]));
         assert_eq!(context["last_tool_result"]["layout"][0]["lines"], 1);
         assert_eq!(context["nodes"][0]["id"], "title");
+    }
+
+    #[test]
+    fn mobile_measurements_never_displace_the_viewport_or_brief() {
+        let mut review = json!({"user_brief":["first","last"],"revision":9,
+            "design_captures":[{"image_number":1,"world_xywh":[0,0,390,844],
+                "mobile_layout":{"boxes":vec![("shape",20,40,150,30,774);48]}}]});
+        compact(&mut review, 150, "user_brief").unwrap();
+        assert!(tokens(&review.to_string()) <= 150);
+        assert_eq!(review["user_brief"], json!(["first", "last"]));
+        let capture = &review["design_captures"][0];
+        assert_eq!(capture["image_number"], 1);
+        assert_eq!(capture["world_xywh"], json!([0, 0, 390, 844]));
+        assert_eq!(
+            capture["mobile_layout"],
+            json!({"boxes":[],"truncated":true})
+        );
     }
 
     #[test]
