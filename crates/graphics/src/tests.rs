@@ -84,3 +84,67 @@ fn resizing_vector_preserves_bezier_geometry() -> Result<()> {
     assert_eq!(path.bounds().height(), 20.);
     Ok(())
 }
+
+fn scene(objects: Vec<Node>) -> Result<Scene> {
+    let mut doc = Document::default();
+    doc.apply(
+        0,
+        &Edit {
+            put: objects,
+            remove: vec![],
+        },
+    )?;
+    Scene::new(&doc)
+}
+
+#[test]
+fn holes_rounding_and_parent_masks_reject_hit_tests() -> Result<()> {
+    let ring = child(Content::Path {
+        d: "M0 0 H100 V90 H0 Z".into(),
+        combine: vec![design_core::PathOperand {
+            op: design_core::BooleanOp::Subtract,
+            d: "M20 20 H80 V70 H20 Z".into(),
+        }],
+    });
+    let s = scene(vec![board(), ring])?;
+    assert_eq!(s.hit((56., 104.)), Some("object"));
+    assert_eq!(s.hit((100., 145.)), Some("board"));
+    let s = scene(vec![board(), child(Content::Ellipse)])?;
+    assert_eq!(s.hit((51., 101.)), Some("board"));
+    let mut group = child(Content::Group);
+    group.appearance.mask = Some("M0 0 H80 V96 H0 Z".into());
+    let rect = Node {
+        parent: Some("object".into()),
+        id: "rect".into(),
+        x: 0.,
+        y: 0.,
+        ..child(Content::Rectangle)
+    };
+    let s = scene(vec![board(), group, rect])?;
+    assert_eq!(s.hit((140., 112.)), Some("board"));
+    assert_eq!(s.hit((70., 112.)), Some("rect"));
+    Ok(())
+}
+
+#[test]
+fn nested_rotation_and_affine_move_match_visible_geometry() -> Result<()> {
+    let mut group = child(Content::Frame);
+    group.appearance.rotation = 90.;
+    group.appearance.affine = Some([0.5, 0., 0., 1., 0., 0.]);
+    let rect = Node {
+        parent: Some("object".into()),
+        id: "rect".into(),
+        width: 50.,
+        height: 40.,
+        x: 0.,
+        y: 0.,
+        ..child(Content::Rectangle)
+    };
+    let s = scene(vec![board(), group, rect])?;
+    // center (170,148) + rotate(10-120,10-48) = (208,38)
+    assert_eq!(s.hit((208., 38.)), Some("rect"));
+    assert_eq!(s.hit((65., 112.)), Some("board"));
+    let (dx, dy) = s.parent_delta("rect", (12., 7.))?;
+    assert!((dx - 14.).abs() < 0.001 && (dy + 12.).abs() < 0.001);
+    Ok(())
+}

@@ -24,7 +24,12 @@ fn fresh() -> String {
 }
 
 impl Action {
-    pub(super) fn build(self, doc: &Document, ids: Vec<String>) -> Result<(Edit, &'static str)> {
+    pub(super) fn build(
+        self,
+        doc: &Document,
+        scene: &Scene,
+        ids: Vec<String>,
+    ) -> Result<(Edit, &'static str)> {
         let mut nodes = ids
             .iter()
             .map(|id| doc.nodes().get(id).context("选择已失效").cloned())
@@ -93,6 +98,7 @@ impl Action {
             }
             Self::Move(dx, dy) => {
                 for n in &mut nodes {
+                    let (dx, dy) = scene.parent_delta(&n.id, (dx, dy))?;
                     n.x += dx;
                     n.y += dy;
                 }
@@ -169,6 +175,13 @@ fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
             shadow.sigma *= factor;
         }
         n.appearance.blur *= factor;
+        if let Some(mask) = &mut n.appearance.mask {
+            *mask = graphics::scale_path(mask, factor)?;
+        }
+        if let Some(m) = &mut n.appearance.affine {
+            m[4] *= factor;
+            m[5] *= factor;
+        }
         match &mut n.content {
             Content::Text {
                 size, typography, ..
@@ -181,7 +194,12 @@ fn scale(doc: &Document, nodes: &mut Vec<Node>, factor: f32) -> Result<()> {
                     }
                 }
             }
-            Content::Path { d } => *d = graphics::scale_path(d, factor)?,
+            Content::Path { d, combine } => {
+                *d = graphics::scale_path(d, factor)?;
+                for operand in combine {
+                    operand.d = graphics::scale_path(&operand.d, factor)?;
+                }
+            }
             _ => {}
         }
     }

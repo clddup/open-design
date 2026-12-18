@@ -13,6 +13,8 @@ pub use typography::*;
 pub enum Content {
     Artboard,
     Frame,
+    /// A logical container with no background.
+    Group,
     Rectangle,
     Ellipse,
     Image {
@@ -31,7 +33,34 @@ pub enum Content {
     /// SVG path data in local coordinates, not a full SVG document.
     Path {
         d: String,
+        /// Apply Boolean operations to d in the given order.
+        #[serde(default)]
+        combine: Vec<PathOperand>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PathOperand {
+    pub op: BooleanOp,
+    pub d: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanOp {
+    Union,
+    Subtract,
+    Intersect,
+    Xor,
+}
+
+fn validate_path(d: &str) -> Result<()> {
+    ensure!(
+        d.starts_with(['M', 'm']) && d.len() <= 65536 && !d.contains('\0'),
+        "invalid path"
+    );
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -123,11 +152,17 @@ impl Node {
                     self.id
                 )
             }
-            Content::Path { d } => ensure!(
-                d.starts_with(['M', 'm']) && d.len() <= 65536 && !d.contains('\0'),
-                "{}: invalid path",
-                self.id
-            ),
+            Content::Path { d, combine } => {
+                validate_path(d)?;
+                ensure!(
+                    combine.len() <= 32
+                        && combine.iter().map(|op| op.d.len()).sum::<usize>() <= 65536,
+                    "invalid path budget"
+                );
+                for operand in combine {
+                    validate_path(&operand.d)?;
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -271,7 +306,10 @@ impl Document {
 }
 
 fn is_container(n: &Node) -> bool {
-    matches!(n.content, Content::Frame | Content::Artboard)
+    matches!(
+        n.content,
+        Content::Frame | Content::Group | Content::Artboard
+    )
 }
 
 fn check_ancestry<'a>(node: &Node, lookup: &impl Fn(&String) -> Option<&'a Node>) -> Result<()> {

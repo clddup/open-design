@@ -1,0 +1,170 @@
+use super::*;
+use design_core::BooleanOp;
+use skia_safe::{Matrix, PathOp, Point, RRect};
+
+pub(super) fn local(n: &Node) -> Matrix {
+    let mut m = Matrix::translate((n.x, n.y));
+    if n.appearance.rotation != 0. {
+        m.pre_rotate(
+            n.appearance.rotation,
+            Some(Point::new(n.width * 0.5, n.height * 0.5)),
+        );
+    }
+    if let Some([a, b, c, d, x, y]) = n.appearance.affine {
+        m.pre_concat(&Matrix::new_all(a, c, x, b, d, y, 0., 0., 1.));
+    }
+    m
+}
+
+// SkPath is Send but not Sync. Draw from the unique owner before publishing the scene;
+// only CPU hit tests need the lock afterwards.
+pub(super) struct SharedPath(Box<std::sync::Mutex<Path>>);
+impl SharedPath {
+    fn new(p: Path) -> Self {
+        Self(Box::new(std::sync::Mutex::new(p)))
+    }
+    pub fn drawing(&mut self) -> &Path {
+        self.0.get_mut().expect("unpublished path")
+    }
+    fn contains(&self, point: Point) -> bool {
+        self.0.lock().expect("path hit test").contains(point)
+    }
+}
+
+pub(super) struct Hit {
+    pub id: String,
+    pub name: String,
+    pub text: Option<String>,
+    pub parent: Option<usize>,
+    pub bounds: Rect,
+    inverse: Matrix,
+    pub shape: RRect,
+    pub mask: Option<SharedPath>,
+    pub path: Option<SharedPath>,
+    outline: Option<SharedPath>,
+}
+
+impl Hit {
+    pub fn new(n: &Node, parent: Option<usize>, world: &Matrix, bounds: Rect) -> Result<Self> {
+        let mask = n.appearance.mask.as_deref().map(parse_path).transpose()?;
+        let path = vector(n)?;
+        let outline = match (&path, &n.appearance.stroke) {
+            (Some(p), Some(stroke)) => {
+                let mut pen = Paint::default();
+                pen.set_style(skia_safe::paint::Style::Stroke)
+                    .set_stroke_width(2. * stroke.width);
+                let mut builder = skia_safe::PathBuilder::new();
+                skia_safe::path_utils::fill_path_with_paint(p, &pen, &mut builder, None, None);
+                Some(builder.detach())
+            }
+            _ => None,
+        };
+        let rect = Rect::from_wh(n.width, n.height);
+        let shape = match n.content {
+            Content::Ellipse => RRect::new_oval(rect),
+            Content::Path { .. } | Content::Text { .. } => RRect::new_rect(rect),
+            _ => RRect::new_rect_xy(rect, n.radius, n.radius),
+        };
+        Ok(Self {
+            id: n.id.clone(),
+            name: n.name.clone(),
+            text: match &n.content {
+                Content::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            },
+            parent,
+            bounds,
+            inverse: world.invert().context("non-invertible world transform")?,
+            mask: mask.map(SharedPath::new),
+            path: path.map(SharedPath::new),
+            outline: outline.map(SharedPath::new),
+            shape,
+        })
+    }
+
+    fn contains(&self, world: Point) -> bool {
+        if !self.bounds.contains(world) {
+            return false;
+        }
+        let p = self.inverse.map_point(world);
+        self.shape.contains_point(p)
+            && self.mask.as_ref().is_none_or(|m| m.contains(p))
+            && self.path.as_ref().is_none_or(|path| {
+                path.contains(p)
+                    || self
+                        .outline
+                        .as_ref()
+                        .is_some_and(|stroke| stroke.contains(p))
+            })
+    }
+}
+
+fn vector(n: &Node) -> Result<Option<Path>> {
+    let Content::Path { d, combine } = &n.content else {
+        return Ok(None);
+    };
+    let mut result = parse_path(d)?;
+    for operand in combine {
+        let op = match operand.op {
+            BooleanOp::Union => PathOp::Union,
+            BooleanOp::Subtract => PathOp::Difference,
+            BooleanOp::Intersect => PathOp::Intersect,
+            BooleanOp::Xor => PathOp::XOR,
+        };
+        result = result
+            .op(&parse_path(&operand.d)?, op)
+            .context("path operation failed")?;
+        ensure!(
+            result.is_finite() && result.count_points() <= 65536,
+            "invalid combined path"
+        );
+    }
+    Ok(Some(result))
+}
+
+impl Scene {
+    pub fn hit(&self, point: (f32, f32)) -> Option<&str> {
+        let p = Point::from(point);
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| {
+                let mut current = Some(*h);
+                while let Some(item) = current {
+                    if !item.contains(p) {
+                        return false;
+                    }
+                    current = item.parent.map(|i| &self.hits[i]);
+                }
+                true
+            })
+            .map(|h| h.id.as_str())
+    }
+
+    pub fn name(&self, id: &str) -> Option<&str> {
+        self.hits
+            .iter()
+            .find(|h| h.id == id)
+            .map(|h| h.name.as_str())
+    }
+
+    pub fn text(&self, id: &str) -> Option<&str> {
+        self.hits
+            .iter()
+            .find(|h| h.id == id)
+            .and_then(|h| h.text.as_deref())
+    }
+
+    pub fn parent_delta(&self, id: &str, delta: (f32, f32)) -> Result<(f32, f32)> {
+        let hit = self
+            .hits
+            .iter()
+            .find(|h| h.id == id)
+            .context("object not visible")?;
+        let Some(parent) = hit.parent else {
+            return Ok(delta);
+        };
+        let v = self.hits[parent].inverse.map_vector(delta);
+        Ok((v.x, v.y))
+    }
+}

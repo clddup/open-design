@@ -233,7 +233,7 @@ impl Host {
                 ensure!(s.design == self.current.design, "目标已切换");
                 let doc = &self.editor().doc;
                 ensure!(doc.revision() == s.base, "设计版本已经变化，请重新选择");
-                let (edit, label) = a.build(doc, s.ids)?;
+                let (edit, label) = a.build(doc, &self.editor().scene, s.ids)?;
                 assets::authorize(doc, &self.store, &self.current.id, &edit)?;
                 self.edit(s.base, edit, label)
             }
@@ -396,12 +396,6 @@ impl Editor {
         label: &str,
         task: &str,
     ) -> Result<Edit> {
-        for n in &edit.put {
-            if let Content::Path { d } = &n.content {
-                ensure!(d.len() <= 65536 && !d.contains('\0'), "无效路径");
-                graphics::parse_path(d)?;
-            }
-        }
         let (inverse, scene) = self.doc.commit(base, edit, |doc| {
             let scene = Scene::with_assets(doc, |id| store.asset(id))?;
             store.append(session, doc, edit, label, task)?;

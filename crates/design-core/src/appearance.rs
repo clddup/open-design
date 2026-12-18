@@ -3,6 +3,12 @@ use super::*;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Appearance {
+    /// Clockwise degrees around the center of the object.
+    pub rotation: f32,
+    /// Local [a,b,c,d,tx,ty] with x'=a*x+c*y+tx, y'=b*x+d*y+ty, before rotation.
+    pub affine: Option<[f32; 6]>,
+    /// SVG path in local coordinates clipping this object and its children.
+    pub mask: Option<String>,
     /// End color for a diagonal linear gradient starting with fill.
     pub gradient_to: Option<String>,
     pub stroke: Option<Stroke>,
@@ -57,6 +63,19 @@ pub fn valid_color(value: &str) -> bool {
 
 impl Appearance {
     pub(super) fn validate(&self) -> Result<()> {
+        ensure!(self.rotation.abs() <= 36000., "invalid angle");
+        if let Some([a, b, c, d, x, y]) = self.affine {
+            ensure!(
+                [a, b, c, d].iter().all(|v| v.abs() <= 64.)
+                    && (a * d - b * c).abs() >= 1e-5
+                    && x.abs() <= 1e6
+                    && y.abs() <= 1e6,
+                "invalid affine transform"
+            );
+        }
+        if let Some(mask) = &self.mask {
+            validate_path(mask)?;
+        }
         ensure!((0.0..=128.).contains(&self.blur), "invalid blur");
         ensure!(
             self.opacity.is_none_or(|v| (0.0..=1.).contains(&v)),

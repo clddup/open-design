@@ -155,6 +155,8 @@ fn asset(store: &Store, doc: &Document, id: &str) -> Result<Value> {
     );
     let mut artboard = n.clone();
     artboard.content = Content::Artboard;
+    artboard.appearance = Default::default();
+    artboard.radius = 0.;
     artboard.parent = None;
     artboard.id = format!("asset_{}", Uuid::new_v4());
     artboard.fill = "#00000000".into();

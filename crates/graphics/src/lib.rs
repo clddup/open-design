@@ -1,3 +1,5 @@
+mod geometry;
+use geometry::Hit;
 mod paint;
 mod typography;
 use anyhow::{Context, Result, ensure};
@@ -60,7 +62,7 @@ impl View {
 pub struct Scene {
     picture: Picture,
     bounds: Rect,
-    hits: Vec<(String, Rect)>,
+    hits: Vec<Hit>,
     overflow: Vec<String>,
 }
 
@@ -93,7 +95,11 @@ impl Scene {
         }
         let mut bounds = Rect::default();
         for n in children.get(&None).into_iter().flatten() {
-            bounds.join(Rect::from_xywh(n.x, n.y, n.width, n.height));
+            bounds.join(
+                geometry::local(n)
+                    .map_rect(Rect::from_wh(n.width, n.height))
+                    .0,
+            );
         }
         if bounds.is_empty() {
             bounds = Rect::from_wh(1., 1.);
@@ -112,7 +118,7 @@ impl Scene {
             hits: &mut hits,
             overflow: &mut overflow,
         };
-        painter.branch(None, bounds, (0., 0.))?;
+        painter.branch(None, bounds, None, skia_safe::Matrix::default())?;
         let picture = recorder
             .finish_recording_as_picture(None)
             .context("record scene")?;
@@ -127,27 +133,20 @@ impl Scene {
     pub fn text_overflow(&self) -> &[String] {
         &self.overflow
     }
-    pub fn hit(&self, point: (f32, f32)) -> Option<&str> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(skia_safe::Point::from(point)))
-            .map(|(id, _)| id.as_str())
-    }
-
     pub fn inside(&self, [(x, y), (u, v)]: [(f32, f32); 2]) -> impl Iterator<Item = &String> {
         self.hits
             .iter()
-            .filter(move |(_, r)| {
+            .filter(move |hit| {
+                let r = &hit.bounds;
                 r.left >= x.min(u)
                     && r.top >= y.min(v)
                     && r.right <= x.max(u)
                     && r.bottom <= y.max(v)
             })
-            .map(|(id, _)| id)
+            .map(|h| &h.id)
     }
     pub fn has(&self, id: &str) -> bool {
-        self.hits.iter().any(|(key, _)| key == id)
+        self.hits.iter().any(|h| h.id == id)
     }
     pub fn empty(&self) -> bool {
         self.hits.is_empty()
@@ -191,9 +190,9 @@ impl Scene {
         if !selected.is_empty() {
             c.translate(delta);
             let ids: std::collections::HashSet<_> = selected.iter().collect();
-            for (id, r) in &self.hits {
-                if ids.contains(id) {
-                    c.draw_rect(r, &p);
+            for h in &self.hits {
+                if ids.contains(&h.id) {
+                    c.draw_rect(h.bounds, &p);
                 }
             }
         }
@@ -243,52 +242,71 @@ struct Painter<'a, 'b> {
     images: BTreeMap<String, skia_safe::Image>,
     fonts: FontCollection,
     children: Children<'b>,
-    hits: &'a mut Vec<(String, Rect)>,
+    hits: &'a mut Vec<Hit>,
     overflow: &'a mut Vec<String>,
 }
 
 impl<'b> Painter<'_, 'b> {
-    fn branch(&mut self, parent: Option<&'b str>, clip: Rect, (x, y): (f32, f32)) -> Result<()> {
+    fn branch(
+        &mut self,
+        parent: Option<&'b str>,
+        clip: Rect,
+        index: Option<usize>,
+        matrix: skia_safe::Matrix,
+    ) -> Result<()> {
         for n in self.children.remove(&parent).unwrap_or_default() {
-            let mut world = Rect::from_xywh(x + n.x, y + n.y, n.width, n.height);
-            if !world.intersect(clip) {
+            let local = geometry::local(n);
+            let world = skia_safe::Matrix::concat(&matrix, &local);
+            let mut bounds = world.map_rect(Rect::from_wh(n.width, n.height)).0;
+            ensure!(
+                bounds.is_finite() && bounds.width() <= 1e8 && bounds.height() <= 1e8,
+                "invalid transformed bounds"
+            );
+            let visible = bounds.intersect(clip);
+            let mut hit = Hit::new(n, index, &world, bounds)?;
+            if !visible {
+                // Validate even clipped descendants before publishing a durable revision.
+                self.branch(Some(&n.id), Rect::default(), None, world)?;
                 continue;
             }
-            self.hits.push((n.id.clone(), world));
             let count = self.canvas.save();
-            self.canvas.translate((n.x, n.y));
+            self.canvas.concat(&local);
+            if let Some(mask) = &mut hit.mask {
+                self.canvas.clip_path(mask.drawing(), None, true);
+            }
             paint::layer(self.canvas, &n.appearance)?;
-            self.draw(n)?;
-            self.branch(Some(&n.id), world, (x + n.x, y + n.y))?;
+            self.draw(n, &mut hit)?;
+            let here = self.hits.len();
+            self.hits.push(hit);
+            self.branch(Some(&n.id), bounds, Some(here), world)?;
             self.canvas.restore_to_count(count);
         }
         Ok(())
     }
 
-    fn draw(&mut self, n: &Node) -> Result<()> {
+    fn draw(&mut self, n: &Node, hit: &mut Hit) -> Result<()> {
         let c = self.canvas;
         let rect = Rect::from_wh(n.width, n.height);
         let p = paint::fill(n)?;
         c.clip_rect(rect, None, false);
-        let r = skia_safe::RRect::new_rect_xy(rect, n.radius, n.radius);
         match &n.content {
             Content::Image { asset, fit } => {
-                c.clip_rrect(r, None, true);
+                c.clip_rrect(hit.shape, None, true);
                 paint::image_rect(c, &self.images[asset], rect, *fit);
             }
-            Content::Ellipse => {
-                c.draw_oval(rect, &p);
-            }
             Content::Text { .. } => self.text(n, &p)?,
-            Content::Path { d } => {
-                c.draw_path(&parse_path(d)?, &p);
-            }
-            _ => {
-                c.draw_rrect(r, &p);
-                if n.radius > 0. {
-                    c.clip_rrect(r, None, true);
+            Content::Group => {}
+            _ => match &mut hit.path {
+                Some(path) => {
+                    c.draw_path(path.drawing(), &p);
                 }
-            }
+                None => {
+                    c.draw_rrect(hit.shape, &p);
+                }
+            },
+        }
+        if n.radius > 0. && hit.path.is_none() {
+            c.clip_rrect(hit.shape, None, true);
         }
         if let Some(stroke) = &n.appearance.stroke {
             let mut outline = Paint::default();
@@ -297,16 +315,10 @@ impl<'b> Painter<'_, 'b> {
                 .set_color(paint::color(&stroke.color)?)
                 .set_style(skia_safe::paint::Style::Stroke)
                 .set_stroke_width(stroke.width * 2.);
-            match &n.content {
-                Content::Path { d } => {
-                    c.draw_path(&parse_path(d)?, &outline);
-                }
-                Content::Ellipse => {
-                    c.draw_oval(rect, &outline);
-                }
-                _ => {
-                    c.draw_rrect(r, &outline);
-                }
+            if let Some(path) = &mut hit.path {
+                c.draw_path(path.drawing(), &outline);
+            } else {
+                c.draw_rrect(hit.shape, &outline);
             }
         }
         Ok(())
