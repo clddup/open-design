@@ -1,0 +1,246 @@
+use super::*;
+use reqwest::{RequestBuilder, StatusCode};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+const MAX_MODELS: usize = 2048;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Provider {
+    #[default]
+    OpenAi,
+    Responses,
+    Anthropic,
+}
+
+impl Provider {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::Responses => "responses",
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::OpenAi => "chat/completions",
+            Self::Responses => "responses",
+            Self::Anthropic => "messages",
+        }
+    }
+
+    fn parse(name: &str) -> Result<Self> {
+        match name {
+            "openai" | "" => Ok(Self::OpenAi),
+            "responses" => Ok(Self::Responses),
+            "anthropic" => Ok(Self::Anthropic),
+            _ => anyhow::bail!("未知服务 OD_PROVIDER"),
+        }
+    }
+}
+
+fn base_url(url: &str) -> Result<Url> {
+    ensure!(
+        url.len() <= 2048 && !url.contains(char::is_whitespace),
+        "模型地址无效"
+    );
+    let mut base = Url::parse(url).context("请填写 API 地址")?;
+    ensure!(
+        base.host_str().is_some()
+            && (base.scheme() == "https" || (base.scheme() == "http" && local(&base))),
+        "仅支持 HTTPS 或本机模型"
+    );
+    ensure!(
+        base.username().is_empty()
+            && base.password().is_none()
+            && base.query().is_none()
+            && base.fragment().is_none(),
+        "地址不可包含凭据或查询参数"
+    );
+    let path = base.path().trim_end_matches('/');
+    let root = [Provider::OpenAi, Provider::Responses, Provider::Anthropic]
+        .into_iter()
+        .find_map(|p| path.strip_suffix(&format!("/{}", p.path())))
+        .unwrap_or(path);
+    let directory = if root.is_empty() {
+        "/v1/".into()
+    } else {
+        format!("{root}/")
+    };
+    base.set_path(&directory);
+    Ok(base)
+}
+
+fn local(url: &Url) -> bool {
+    matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+}
+
+#[derive(Deserialize)]
+struct Page {
+    data: Vec<Model>,
+    #[serde(default)]
+    has_more: bool,
+    last_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    id: String,
+}
+
+impl Gateway {
+    pub fn connect(name: &str, url: &str, key: String, current: Option<&Self>) -> Result<Self> {
+        let provider = Provider::parse(name)?;
+        let base = base_url(url)?;
+        let key = match current {
+            Some(old)
+                if key.is_empty()
+                    && old.base == base
+                    && (old.provider == Provider::Anthropic)
+                        == (provider == Provider::Anthropic) =>
+            {
+                old.key.clone()
+            }
+            _ => key,
+        };
+        ensure!(local(&base) || !key.is_empty(), "请填写 API Key");
+        ensure!(
+            key.len() <= 8192 && key.bytes().all(|c| c.is_ascii_graphic()),
+            "API Key 格式无效"
+        );
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(180))
+            .build()?;
+        Ok(Self {
+            provider,
+            base,
+            key,
+            client,
+            models: Vec::new(),
+        })
+    }
+
+    pub fn settings(&self) -> (Provider, String, bool) {
+        (
+            self.provider,
+            self.base.as_str().trim_end_matches('/').into(),
+            !self.key.is_empty(),
+        )
+    }
+
+    pub(super) fn authorize(&self, req: RequestBuilder) -> RequestBuilder {
+        match self.provider {
+            Provider::Anthropic => req
+                .header("x-api-key", &self.key)
+                .header("anthropic-version", "2023-06-01"),
+            _ if !self.key.is_empty() => req.bearer_auth(&self.key),
+            _ => req,
+        }
+    }
+
+    pub async fn discover(&self) -> Result<Vec<String>> {
+        let mut models = BTreeSet::new();
+        let mut url = self.base.join("models")?;
+        for _ in 0..32 {
+            let page = self.page(url.clone()).await?;
+            let before = models.len();
+            for model in page.data {
+                ensure!(valid_id(&model.id), "模型名称无效");
+                models.insert(model.id);
+            }
+            ensure!(models.len() <= MAX_MODELS, "模型列表过长");
+            if !page.has_more {
+                ensure!(!models.is_empty(), "未找到模型");
+                return Ok(models.into_iter().collect());
+            }
+            ensure!(models.len() > before, "模型列表分页重复");
+            let cursor = page.last_id.context("模型列表缺少分页标识")?;
+            ensure!(valid_id(&cursor), "分页标识无效");
+            url.query_pairs_mut()
+                .clear()
+                .append_pair("after_id", &cursor);
+        }
+        anyhow::bail!("模型列表页数过多")
+    }
+
+    async fn page(&self, url: Url) -> Result<Page> {
+        let mut res = self
+            .authorize(self.client.get(url))
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("无法连接服务"))?;
+        match res.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                anyhow::bail!("请检查 API Key 或权限")
+            }
+            StatusCode::NOT_FOUND => anyhow::bail!("服务不支持模型列表"),
+            code if !code.is_success() => anyhow::bail!("获取失败 · HTTP {}", code.as_u16()),
+            _ => {}
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = res.chunk().await.context("模型列表传输中断")? {
+            ensure!(data.len() + chunk.len() <= 2 * 1024 * 1024, "模型列表过大");
+            data.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&data).context("无法识别模型列表")
+    }
+
+    pub fn with_models(mut self, models: &str) -> Result<Self> {
+        self.models = models
+            .split(',')
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
+            .collect();
+        ensure!(!self.models.is_empty(), "请选择模型");
+        ensure!(
+            self.models.len() <= MAX_MODELS && self.models.iter().all(|m| valid_id(m)),
+            "模型列表无效"
+        );
+        Ok(self)
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && !id.contains([','])
+        && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bases_preserve_proxy_prefix_and_never_forward_a_saved_secret_to_another_service() {
+        let gateway = Gateway::new(
+            "openai",
+            "https://example.test/proxy/v1/chat/completions/",
+            "fixture".into(),
+            "one",
+        )
+        .unwrap();
+        assert_eq!(gateway.settings().1, "https://example.test/proxy/v1");
+        let connect =
+            |provider, url| Gateway::connect(provider, url, String::new(), Some(&gateway));
+        let responses = connect("responses", "https://example.test/proxy/v1").unwrap();
+        assert_eq!(
+            responses
+                .base
+                .join(responses.provider.path())
+                .unwrap()
+                .as_str(),
+            "https://example.test/proxy/v1/responses"
+        );
+        assert!(connect("openai", "https://other.test/proxy/v1").is_err());
+        assert!(connect("openai", "https://example.test/another/v1").is_err());
+        assert!(connect("anthropic", "https://example.test/proxy/v1").is_err());
+        assert_eq!(
+            base_url("https://example.test").unwrap().as_str(),
+            "https://example.test/v1/"
+        );
+    }
+}

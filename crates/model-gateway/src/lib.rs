@@ -4,21 +4,17 @@ use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod catalog;
 mod stream;
+pub use catalog::Provider;
 
 #[derive(Clone)]
 pub struct Gateway {
     provider: Provider,
-    endpoint: Url,
+    base: Url,
     key: String,
     client: Client,
     pub models: Vec<String>,
-}
-
-#[derive(Clone, Copy)]
-enum Provider {
-    OpenAi,
-    Anthropic,
 }
 
 pub struct Prompt<'a> {
@@ -40,52 +36,11 @@ impl Gateway {
     }
 
     pub fn new(name: &str, url: &str, key: String, models: &str) -> Result<Self> {
-        let provider = match name {
-            "openai" | "" => Provider::OpenAi,
-            "anthropic" => Provider::Anthropic,
-            _ => anyhow::bail!("未知服务 OD_PROVIDER"),
-        };
-        let models = model_names(models)?;
-        ensure!(
-            url.len() <= 2048 && !url.contains(char::is_whitespace),
-            "模型地址无效"
-        );
-        let endpoint = Url::parse(url).context("请配置完整的 OD_API_URL")?;
-        let local = matches!(
-            endpoint.host_str(),
-            Some("127.0.0.1" | "[::1]" | "localhost")
-        );
-        ensure!(
-            endpoint.scheme() == "https" || (endpoint.scheme() == "http" && local),
-            "仅支持 HTTPS 或本机模型"
-        );
-        ensure!(
-            endpoint.username().is_empty()
-                && endpoint.password().is_none()
-                && endpoint.query().is_none()
-                && endpoint.fragment().is_none(),
-            "地址不可包含凭据或查询参数"
-        );
-        ensure!(local || !key.is_empty(), "请填写 API Key");
-        ensure!(
-            key.len() <= 8192 && key.bytes().all(|c| c.is_ascii_graphic()),
-            "API Key 格式无效"
-        );
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(180))
-            .build()?;
-        Ok(Self {
-            provider,
-            endpoint,
-            key,
-            client,
-            models,
-        })
+        Self::connect(name, url, key, None)?.with_models(models)
     }
 
     pub fn label(&self) -> String {
-        self.endpoint.origin().ascii_serialization()
+        self.base.origin().ascii_serialization()
     }
 
     pub async fn generate(&self, prompt: Prompt<'_>, on_text: impl FnMut(&str)) -> Result<Answer> {
@@ -114,24 +69,26 @@ impl Gateway {
             self.models.iter().any(|m| m == prompt.model),
             "未配置的模型"
         );
-        let mut request = self.client.post(self.endpoint.clone());
+        let request = self.authorize(self.client.post(self.base.join(self.provider.path())?));
         let mut content =
             vec![json!({"type":"text","text":serde_json::to_string(prompt.context)?})];
         let mut body = match self.provider {
             Provider::OpenAi => {
-                if !self.key.is_empty() {
-                    request = request.bearer_auth(&self.key);
-                }
                 for png in prompt.images {
                     content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}));
                 }
                 json!({"model":prompt.model,"stream":true,
                     "messages":[{"role":"system","content":prompt.instructions},{"role":"user","content":content}]})
             }
+            Provider::Responses => {
+                content[0]["type"] = json!("input_text");
+                for png in prompt.images {
+                    content.push(json!({"type":"input_image","image_url":format!("data:image/png;base64,{png}")}));
+                }
+                json!({"model":prompt.model,"stream":true,"store":false,
+                    "instructions":prompt.instructions,"input":[{"role":"user","content":content}]})
+            }
             Provider::Anthropic => {
-                request = request
-                    .header("x-api-key", &self.key)
-                    .header("anthropic-version", "2023-06-01");
                 for png in prompt.images {
                     content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}));
                 }
@@ -154,6 +111,10 @@ impl Gateway {
                 body["parallel_tool_calls"] = json!(false);
                 body["tools"] = json!([{"type":"function","function":{"name":"design","description":description,"parameters":schema}}]);
             }
+            Provider::Responses => {
+                body["parallel_tool_calls"] = json!(false);
+                body["tools"] = json!([{"type":"function","name":"design","description":description,"parameters":schema,"strict":false}]);
+            }
             Provider::Anthropic => {
                 body["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});
                 body["tools"] =
@@ -161,22 +122,4 @@ impl Gateway {
             }
         }
     }
-}
-
-fn model_names(models: &str) -> Result<Vec<String>> {
-    let models: Vec<_> = models
-        .split(',')
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(str::to_owned)
-        .collect();
-    ensure!(!models.is_empty(), "请设置模型名称");
-    ensure!(
-        models.len() <= 32
-            && models
-                .iter()
-                .all(|m| m.len() <= 256 && !m.contains(char::is_control)),
-        "模型列表无效"
-    );
-    Ok(models)
 }

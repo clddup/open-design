@@ -56,6 +56,7 @@ struct Run {
 
 pub(super) struct Jobs {
     gateway: Result<Gateway>,
+    discovery: Option<JoinHandle<()>>,
     executable: PathBuf,
     pub(super) runtime: Runtime,
     active: HashMap<String, Run>,
@@ -64,6 +65,7 @@ pub(super) struct Jobs {
 #[derive(Default)]
 pub struct Activity {
     pub service: String,
+    pub connection: Option<(Provider, String, bool)>,
     pub models: Vec<String>,
     pub running: Vec<String>,
     pub current_run: Option<String>,
@@ -72,6 +74,33 @@ pub struct Activity {
 }
 
 impl Jobs {
+    pub(super) fn connect(&self, provider: &str, endpoint: &str, key: String) -> Result<Gateway> {
+        Gateway::connect(provider, endpoint, key, self.gateway.as_ref().ok())
+    }
+
+    pub(super) fn discover(
+        &mut self,
+        provider: Provider,
+        endpoint: String,
+        key: String,
+        reply: mpsc::Sender<Result<Vec<String>>>,
+    ) {
+        if let Some(previous) = self.discovery.take() {
+            previous.abort();
+        }
+        let service = self.connect(provider.name(), &endpoint, key);
+        self.discovery = Some(self.runtime.spawn(async move {
+            let result = async {
+                tokio::time::timeout(std::time::Duration::from_secs(12), service?.discover())
+                    .await
+                    .context("获取模型超时")?
+            }
+            .await;
+            // Closing or changing the form drops the receiver for this exact query.
+            let _ = reply.send(result);
+        }));
+    }
+
     pub(super) fn set_gateway(&mut self, gateway: Gateway) {
         self.gateway = Ok(gateway);
     }
@@ -81,6 +110,7 @@ impl Jobs {
             .with_file_name(format!("od-agent{}", std::env::consts::EXE_SUFFIX));
         Ok(Self {
             gateway: Gateway::from_env(),
+            discovery: None,
             executable,
             runtime: tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -95,6 +125,7 @@ impl Jobs {
         match &self.gateway {
             Ok(g) => {
                 a.service = g.label();
+                a.connection = Some(g.settings());
                 a.models = g.models.clone();
             }
             Err(e) => a.service = e.to_string(),

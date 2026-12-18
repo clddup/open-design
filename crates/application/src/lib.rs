@@ -16,11 +16,18 @@ mod package;
 pub use assets::Reference;
 mod share;
 pub use agent::{Activity, Request};
+pub use model_gateway::Provider;
 pub use share::Access;
 mod editing;
 pub use editing::{Action, Selection};
 
 pub enum Command {
+    Discover {
+        provider: Provider,
+        endpoint: String,
+        key: String,
+        reply: std::sync::mpsc::Sender<Result<Vec<String>>>,
+    },
     Configure {
         provider: String,
         endpoint: String,
@@ -202,18 +209,21 @@ impl Host {
 
     pub fn handle(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::Discover {
+                provider,
+                endpoint,
+                key,
+                reply,
+            } => {
+                self.jobs.discover(provider, endpoint, key, reply);
+                Ok(())
+            }
             Command::Configure {
                 provider,
                 endpoint,
                 models,
                 key,
-            } => {
-                ensure!(!self.running(), "请等待任务结束再切换服务");
-                self.jobs.set_gateway(model_gateway::Gateway::new(
-                    &provider, &endpoint, key, &models,
-                )?);
-                Ok(())
-            }
+            } => self.replace_service(&provider, &endpoint, key, &models),
             Command::Reference(id, r) => self.reference(&id, r),
             Command::Grant {
                 design,
@@ -231,14 +241,7 @@ impl Host {
             Command::Switch(id) => self.switch(&id),
             Command::Properties(c) => self.store.update(&c),
             Command::View(id, view) => self.store.save_view(&id, view),
-            Command::Change(s, a) => {
-                ensure!(s.design == self.current.design, "目标已切换");
-                let doc = &self.editor().doc;
-                ensure!(doc.revision() == s.base, "设计版本已经变化，请重新选择");
-                let (edit, label) = a.build(doc, &self.editor().scene, s.ids)?;
-                assets::authorize(doc, &self.store, &self.current.id, &edit)?;
-                self.edit(s.base, edit, label)
-            }
+            Command::Change(s, a) => self.change(s, a),
             Command::Undo => self.history(true),
             Command::Redo => self.history(false),
             Command::Preview(revision) => self.preview_revision(revision),
@@ -246,6 +249,31 @@ impl Host {
             Command::Export(path, format) => self.export(path, format),
             Command::Import(path) => self.import(&path),
         }
+    }
+
+    fn replace_service(
+        &mut self,
+        provider: &str,
+        endpoint: &str,
+        key: String,
+        models: &str,
+    ) -> Result<()> {
+        ensure!(!self.running(), "请等待任务结束再切换服务");
+        let service = self
+            .jobs
+            .connect(provider, endpoint, key)?
+            .with_models(models)?;
+        self.jobs.set_gateway(service);
+        Ok(())
+    }
+
+    fn change(&mut self, s: Selection, a: Action) -> Result<()> {
+        ensure!(s.design == self.current.design, "目标已切换");
+        let doc = &self.editor().doc;
+        ensure!(doc.revision() == s.base, "设计版本已经变化，请重新选择");
+        let (edit, label) = a.build(doc, &self.editor().scene, s.ids)?;
+        assets::authorize(doc, &self.store, &self.current.id, &edit)?;
+        self.edit(s.base, edit, label)
     }
 
     fn preview_revision(&mut self, revision: Option<u64>) -> Result<()> {

@@ -47,6 +47,66 @@ impl Stream {
         Ok(())
     }
 
+    fn responses(&mut self, event: &Value) -> Result<()> {
+        match event["type"].as_str() {
+            Some("response.output_text.delta" | "response.refusal.delta") => {
+                self.text
+                    .push_str(event["delta"].as_str().context("text delta")?);
+            }
+            Some("response.failed" | "response.incomplete" | "error") => {
+                anyhow::bail!("模型未完成响应")
+            }
+            Some("response.completed") => {
+                self.completed_response(&event["response"])?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn completed_response(&mut self, response: &Value) -> Result<()> {
+        ensure!(response["status"] == "completed", "incomplete response");
+        // Only the completed envelope can authorize a tool invocation. Partial JSON is never executed.
+        let mut text = String::new();
+        for item in response["output"]
+            .as_array()
+            .context("missing response output")?
+        {
+            match item["type"].as_str() {
+                Some("function_call") => {
+                    ensure!(
+                        self.name.is_empty() && item["name"] == "design",
+                        "unexpected tool"
+                    );
+                    ensure!(
+                        item["status"].is_null() || item["status"] == "completed",
+                        "incomplete call"
+                    );
+                    self.name = "design".into();
+                    self.args = item["arguments"]
+                        .as_str()
+                        .context("missing arguments")?
+                        .into();
+                    ensure!(!self.args.is_empty(), "empty arguments");
+                }
+                Some("message") => {
+                    for part in item["content"].as_array().context("message content")? {
+                        if let Some(t) = part["text"].as_str().or_else(|| part["refusal"].as_str())
+                        {
+                            text.push_str(t);
+                        }
+                    }
+                }
+                Some("reasoning") => {}
+                _ => anyhow::bail!("unexpected response output"),
+            }
+        }
+        ensure!(text.starts_with(&self.text), "inconsistent response text");
+        self.text = text;
+        self.complete = true;
+        Ok(())
+    }
+
     fn anthropic(&mut self, event: &Value) -> Result<()> {
         let block = &event["content_block"];
         let delta = &event["delta"];
@@ -133,6 +193,7 @@ pub(super) async fn read(
                 Provider::Anthropic if event["type"] == "message_stop" => return stream.finish(),
                 Provider::Anthropic => stream.anthropic(&event)?,
                 Provider::OpenAi => stream.openai(&event)?,
+                Provider::Responses => stream.responses(&event)?,
             }
             ensure!(
                 stream.text.len() + stream.args.len() < WIRE_LIMIT / 2,
@@ -140,6 +201,9 @@ pub(super) async fn read(
             );
             if stream.text.len() > previous {
                 update(&stream.text[previous..]);
+            }
+            if matches!(provider, Provider::Responses) && stream.complete {
+                return stream.finish();
             }
         }
         buffer.drain(..start);
@@ -157,6 +221,18 @@ mod tests {
         s.openai(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"design","arguments":"{}"}}]}}]})).unwrap();
         assert!(s.finish().is_err());
     }
+    #[test]
+    fn responses_requires_complete_single_tool() {
+        let mut s = Stream::default();
+        s.responses(&json!({"type":"response.function_call_arguments.delta","delta":"{}"}))
+            .unwrap();
+        assert!(s.finish().is_err());
+        let call = json!({"type":"function_call","name":"design","arguments":"{}"});
+        let mut s = Stream::default();
+        assert!(s.responses(&json!({"type":"response.completed","response":{"status":"completed","output":[call,call]}})).is_err());
+        assert!(s.finish().is_err());
+    }
+
     #[test]
     fn anthropic_tool_requires_matching_index() {
         let mut s = Stream::default();

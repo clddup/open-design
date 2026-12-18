@@ -1,0 +1,56 @@
+use application::{Command, Host, Provider};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+#[test]
+fn host_fetches_and_deduplicates_models_without_overwriting_the_active_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::open(dir.path()).unwrap();
+    let previous = host.snapshot().unwrap().activity.models;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!(
+        "http://{}/proxy/v1/responses",
+        listener.local_addr().unwrap()
+    );
+    let provider = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let headers = BufReader::new(&stream)
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(headers[0], "GET /proxy/v1/models HTTP/1.1");
+        assert!(
+            headers
+                .iter()
+                .any(|s| s.to_lowercase() == "authorization: bearer fixture")
+        );
+        let body = r#"{"data":[{"id":"two"},{"id":"one"},{"id":"one"}]}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+    let (reply, rx) = mpsc::channel();
+    host.handle(Command::Discover {
+        provider: Provider::Responses,
+        endpoint,
+        key: "fixture".into(),
+        reply,
+    })
+    .unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(4)).unwrap().unwrap(),
+        ["one", "two"]
+    );
+    provider.join().unwrap();
+    assert_eq!(host.snapshot().unwrap().activity.models, previous);
+}
