@@ -103,6 +103,36 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete(&mut self, id: &str) -> Result<String> {
+        let tx = self.db.transaction()?;
+        let design: String = tx
+            .query_row("SELECT design FROM conversations WHERE id=?", [id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .context("会话不存在")?;
+        for table in ["messages", "attachments", "sent_attachments"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE conversation=?"), [id])?;
+        }
+        ensure!(
+            tx.execute("DELETE FROM conversations WHERE id=?", [id])? == 1,
+            "会话不存在"
+        );
+        let shared: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM conversations WHERE design=?",
+            [&design],
+            |row| row.get(0),
+        )?;
+        if shared == 0 {
+            tx.execute("DELETE FROM history_v1 WHERE design=?", [&design])?;
+            tx.execute("DELETE FROM edits WHERE design=?", [&design])?;
+            tx.execute("DELETE FROM snapshots WHERE design=?", [&design])?;
+            tx.execute("DELETE FROM designs WHERE id=?", [&design])?;
+        }
+        tx.commit()?;
+        Ok(design)
+    }
+
     pub fn update(&self, c: &Conversation) -> Result<()> {
         ensure!(
             !c.title.trim().is_empty() && c.title.len() <= 512,

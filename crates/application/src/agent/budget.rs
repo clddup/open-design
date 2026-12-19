@@ -5,10 +5,18 @@ use std::collections::VecDeque;
 
 const INITIAL: usize = 16;
 const AFTER_EDIT: usize = 6;
+pub(super) const FIRST_BATCH: usize = 8;
+// Follow-up work is dynamic; this is a safety ceiling, not a fixed phase size.
+pub(super) const FOLLOWUP_BATCH: usize = 256;
 pub(super) const RECENT_COMMITS: usize = 6;
 
+pub(super) fn batch_limit(empty: bool) -> usize {
+    if empty { FIRST_BATCH } else { FOLLOWUP_BATCH }
+}
+
 #[derive(PartialEq)]
-pub(super) enum Read {
+pub(super) enum Operation {
+    Edit,
     Inspect(Vec<String>),
     Review(review::Key),
     Browse(usize),
@@ -21,9 +29,13 @@ pub(super) fn targets(ids: &[String]) -> Vec<String> {
     key
 }
 
-impl Read {
+impl Operation {
     pub fn key(step: &Step) -> Option<Self> {
         match step {
+            Step::Execute(Tool::Edit { .. }) => Some(Self::Edit),
+            Step::Retry(issue) if issue.path == "edit" || issue.path.starts_with("edit.") => {
+                Some(Self::Edit)
+            }
             Step::Execute(Tool::Inspect { ids }) => Some(Self::Inspect(targets(ids))),
             Step::Execute(Tool::Review { ids, domain }) => {
                 Some(Self::Review(review::key(*domain, ids)))
@@ -41,8 +53,9 @@ pub(super) struct Budget {
     pub recovered_revision: Option<u64>,
     commits: VecDeque<Value>,
     revision: Option<u64>,
-    reads: VecDeque<Read>,
+    reads: VecDeque<Operation>,
     repeats: usize,
+    rejected: Vec<Value>,
 }
 
 impl Budget {
@@ -56,14 +69,33 @@ impl Budget {
             revision: None,
             reads: VecDeque::new(),
             repeats: 0,
+            rejected: Vec::new(),
         }
     }
 
+    fn stalled(&self) -> bool {
+        // A first write gets five attempts. After progress, allow the normal six-turn window.
+        let limit = if self.commits.is_empty() {
+            5
+        } else {
+            AFTER_EDIT
+        };
+        self.rejected.len() >= limit
+            || matches!(self.rejected.as_slice(),
+            [.., a, b, c, d] if a == c && b == d && a["path"].is_string() && b["path"].is_string())
+    }
+
     pub fn available(&self) -> bool {
-        self.used < self.limit && self.repeats < 2
+        self.used < self.limit && self.repeats < 2 && !self.stalled()
     }
 
     pub fn pause(&self) -> String {
+        if self.stalled() {
+            return format!(
+                "同一画布版本已有 {} 次编辑被拒绝，已暂停。已提交的修改已保留。可缩小任务范围或更换模型后继续。",
+                self.rejected.len()
+            );
+        }
         if self.repeats >= 2 {
             return "模型在同一版本重复读取相同内容，已暂停。已提交的修改已保留。".into();
         }
@@ -72,10 +104,11 @@ impl Budget {
 
     // Only a receipt from the host's edit transaction can extend this run.
     // A user edit or concurrent run may advance the revision without such a receipt.
-    pub fn record(&mut self, read: Option<Read>, context: &Value) -> Result<()> {
+    pub fn record(&mut self, operation: Option<Operation>, context: &Value) -> Result<()> {
         let revision = context["revision"].as_u64().context("缺少画布版本")?;
         if self.revision.replace(revision) != Some(revision) {
             self.reads.clear();
+            self.rejected.clear();
         }
         self.repeats = 0;
         let result = &context["last_tool_result"];
@@ -90,7 +123,15 @@ impl Budget {
                 fields.remove("child_layout");
             }
             self.commits.push_back(summary);
-        } else if let Some(key) = read.filter(|_| result.get("failed").is_none()) {
+        } else if operation == Some(Operation::Edit) {
+            if result.get("failed").is_some() {
+                // Never replay rejected payloads, model prose or arbitrary error strings.
+                let expected = result["expected"].as_str().filter(|s| s.len() <= 96);
+                let path = result["path"].as_str().filter(|s| s.len() <= 256);
+                self.rejected
+                    .push(json!({"code":result["code"],"path":path,"expected":expected}));
+            }
+        } else if let Some(key) = operation.filter(|_| result.get("failed").is_none()) {
             self.repeats = self.reads.iter().filter(|r| **r == key).count();
             if self.reads.len() == 6 {
                 self.reads.pop_front();
@@ -107,6 +148,7 @@ impl Budget {
         progress["remaining_after_this"] = json!(self.limit - self.used);
         progress["recent_commits"] = json!(self.commits);
         progress["repeated_read"] = json!(self.repeats > 0);
+        progress["recent_edit_errors"] = json!(self.rejected);
     }
 }
 
@@ -127,7 +169,7 @@ mod tests {
             if index == 3 {
                 ids.reverse();
             }
-            let read = Read::key(&Step::Execute(Tool::Review { ids, domain }));
+            let read = Operation::key(&Step::Execute(Tool::Review { ids, domain }));
             budget.record(read, &context)?;
             assert_eq!(budget.available(), index < 4);
             if budget.available() {

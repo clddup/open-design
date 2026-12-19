@@ -163,7 +163,9 @@ async fn unknown_function_is_not_dispatched_as_an_edit() -> Result<()> {
     let f = connected(Provider::OpenAi).await?;
     let call = json!({"index":0,"function":{"name":"unknown","arguments":"{}"}});
     let event = json!({"choices":[{"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
-    assert!(f.finish(vec![event]).await?.0.is_err());
+    let error = f.finish(vec![event]).await?.0.unwrap_err();
+    assert!(error.is::<ToolCallProtocolError>());
+    assert!(error.to_string().contains("未注册操作"));
     Ok(())
 }
 
@@ -208,15 +210,13 @@ async fn responses_requires_one_complete_call() -> Result<()> {
     ] {
         let frame =
             json!({"type":"response.completed","response":{"status":"completed","output":output}});
-        assert!(
-            connected(Provider::Responses)
-                .await?
-                .finish(vec![frame])
-                .await?
-                .0
-                .is_err(),
-            "{output}"
-        );
+        let error = connected(Provider::Responses)
+            .await?
+            .finish(vec![frame])
+            .await?
+            .0
+            .unwrap_err();
+        assert!(!error.to_string().is_empty(), "{output}");
     }
     Ok(())
 }

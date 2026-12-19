@@ -410,7 +410,8 @@ impl Run {
             "selected":focus.selected,"selected_ids":focus.ids,"selection_descendants":focus.contents(),
             "only_edit_selection":self.restrict,"nodes":nodes,"region_objects":region_objects,
             "resolved_geometry":inspect::geometry(&e.doc,&focus),
-            "run_progress":{"reworked_ids":self.rework.ids(self.base)},
+            "run_progress":{"reworked_ids":self.rework.ids(self.base),
+                "batch_limit":budget::batch_limit(e.doc.nodes().is_empty())},
             "recent_reads":self.reads.previous(result),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,"text_contrast":contrast,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
@@ -458,6 +459,9 @@ impl Run {
             }) => {
                 let mut edit = changes.into_edit(&e.doc)?;
                 icons::append(&mut edit, icons)?;
+                let limit = budget::batch_limit(e.doc.nodes().is_empty());
+                let count = edit.put.len() + edit.remove.len();
+                ensure!(count <= limit, progress::BatchLimitError { count, limit });
                 self.apply_changes(e, store, task, label, edit)
             }
         }

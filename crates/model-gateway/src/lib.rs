@@ -12,8 +12,8 @@ mod options;
 pub use options::{Effort, ModelOptions};
 mod stream;
 mod transport;
-pub use catalog::{Model, Provider};
-pub use stream::{OutputLimit, Update};
+pub use catalog::{Model, ModelTransport, Provider};
+pub use stream::{OutputLimit, ToolCallProtocolError, Update};
 
 #[derive(Clone)]
 pub struct Gateway {

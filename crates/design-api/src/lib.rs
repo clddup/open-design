@@ -36,11 +36,11 @@ pub enum Tool {
     },
     /// Load focused creative guidance if useful. This does not change the design.
     Guidance { domain: Domain },
-    /// Commit one atomic batch. For moves or resizes use e.g. {"changes":[{"id":"existing-id","width":160}]}. For other edits use changes.put with complete nodes or changes.remove with IDs.
+    /// Commit one atomic batch. Pass changes as JSON, not a string. Use changes.put for complete nodes (including changes to z, fill or text) and changes.remove for IDs. Put icons as a top-level sibling of changes, never inside changes or content.kind="icon". The array form allows ONLY id plus x, y, width or height, e.g. {"changes":[{"id":"existing-id","width":160}]}.
     Edit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
-        /// Use one format per call. Omit unchanged properties in adjustments and unused lists in batches.
+        /// Use one format per call. The object form may contain only put and/or remove; icons is a sibling field, never changes.icons. Omit unchanged properties in adjustments and unused lists in batches.
         changes: Changes,
         /// Optional line icons, converted to editable paths in this same batch. Use changes:{} for icons alone.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

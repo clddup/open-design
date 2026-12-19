@@ -1,6 +1,6 @@
 use super::*;
 
-fn large_board() -> Value {
+fn large_nodes() -> Vec<Value> {
     let mut nodes = vec![
         json!({"id":"board","name":"Overview","x":-200,"y":50,"width":600,"height":320,
             "fill":"#ffffff","z":0,"content":{"kind":"artboard"}}),
@@ -16,14 +16,17 @@ fn large_board() -> Value {
             "width":100,"height":1,"fill":"#112233","z":i,"content":{"kind":"rectangle"}
         })
     }));
-    tool("edit", json!({"changes":{"put":nodes}}))
+    nodes
 }
 
 fn setup() -> (Host, TcpListener, PathBuf) {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {
-        let (stream, _) = author_request(&listener);
-        serve(stream, vec![large_board()]);
+        let nodes = large_nodes();
+        for chunk in nodes.chunks(8) {
+            let (stream, _) = author_request(&listener);
+            serve(stream, vec![tool("edit", json!({"changes":{"put":chunk}}))]);
+        }
         let (stream, _) = author_request(&listener);
         serve(
             stream,
@@ -43,6 +46,7 @@ fn setup() -> (Host, TcpListener, PathBuf) {
 #[test]
 fn drawn_region_locates_layers_beyond_the_sample_and_tracks_edits() {
     let (mut host, listener, path) = setup();
+    let base = host.snapshot().unwrap().revision;
     let mut req = request(&host, "把这里的标题右移");
     req.region = Some([105., 128., 20., 20.]);
     host.handle(Command::Send(req)).unwrap();
@@ -75,7 +79,7 @@ fn drawn_region_locates_layers_beyond_the_sample_and_tracks_edits() {
         region["items"][0],
         json!({"id":"z-title","parent":"z-panel","world_xywh":[110.,132.,80.,24.]})
     );
-    assert_eq!(after["revision"], 3);
+    assert_eq!(after["revision"], base + 1);
     let items = after["region_objects"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["id"], "z-panel");
@@ -85,6 +89,7 @@ fn drawn_region_locates_layers_beyond_the_sample_and_tracks_edits() {
 #[test]
 fn dense_region_is_bounded_and_does_not_expand_edit_permissions() {
     let (mut host, listener, path) = setup();
+    let base = host.snapshot().unwrap().revision;
     let mut req = request(&host, "仅调整已选标题");
     req.scope.ids.push("z-title".into());
     req.restrict = true;
@@ -111,12 +116,13 @@ fn dense_region_is_bounded_and_does_not_expand_edit_permissions() {
     assert_eq!(ctx["selected"][0]["id"], "z-title");
     assert_eq!(ctx["only_edit_selection"], true);
     assert!(rejected["last_tool_result"]["failed"].is_string());
-    assert_eq!(rejected["revision"], 2);
+    assert_eq!(rejected["revision"], base);
 }
 
 #[test]
 fn selected_panel_includes_its_contents_before_any_inspection() {
     let (mut host, listener, path) = setup();
+    let base = host.snapshot().unwrap().revision;
     let mut req = request(&host, "把选中的侧栏标题右移");
     req.scope.ids.push("z-panel".into());
     req.restrict = true;
@@ -133,7 +139,7 @@ fn selected_panel_includes_its_contents_before_any_inspection() {
     });
     until(&mut host, |h| !h.running());
     let (before, after) = provider.join().unwrap();
-    assert_eq!(host.snapshot().unwrap().revision, 3);
+    assert_eq!(host.snapshot().unwrap().revision, base + 1);
     drop(host);
     fs::remove_dir_all(path).unwrap();
     for (ctx, x) in [(before, 10.), (after, 72.)] {
@@ -158,6 +164,7 @@ fn selected_panel_includes_its_contents_before_any_inspection() {
 #[test]
 fn large_selection_retains_every_live_id_but_not_deleted_targets() {
     let (mut host, listener, path) = setup();
+    let base = host.snapshot().unwrap().revision;
     let mut req = request(&host, "只删除最后一条");
     let mut ids: Vec<_> = (0..130).map(|i| format!("line-{i:03}")).collect();
     req.scope.ids = ids.clone();
@@ -182,7 +189,7 @@ fn large_selection_retains_every_live_id_but_not_deleted_targets() {
     ids.pop();
     assert_eq!(after["selected_ids"], json!(ids));
     assert_eq!(after["only_edit_selection"], true);
-    assert_eq!(after["revision"], 3);
+    assert_eq!(after["revision"], base + 1);
 }
 
 #[test]

@@ -469,13 +469,14 @@ fn review_cannot_execute_an_unexpected_tool_call() {
 }
 #[path = "roundtrip/budget.rs"]
 mod budget;
-
 #[path = "roundtrip/observations.rs"]
 mod observations;
 #[path = "roundtrip/preview.rs"]
 mod preview;
 #[path = "roundtrip/region.rs"]
 mod region;
+#[path = "roundtrip/repairs.rs"]
+mod repairs;
 #[path = "roundtrip/review.rs"]
 mod review;
 

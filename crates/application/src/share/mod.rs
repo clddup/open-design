@@ -36,10 +36,18 @@ impl Access {
     pub fn configuration(&self) -> Result<String> {
         let executable = std::env::current_exe()?
             .with_file_name(format!("od-mcp{}", std::env::consts::EXE_SUFFIX));
+        let env = std::collections::BTreeMap::from([
+            ("OD_MCP_PORT", self.port.to_string()),
+            ("OD_MCP_CAPABILITY", self.capability.clone()),
+            // Some MCP clients clear the environment, but Winsock needs SystemRoot.
+            #[cfg(windows)]
+            (
+                "SystemRoot",
+                std::env::var("SystemRoot").context("缺少 Windows 系统目录")?,
+            ),
+        ]);
         Ok(serde_json::to_string_pretty(
-            &json!({"mcpServers":{"opendesign":{
-                "command":executable,"env":{"OD_MCP_PORT":self.port.to_string(),"OD_MCP_CAPABILITY":self.capability}
-            }}}),
+            &json!({"mcpServers":{"opendesign":{"command": executable, "env": env}}}),
         )?)
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use application::{Configuration, Model, Provider, Service, ServiceId};
+use application::{Configuration, Model, ModelTransport, Provider, Service, ServiceId};
 mod picker;
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -270,15 +270,12 @@ impl Form {
         if address_changed {
             self.key.clear();
         }
-        let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
-            .iter()
-            .any(|s| self.endpoint.starts_with(s));
-        let auto =
-            saved || (local && self.key.is_empty()) || (!self.key.is_empty() && !address_changed);
-        self.reset(
-            auto && !self.endpoint.trim().is_empty(),
-            address_changed || previous != self.provider,
-        );
+        let auto = match ModelTransport::for_endpoint(&self.endpoint) {
+            Some(ModelTransport::Local) => true,
+            Some(ModelTransport::RemoteHttps) => saved || !self.key.is_empty(),
+            Some(ModelTransport::RemoteHttp) | None => false,
+        };
+        self.reset(auto, address_changed || previous != self.provider);
     }
 
     fn saved_key(&self, app: &Workbench) -> bool {

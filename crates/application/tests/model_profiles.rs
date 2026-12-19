@@ -70,21 +70,38 @@ fn invalid_settings_are_not_overwritten_and_do_not_block_designs() -> Result<()>
     Ok(())
 }
 
+fn local(name: &str) -> Command {
+    Command::Configure(Configuration {
+        id: None,
+        name: name.into(),
+        provider: Provider::OpenAi,
+        endpoint: "http://localhost:1234/v1".into(),
+        key: String::new(),
+        models: vec!["local".into()],
+    })
+}
+
+#[test]
+fn busy_settings_lock_blocks_writes_until_released() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut host = Host::open(dir.path())?;
+    let lock = fs::File::create_new(dir.path().join("model-services.lock"))?;
+    lock.try_lock()?;
+    let failure = host.handle(local("A")).unwrap_err();
+    assert!(format!("{failure:#}").contains("另一实例正在保存模型配置"));
+    let path = dir.path().join("model-services.json");
+    assert!(!path.try_exists()?);
+    drop(lock);
+    host.handle(local("A"))?;
+    assert!(path.try_exists()?);
+    Ok(())
+}
+
 #[test]
 fn stale_instance_cannot_overwrite_newer_model_settings() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut old = Host::open(dir.path())?;
     let mut new = Host::open(dir.path())?;
-    let local = |name: &str| {
-        Command::Configure(Configuration {
-            id: None,
-            name: name.into(),
-            provider: Provider::OpenAi,
-            endpoint: "http://localhost:1234/v1".into(),
-            key: String::new(),
-            models: vec!["local".into()],
-        })
-    };
     new.handle(local("A"))?;
     new.handle(local("B"))?;
     let id = new.snapshot()?.activity.services.last().unwrap().id;

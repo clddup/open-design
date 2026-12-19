@@ -135,6 +135,66 @@ fn two_sessions_share_one_design_not_private_messages() -> Result<()> {
 }
 
 #[test]
+fn switching_sessions_keeps_their_existing_order() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    let first = host.snapshot()?.current.id;
+    host.handle(Command::New { reuse: false })?;
+    let second = host.snapshot()?.current.id;
+    let before: Vec<_> = host
+        .snapshot()?
+        .conversations
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    host.handle(Command::Switch(first.clone()))?;
+    let after: Vec<_> = host
+        .snapshot()?
+        .conversations
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(after, before);
+    assert_eq!(host.snapshot()?.current.id, first);
+    assert!(after.contains(&second));
+    Ok(())
+}
+
+#[test]
+fn deleting_sessions_switches_to_another_and_recreates_the_last_one() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    let first = host.snapshot()?.current.id;
+    host.handle(Command::New { reuse: false })?;
+    let second = host.snapshot()?.current.id;
+    host.handle(Command::Delete(first.clone()))?;
+    let remaining = host.snapshot()?;
+    assert_eq!(remaining.current.id, second);
+    assert_eq!(remaining.conversations.len(), 1);
+    host.handle(Command::Delete(second))?;
+    let recreated = host.snapshot()?;
+    assert_eq!(recreated.conversations.len(), 1);
+    assert_ne!(recreated.current.id, first);
+    Ok(())
+}
+
+#[test]
+fn deleting_one_of_two_sessions_sharing_a_design_keeps_the_design() -> Result<()> {
+    let dir = Temp::new();
+    let mut host = Host::open(&dir.0)?;
+    change(&mut host, Action::Artboard)?;
+    let first = host.snapshot()?;
+    host.handle(Command::New { reuse: true })?;
+    let second = host.snapshot()?.current.id;
+    host.handle(Command::Delete(second))?;
+    let snapshot = host.snapshot()?;
+    assert_eq!(snapshot.current.design, first.current.design);
+    assert_eq!(snapshot.revision, 1);
+    assert!(!snapshot.scene.empty());
+    Ok(())
+}
+
+#[test]
 fn stale_storage_commit_never_publishes_candidate() -> Result<()> {
     let dir = Temp::new();
     let mut winner = Host::open(&dir.0)?;

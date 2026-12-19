@@ -2,6 +2,24 @@ use super::*;
 use design_api::Domain;
 use std::time::Instant;
 
+#[derive(Debug)]
+pub(super) struct BatchLimitError {
+    pub count: usize,
+    pub limit: usize,
+}
+
+impl std::fmt::Display for BatchLimitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "编辑批次包含 {} 个对象，当前阶段最多允许 {} 个",
+            self.count, self.limit
+        )
+    }
+}
+
+impl std::error::Error for BatchLimitError {}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     Preparing,
@@ -167,7 +185,19 @@ pub(super) fn object_name(doc: &Document, id: &str) -> String {
 }
 
 fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String, Value) {
-    if let Some(e) = error.downcast_ref::<design_api::InputError>() {
+    if let Some(e) = error.downcast_ref::<BatchLimitError>() {
+        issue(
+            why,
+            "batch_too_large",
+            "edit.changes",
+            json!({"maximum":e.limit,"strategy":"next self-contained region"}),
+            json!(e.count),
+            &format!(
+                "Split the design into the next complete region, with no more than {} objects. Preserve committed objects and submit only that region now.",
+                e.limit
+            ),
+        )
+    } else if let Some(e) = error.downcast_ref::<design_api::InputError>() {
         issue(
             why,
             "invalid_arguments",
@@ -201,13 +231,17 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String,
         span_issue(e, why)
     } else if let Some(e) = error.downcast_ref::<design_core::GradientError>() {
         let path = format!("edit.changes.put[{}].appearance.{}", e.index, e.field);
+        let mut fix = format!("Correct {path}: {}.", e.expected);
+        if e.field.ends_with(".offset") {
+            fix.push_str(" The node fill is the color at offset 0. Omit that stop. Use strictly increasing offsets up to 1; a two-color gradient needs only the stop at 1.");
+        }
         issue(
             why,
             "invalid_gradient",
             &path,
             json!(e.expected),
             e.actual.clone(),
-            &format!("Correct {path}: {}.", e.expected),
+            &fix,
         )
     } else {
         (

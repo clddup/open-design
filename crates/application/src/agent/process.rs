@@ -1,8 +1,8 @@
-use super::budget::{Budget, Read};
+use super::budget::{Budget, Operation};
 use super::{End, Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{Answer, RunStart, ToolReceipt, WIRE_LIMIT, Worker};
-use model_gateway::{Gateway, OutputLimit, Prompt, Update};
+use model_gateway::{Gateway, OutputLimit, Prompt, ToolCallProtocolError, Update};
 use std::{path::PathBuf, process::Stdio, sync::mpsc::Sender};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -13,8 +13,41 @@ use tokio::{
 
 const IPC_WAIT: Duration = Duration::from_secs(30);
 
-fn focus(instructions: &str, progress: &serde_json::Value) -> String {
+fn progressive_focus(progress: &serde_json::Value, empty: bool) -> String {
+    let limit = progress["batch_limit"].as_u64().unwrap_or(16);
+    let first = if empty {
+        "This is the first visible foundation. Prioritize the artboard and one self-contained primary region."
+    } else {
+        "Choose the next smallest self-contained region that materially advances the user's request."
+    };
+    format!(
+        "\n{first} The host enforces a safety ceiling of {limit} objects in this atomic edit. Prefer a much smaller meaningful region; do not fit the whole page into one call. Decide the milestone dynamically from the current canvas, submit it, then use the receipt before choosing the next milestone."
+    )
+}
+
+fn focus(instructions: &str, context: &serde_json::Value) -> String {
+    let progress = &context["run_progress"];
     let mut prompt = instructions.to_owned();
+    let errors = progress["recent_edit_errors"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let empty = context["total_nodes"] == 0 && context["only_edit_selection"] == false;
+    prompt.push_str(&progressive_focus(progress, empty));
+    if errors > 0 {
+        prompt.push_str("\nRejected edits changed nothing. Check ALL run_progress.recent_edit_errors and last_tool_result. \
+            Do not repeat a plan or apologize. Correct the arguments directly, without narration.");
+    }
+    if empty {
+        prompt.push('\n');
+        prompt.push_str(if errors > 0 {
+            include_str!("../../../../skills/retry-artboard.md")
+        } else {
+            include_str!("../../../../skills/first-edit.md")
+        });
+    } else if errors >= 2 {
+        prompt.push_str("\nRetry the smallest self-contained change possible within the authorized scope. \
+            Keep dependent changes atomic, preserve existing properties, and defer unrelated decoration.");
+    }
     if progress["reworked_ids"]
         .as_array()
         .is_some_and(|ids| !ids.is_empty())
@@ -39,6 +72,8 @@ const RESUME: &str =
 Continue from the committed canvas and last tool result. Do not repeat completed edits or narration.
 For design work, plan only the next small part and submit one complete edit of a few nodes now.
 Never append to partial JSON. If only text remains, finish the reply briefly without repeating it.";
+
+const TOOL_PROTOCOL_RETRY: &str = "Your previous response violated the tool protocol and nothing was committed. Send exactly one call to one registered tool now; never emit parallel tool calls or invent a tool name. If several steps are needed, submit only the smallest complete edit in this call and continue after its receipt. Do not explain the correction.";
 
 async fn reply(
     stdin: &mut tokio::process::ChildStdin,
@@ -151,9 +186,9 @@ impl Process {
                 Worker::Retry { problem } if observation.is_none() => Step::Retry(problem),
                 _ => anyhow::bail!("Agent 消息顺序错误"),
             };
-            let read = Read::key(&step);
+            let operation = Operation::key(&step);
             let obs = self.execute(step).await?;
-            budget.record(read, &obs.context)?;
+            budget.record(operation, &obs.context)?;
             reply(
                 &mut stdin,
                 ToolReceipt {
@@ -212,13 +247,29 @@ impl Process {
     }
 
     async fn request(&self, obs: &super::Observation, instructions: &str) -> Result<Answer> {
-        let focused = focus(instructions, &obs.context["run_progress"]);
+        let focused = focus(instructions, &obs.context);
         let request = Prompt {
             model: &self.model,
             instructions: &focused,
             context: &obs.context,
             images: &obs.images,
         };
+        match self.send_generation(request).await {
+            Err(error) if error.is::<ToolCallProtocolError>() => {
+                let retry = format!("{focused}\n\n{TOOL_PROTOCOL_RETRY}");
+                self.send_generation(Prompt {
+                    model: &self.model,
+                    instructions: &retry,
+                    context: &obs.context,
+                    images: &obs.images,
+                })
+                .await
+            }
+            result => result,
+        }
+    }
+
+    async fn send_generation(&self, request: Prompt<'_>) -> Result<Answer> {
         self.send(Event::Progress(Phase::Waiting))?;
         let answer = self.gateway.generate(request, self.updates()).await?;
         if answer.call.is_some() {

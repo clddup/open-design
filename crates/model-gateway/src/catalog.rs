@@ -47,9 +47,8 @@ fn base_url(url: &str) -> Result<Url> {
     );
     let mut base = Url::parse(url).context("请填写 API 地址")?;
     ensure!(
-        base.host_str().is_some()
-            && (base.scheme() == "https" || (base.scheme() == "http" && local(&base))),
-        "仅支持 HTTPS 或本机模型"
+        base.host_str().is_some() && matches!(base.scheme(), "http" | "https"),
+        "请填写 HTTP 或 HTTPS 模型服务地址"
     );
     ensure!(
         base.username().is_empty()
@@ -74,6 +73,26 @@ fn base_url(url: &str) -> Result<Url> {
 
 fn local(url: &Url) -> bool {
     matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelTransport {
+    Local,
+    RemoteHttp,
+    RemoteHttps,
+}
+
+impl ModelTransport {
+    pub fn for_endpoint(endpoint: &str) -> Option<Self> {
+        let base = base_url(endpoint.trim()).ok()?;
+        Some(if local(&base) {
+            Self::Local
+        } else if base.scheme() == "http" {
+            Self::RemoteHttp
+        } else {
+            Self::RemoteHttps
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -328,6 +347,42 @@ mod tests {
     }
 
     #[test]
+    fn remote_http_supports_catalog_and_inference_without_changing_scheme() -> Result<()> {
+        for (provider, base) in [
+            (Provider::OpenAi, "http://192.0.2.1:5003/v1"),
+            (Provider::Responses, "http://models.example.test/proxy/v1"),
+            (Provider::Anthropic, "http://[2001:db8::1]:8080/v1"),
+        ] {
+            let endpoint = format!("{base}/{}", provider.path());
+            assert_eq!(
+                ModelTransport::for_endpoint(base),
+                Some(ModelTransport::RemoteHttp)
+            );
+            let service = Gateway::connect(provider.name(), &endpoint, "fixture".into(), None)?;
+            assert_eq!(service.settings().1, base);
+            assert_eq!(
+                service.base.join("models")?.as_str(),
+                format!("{base}/models")
+            );
+            assert_eq!(service.base.join(provider.path())?.as_str(), endpoint);
+            assert!(Gateway::connect(provider.name(), base, String::new(), None).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn remote_http_does_not_allow_embedded_credentials_or_other_protocols() {
+        for url in [
+            "ftp://models.example.test/v1",
+            "http://user@models.example.test/v1",
+            "http://models.example.test/v1?x=1",
+            "http://models.example.test/v1#fragment",
+        ] {
+            assert!(base_url(url).is_err());
+        }
+    }
+
+    #[test]
     fn explicit_root_endpoints_round_trip_without_inserting_a_version() -> Result<()> {
         for p in [Provider::OpenAi, Provider::Responses, Provider::Anthropic] {
             let endpoint = format!("http://localhost:8080/{}", p.path());
@@ -361,6 +416,7 @@ mod tests {
                 .as_str(),
             "https://example.test/proxy/v1/responses"
         );
+        assert!(connect("openai", "http://example.test/proxy/v1").is_err());
         assert!(connect("openai", "https://other.test/proxy/v1").is_err());
         assert!(connect("openai", "https://example.test/another/v1").is_err());
         assert!(connect("anthropic", "https://example.test/proxy/v1").is_err());

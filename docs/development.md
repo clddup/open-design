@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-在仓库根目录执行以下命令。项目使用 Rust 1.97.1。macOS 需要 Xcode 命令行工具，Windows 需要 MSVC 和 Windows SDK。首次构建会下载依赖和 Skia 预编译库。
+在仓库根目录执行以下命令。项目使用 Rust 1.97.1。macOS 需要 Xcode 命令行工具。Windows x64 请安装 MSVC 14.44（Visual Studio 2022 17.14）或更新的 C++ 工具集及 Windows SDK。首次构建会下载依赖和 Skia 预编译库。如果链接 Skia 时提示缺少 `__std_search_1` 或 `__std_find_first_of_trivial_pos_1`，请更新 MSVC 工具集；仅更新 VC++ 运行库不能补齐链接符号。
 
 使用 mise 管理工具链时，先执行 `mise install`。未启用 shell 集成时，使用 `mise exec -- cargo build --workspace --locked`。
 

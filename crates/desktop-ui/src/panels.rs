@@ -40,9 +40,6 @@ impl Workbench {
                         self.send(ui, Command::Preview(None));
                     }
                 } else if !self.state.scene.empty() {
-                    ui.text(format!("v{}", self.state.revision))
-                        .text_sm()
-                        .muted();
                     self.exports(ui);
                 }
                 self.toggle_details(ui);
@@ -255,16 +252,48 @@ impl Workbench {
         });
     }
 
-    fn turn_badge(&self, c: &storage::Conversation) -> Option<&'static str> {
+    fn session_indicator(
+        ui: &mut Ui<'_>,
+        running: bool,
+        last_turn: Option<storage::LastTurn>,
+        selected: bool,
+    ) {
         use storage::LastTurn;
-        if self.state.activity.running.contains(&c.id) {
-            return Some("生成中");
+        if running {
+            ui.spinner().size(13).tooltip("生成中");
+            return;
         }
-        match c.last_turn? {
-            LastTurn::Stopped => Some("已停止"),
-            LastTurn::Paused => Some("可继续"),
-            LastTurn::Failed => Some("需处理"),
-            LastTurn::Unfinished => Some("已中断"),
+        let muted = ui.theme().muted_foreground;
+        match last_turn {
+            Some(LastTurn::Failed) => {
+                let danger = ui.theme().danger;
+                ui.icon(Icon::Alert)
+                    .size(14)
+                    .text_color(danger)
+                    .tooltip("生成失败");
+            }
+            Some(LastTurn::Paused) => {
+                let accent = ui.theme().accent;
+                ui.icon(Icon::Alert)
+                    .size(14)
+                    .text_color(accent)
+                    .tooltip("可继续");
+            }
+            Some(LastTurn::Stopped | LastTurn::Unfinished) => {
+                ui.icon(Icon::Check)
+                    .size(14)
+                    .text_color(muted)
+                    .tooltip("已停止");
+            }
+            None => {
+                ui.icon(if selected {
+                    Icon::MessageSquare
+                } else {
+                    Icon::MessageCircle
+                })
+                .size(14)
+                .text_color(muted);
+            }
         }
     }
 
@@ -278,29 +307,40 @@ impl Workbench {
             .collect();
         items.sort_by_key(|c| !c.pinned);
         let mut group = "";
-        let mut current = self.state.current.id.as_str();
+        let mut current = self.state.current.id.clone();
         for c in items {
             let day = if c.pinned { "已置顶" } else { &c.day };
             if day != group {
                 ui.sidebar_label(day);
                 group = day;
             }
-            let badge = self.turn_badge(c);
+            let running = self.state.activity.running.contains(&c.id);
+            let last_turn = c.last_turn;
+            let selected = self.state.current.id == c.id;
             ui.key(&c.id, |ui| {
-                let icon = if self.state.current.id == c.id {
-                    Icon::MessageSquare
-                } else {
-                    Icon::MessageCircle
-                };
-                let item = ui
-                    .sidebar_item(&mut current, c.id.as_str(), &c.title)
-                    .icon(icon);
-                let item = match badge {
-                    Some(label) => item.badge(label),
-                    None => item,
-                };
-                if item.clicked() && self.panels.history_only {
-                    self.panels.show_details();
+                let mut clicked = false;
+                let mut delete = false;
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    Self::session_indicator(ui, running, last_turn, selected);
+                    clicked = ui.button(&c.title).ghost().clicked();
+                    if selected {
+                        ui.spacer();
+                        delete = ui
+                            .button("删除会话")
+                            .icon(Icon::Trash)
+                            .icon_only()
+                            .ghost()
+                            .tooltip("删除会话")
+                            .clicked();
+                    }
+                });
+                if delete {
+                    self.panels.delete_confirm = true;
+                } else if clicked {
+                    current = c.id.clone();
+                    if self.panels.history_only {
+                        self.panels.show_details();
+                    }
                 }
             });
         }
@@ -308,7 +348,7 @@ impl Workbench {
             ui.text("暂无会话").muted();
         }
         if current != self.state.current.id {
-            self.send(ui, Command::Switch(current.to_owned()));
+            self.send(ui, Command::Switch(current));
         }
     }
 
@@ -368,7 +408,27 @@ impl Workbench {
                 self.send(ui, Command::Properties(c));
             }
         }
+        self.delete_confirmation(ui, &self.state.current.id.clone());
     }
+
+    fn delete_confirmation(&mut self, ui: &mut Ui<'_>, id: &str) {
+        if !self.panels.delete_confirm {
+            return;
+        }
+        let danger = ui.theme().danger;
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            ui.text("删除后无法恢复").text_color(danger).text_sm();
+            ui.spacer();
+            if ui.button("取消").small().ghost().clicked() {
+                self.panels.delete_confirm = false;
+            }
+            if ui.button("确认删除").small().danger().clicked() {
+                self.panels.delete_confirm = false;
+                self.send(ui, Command::Delete(id.to_owned()));
+            }
+        });
+    }
+
     fn session_menu(&mut self, ui: &mut Ui<'_>, menu: &cpui::Response) {
         let mut c = self.state.current.clone();
         ui.dropdown_menu(menu).align(Align::End).children(|ui| {
@@ -391,6 +451,15 @@ impl Workbench {
                 .clicked()
             {
                 self.send(ui, Command::New { reuse: true });
+            }
+            if ui
+                .menu_item("删除会话")
+                .icon(Icon::Trash)
+                .danger()
+                .disabled(self.state.activity.current_run.is_some())
+                .clicked()
+            {
+                self.panels.delete_confirm = true;
             }
             if ui.menu_item("模型设置").icon(Icon::Cpu).clicked() {
                 self.open_settings(ui);

@@ -55,19 +55,25 @@ impl Scene {
             .checked_mul(i32::try_from(ids.len())?)
             .context("proof size")?;
         ensure!((1..=8192).contains(&height), "invalid proof size");
-        let mut samples = Vec::new();
+        let mut rows = Vec::new();
         for id in ids {
             let (bounds, picture) = self.review_target(id)?;
-            for size in LOGO_SIZES {
-                samples.push(sample(picture, bounds, size)?);
+            let samples = LOGO_SIZES
+                .into_iter()
+                .map(|size| sample(picture, bounds, size))
+                .collect::<Result<Vec<_>>>()?;
+            for color in [Color::WHITE, Color::from_rgb(24, 24, 27)] {
+                let images = samples
+                    .iter()
+                    .map(|image| composite(image, color))
+                    .collect::<Result<Vec<_>>>()?;
+                rows.push((color, images));
             }
         }
         let sheet = Rect::from_wh(width as f32, height as f32);
         Self::raster(sheet, width.max(height) as u32, |canvas| {
-            for (index, images) in samples.chunks_exact(LOGO_SIZES.len()).enumerate() {
-                let top = index as i32 * CELL * 2;
-                row(canvas, top, Color::WHITE, images);
-                row(canvas, top + CELL, Color::from_rgb(24, 24, 27), images);
+            for (index, (color, images)) in rows.iter().enumerate() {
+                row(canvas, index as i32 * CELL, *color, images);
             }
         })
     }
@@ -86,6 +92,15 @@ fn sample(picture: &Picture, bounds: Rect, size: i32) -> Result<Image> {
     c.translate((-bounds.left, -bounds.top));
     c.clip_rect(bounds, None, true);
     c.draw_picture(picture, None, None);
+    Ok(surface.image_snapshot())
+}
+
+// Composite at 1:1 like a decoded preview. Skia's scaled blend can round differently.
+fn composite(image: &Image, color: Color) -> Result<Image> {
+    let mut surface = surfaces::raster_n32_premul(image.dimensions()).context("logo background")?;
+    let canvas = surface.canvas();
+    canvas.clear(color);
+    canvas.draw_image(image, (0, 0), None);
     Ok(surface.image_snapshot())
 }
 

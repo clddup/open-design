@@ -18,10 +18,10 @@ impl Workbench {
         let scene = &self.state.scene;
         let enabled = scene.board_count() > 0;
         if (ui
-            .button("演示")
+            .button("预览")
             .ghost()
             .small()
-            .tooltip("单板预览或并排对比 · F5")
+            .tooltip("打开画布预览 · F5")
             .disabled(!enabled)
             .clicked()
             || ui.take_key(Key::F5))

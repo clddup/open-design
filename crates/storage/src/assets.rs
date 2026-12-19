@@ -209,6 +209,29 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_conversation_cleans_its_rows_and_unshared_design() -> Result<()> {
+        let mut s = workspace()?;
+        let first = s.create(None)?;
+        let design = s.list()?.first().unwrap().design.clone();
+        let shared = s.create(Some(&design))?;
+        s.message(&first, "user", "first")?;
+        draft(&s, &first, "first.png")?;
+        s.db.execute(
+            "INSERT INTO edits(design,revision,body,task) VALUES(?,1,'{}','task')",
+            params![design],
+        )?;
+        assert_eq!(s.delete(&first)?, design);
+        assert!(s.messages(&first)?.is_empty());
+        assert!(s.attachments(&first)?.is_empty());
+        assert_eq!(s.list()?.len(), 1);
+        assert_eq!(s.revision(&design)?, 0);
+        assert_eq!(s.delete(&shared)?, design);
+        assert!(s.list()?.is_empty());
+        assert!(s.revision(&design).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn failed_send_rolls_back_history_context_and_draft_together() -> Result<()> {
         let mut s = workspace()?;
         let id = s.create(None)?;

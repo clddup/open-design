@@ -240,7 +240,10 @@ fn gradient_stop_feedback_and_schema_reach_the_model() {
             "edit.changes.put[0].appearance.gradient.stops[1].offset"
         );
         assert_eq!(issue["actual"], 0.25);
-        assert!(issue["recovery"].as_str().unwrap().contains("0.5"));
+        let fix = issue["recovery"].as_str().unwrap();
+        assert!(fix.contains("0.5"));
+        assert!(fix.contains("fill is the color at offset 0"));
+        assert!(fix.contains("strictly increasing"));
         serve(stream, vec![gradient_edit(1.)]);
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 1);

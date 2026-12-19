@@ -294,11 +294,38 @@ fn mobile_screen() -> Value {
     tool("edit", json!({"changes":{"put":nodes}}))
 }
 
+fn serve_edit_in_chunks(stream: TcpStream, listener: &TcpListener, event: Value) {
+    let raw = event["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+        .as_str()
+        .unwrap();
+    let args: Value = serde_json::from_str(raw).unwrap();
+    let put = args["changes"]["put"].as_array().unwrap();
+    let mut pending = put.to_vec();
+    let mut ordered: Vec<Value> = Vec::with_capacity(pending.len());
+    while let Some(index) = pending.iter().position(|node| {
+        node["parent"]
+            .as_str()
+            .is_none_or(|parent| ordered.iter().any(|existing| existing["id"] == parent))
+    }) {
+        ordered.push(pending.remove(index));
+    }
+    ordered.extend(pending);
+    let mut stream = Some(stream);
+    for (index, chunk) in ordered.chunks(8).enumerate() {
+        let mut next = args.clone();
+        next["changes"]["put"] = json!(chunk);
+        serve(stream.take().unwrap(), vec![tool("edit", next)]);
+        if index + 1 < ordered.len().div_ceil(8) {
+            stream = Some(author_request(listener).0);
+        }
+    }
+}
+
 fn review_board(edit: Value, other: &'static str, domain: &'static str) -> Value {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {
         let (stream, _) = author_request(&listener);
-        serve(stream, vec![edit]);
+        serve_edit_in_chunks(stream, &listener, edit);
         let (stream, _) = author_request(&listener);
         serve(
             stream,

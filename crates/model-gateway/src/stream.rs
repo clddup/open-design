@@ -25,6 +25,27 @@ impl std::fmt::Display for OutputLimit {
 
 impl std::error::Error for OutputLimit {}
 
+#[derive(Debug)]
+pub enum ToolCallProtocolError {
+    Unknown(String),
+    Multiple,
+}
+
+impl std::fmt::Display for ToolCallProtocolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(name) => {
+                write!(f, "模型调用了未注册操作“{name}”，本次未提交，请重新生成")
+            }
+            Self::Multiple => f.write_str(
+                "模型同时发起了多个设计操作，每次只能提交一个操作，本次未提交，请重新生成",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ToolCallProtocolError {}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     Compacted,
@@ -212,14 +233,16 @@ impl Progress {
         );
         let mut calls = response.tool_calls();
         let call = if let Some(call) = calls.next() {
-            ensure!(
-                calls.next().is_none()
-                    && TOOLS.iter().any(|s| s.name == call.function.name.as_str()),
-                "未知操作或并行操作"
-            );
+            if calls.next().is_some() {
+                return Err(ToolCallProtocolError::Multiple.into());
+            }
+            let name = call.function.name.as_str();
+            if !TOOLS.iter().any(|s| s.name == name) {
+                return Err(ToolCallProtocolError::Unknown(name.into()).into());
+            }
             ensure!(reason == Some(FinishReason::ToolCalls), "模型未完成操作");
             Some(Call {
-                name: call.function.name.as_str().into(),
+                name: name.into(),
                 arguments: call.function.arguments.clone(),
             })
         } else {

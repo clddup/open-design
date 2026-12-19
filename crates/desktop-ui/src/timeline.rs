@@ -323,13 +323,13 @@ impl Timeline {
     ) -> Option<&'a Message> {
         let msg = &messages[index];
         if !last {
-            self.detail(ui, index, Icon::Alert, "上次请求失败", &msg.body);
+            self.detail(ui, index, Icon::Alert, "上次生成失败", &msg.body);
             return None;
         }
         let danger = ui.theme().danger;
         ui.row().w_fill().items_center().gap(6).children(|ui| {
             ui.icon(Icon::Alert).size(14).text_color(danger);
-            ui.text("任务失败").text_color(danger).font_semibold();
+            ui.text("生成失败").text_color(danger).font_semibold();
         });
         ui.text(&msg.body).text_sm().selectable();
         let prompt = messages[..index].iter().rposition(|m| m.role == "user")?;

@@ -167,9 +167,17 @@ impl Profiles {
         // A second app instance may still be open while an upgrade is being tried.
         let lock = std::fs::OpenOptions::new()
             .create(true)
-            .append(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
             .open(self.root.join("model-services.lock"))?;
-        lock.try_lock().context("另一实例正在保存模型配置")?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                anyhow::bail!("另一实例正在保存模型配置")
+            }
+            Err(std::fs::TryLockError::Error(err)) => return Err(err).context("无法锁定模型配置"),
+        }
         let path = self.root.join(FILE);
         let current = if path.try_exists()? {
             Some(storage::digest(&crate::assets::local(&path, LIMIT)?))

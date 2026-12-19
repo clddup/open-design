@@ -25,6 +25,8 @@ pub(super) fn conversation(history: &[Message]) -> Result<(Vec<&Message>, Vec<Va
     let mut remaining = budget::RECENT_COMMITS;
     for (index, message) in history.iter().enumerate().rev() {
         match message.role.as_str() {
+            // Keep the transcript intact in storage, but don't feed failed plans back as progress.
+            "assistant" if history.get(index + 1).is_some_and(|m| m.role == "retry") => {}
             "user" | "assistant" => messages.push(message),
             "edit" if index > request && remaining > 0 && message.revision.is_some() => {
                 messages.push(message);

@@ -23,7 +23,7 @@ pub use agent::{
     Activity, Choice, Configuration, ModelKey, Phase, Preferences, Progress, Request, Service,
     ServiceId, Tuning,
 };
-pub use model_gateway::{Effort, Model, Provider};
+pub use model_gateway::{Effort, Model, ModelTransport, Provider};
 pub use share::Access;
 mod editing;
 pub use editing::{Action, Selection};
@@ -70,6 +70,7 @@ pub enum Command {
         reuse: bool,
     },
     Switch(String),
+    Delete(String),
     Properties(Conversation),
     View(String, [f32; 3]),
     PreviewMove(
@@ -192,7 +193,6 @@ impl Host {
             self.editors
                 .insert(c.design.clone(), Editor::load(&self.store, &c.design)?);
         }
-        self.store.activate(id)?;
         self.cancel_move();
         self.current = c;
         self.follow_design(revision);
@@ -288,6 +288,7 @@ impl Host {
                 self.switch(&id)
             }
             Command::Switch(id) => self.switch(&id),
+            Command::Delete(id) => self.delete(&id),
             Command::Properties(c) => self.store.update(&c),
             Command::View(id, view) => self.store.save_view(&id, view),
             Command::PreviewMove(s, delta, reply) => self.send_move(s, delta, reply),
@@ -304,6 +305,26 @@ impl Host {
             Command::ExportFromDialog(path, format) => self.export(path, format, true),
             Command::Import(path) => self.import(&path),
         }
+    }
+
+    fn delete(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.jobs.activity(id).current_run.is_none(),
+            "生成中的会话不能删除，请先停止生成"
+        );
+        let current = id == self.current.id;
+        let design = self.store.delete(id)?;
+        if self.store.list()?.iter().all(|c| c.design != design) {
+            self.editors.remove(&design);
+        }
+        if current {
+            let next = match self.store.list()?.first() {
+                Some(conversation) => conversation.id.clone(),
+                None => self.store.create(None)?,
+            };
+            self.switch(&next)?;
+        }
+        Ok(())
     }
 
     fn change(&mut self, s: Selection, a: Action) -> Result<()> {

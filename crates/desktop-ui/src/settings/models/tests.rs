@@ -40,6 +40,30 @@ fn enter(
 }
 
 #[test]
+fn remote_http_waits_for_an_explicit_catalog_request() {
+    let mut form = Form {
+        endpoint: "https://models.example.test/v1".into(),
+        key: "fixture".into(),
+        ..Form::default()
+    };
+    form.changed(false, false, form.provider);
+    assert!(form.fetch_at.is_some());
+    for endpoint in [
+        "http://192.0.2.1:5003/v1",
+        "HTTP://localhost.example.test/v1",
+    ] {
+        form.endpoint = endpoint.into();
+        form.changed(false, true, form.provider);
+        assert!(form.key.is_empty() && form.fetch_at.is_none());
+        form.changed(true, false, form.provider);
+        assert!(form.fetch_at.is_none());
+        form.key = "fixture".into();
+        form.changed(false, false, form.provider);
+        assert!(form.fetch_at.is_none());
+    }
+}
+
+#[test]
 fn entering_connection_fetches_catalog_and_applies_chosen_model() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let endpoint = format!("http://{}/v1", listener.local_addr()?);
