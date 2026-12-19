@@ -369,9 +369,23 @@ impl Workbench {
 
     fn session_header(&mut self, ui: &mut Ui<'_>) {
         let mut c = self.state.current.clone();
+        let can_delete = self.state.activity.current_run.is_none();
+        let mut request_delete = false;
         ui.row().items_center().w_fill().children(|ui| {
             ui.text("设计助手").font_semibold();
             ui.spacer();
+            request_delete = ui
+                .button("删除会话")
+                .icon(Icon::Trash)
+                .small()
+                .ghost()
+                .disabled(!can_delete)
+                .tooltip(if can_delete {
+                    "删除当前会话"
+                } else {
+                    "生成中不能删除"
+                })
+                .clicked();
             let menu = ui
                 .button("会话选项")
                 .icon(Icon::More)
@@ -382,6 +396,9 @@ impl Workbench {
                 .response();
             self.session_menu(ui, &menu);
         });
+        if request_delete {
+            self.panels.delete_confirm = true;
+        }
         if self.panels.rename.is_some() && ui.take_key(Key::Escape) {
             self.panels.rename = None;
         }
