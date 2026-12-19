@@ -98,6 +98,8 @@ struct Panels {
     search: String,
     rename: Option<String>,
     delete_confirm: bool,
+    delete_target: Option<String>,
+    hovered_session: Option<String>,
     edit_text: Option<TextTarget>,
     saving_text: bool,
     exporting: bool,
@@ -237,6 +239,7 @@ impl Workbench {
                         self.restore_view();
                         self.panels.rename = None;
                         self.panels.delete_confirm = false;
+                        self.panels.delete_target = None;
                         self.clear_focus();
                         self.panels.exporting = false;
                     }

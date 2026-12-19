@@ -297,6 +297,17 @@ impl Workbench {
         }
     }
 
+    fn session_title(title: &str) -> String {
+        const MAX_CHARS: usize = 16;
+        let mut chars = title.chars();
+        if title.chars().count() <= MAX_CHARS {
+            return title.to_owned();
+        }
+        let mut short: String = chars.by_ref().take(MAX_CHARS - 1).collect();
+        short.push('…');
+        short
+    }
+
     fn sessions(&mut self, ui: &mut Ui<'_>) {
         let q = self.panels.search.to_lowercase();
         let mut items: Vec<_> = self
@@ -308,6 +319,8 @@ impl Workbench {
         items.sort_by_key(|c| !c.pinned);
         let mut group = "";
         let mut current = self.state.current.id.clone();
+        let previous_hover = self.panels.hovered_session.clone();
+        self.panels.hovered_session = None;
         for c in items {
             let day = if c.pinned { "已置顶" } else { &c.day };
             if day != group {
@@ -317,24 +330,41 @@ impl Workbench {
             let running = self.state.activity.running.contains(&c.id);
             let last_turn = c.last_turn;
             let selected = self.state.current.id == c.id;
+            let show_delete = selected || previous_hover.as_deref() == Some(c.id.as_str());
             ui.key(&c.id, |ui| {
                 let mut clicked = false;
                 let mut delete = false;
                 ui.row().w_fill().items_center().gap(6).children(|ui| {
                     Self::session_indicator(ui, running, last_turn, selected);
-                    clicked = ui.button(&c.title).ghost().clicked();
-                    if selected {
+                    let item = ui
+                        .button(Self::session_title(&c.title))
+                        .tooltip(&c.title)
+                        .ghost()
+                        .response();
+                    clicked = item.clicked();
+                    let keep_hover = item.hovered() || show_delete;
+                    if keep_hover {
                         ui.spacer();
-                        delete = ui
+                        let trash = ui
                             .button("删除会话")
                             .icon(Icon::Trash)
                             .icon_only()
                             .ghost()
-                            .tooltip("删除会话")
-                            .clicked();
+                            .disabled(running)
+                            .tooltip(if running {
+                                "生成中不能删除"
+                            } else {
+                                "删除会话"
+                            })
+                            .response();
+                        delete = trash.clicked();
+                        if item.hovered() || trash.hovered() {
+                            self.panels.hovered_session = Some(c.id.clone());
+                        }
                     }
                 });
-                if delete {
+                if delete && !running {
+                    self.panels.delete_target = Some(c.id.clone());
                     self.panels.delete_confirm = true;
                 } else if clicked {
                     current = c.id.clone();
@@ -369,23 +399,9 @@ impl Workbench {
 
     fn session_header(&mut self, ui: &mut Ui<'_>) {
         let mut c = self.state.current.clone();
-        let can_delete = self.state.activity.current_run.is_none();
-        let mut request_delete = false;
         ui.row().items_center().w_fill().children(|ui| {
             ui.text("设计助手").font_semibold();
             ui.spacer();
-            request_delete = ui
-                .button("删除会话")
-                .icon(Icon::Trash)
-                .small()
-                .ghost()
-                .disabled(!can_delete)
-                .tooltip(if can_delete {
-                    "删除当前会话"
-                } else {
-                    "生成中不能删除"
-                })
-                .clicked();
             let menu = ui
                 .button("会话选项")
                 .icon(Icon::More)
@@ -396,9 +412,6 @@ impl Workbench {
                 .response();
             self.session_menu(ui, &menu);
         });
-        if request_delete {
-            self.panels.delete_confirm = true;
-        }
         if self.panels.rename.is_some() && ui.take_key(Key::Escape) {
             self.panels.rename = None;
         }
@@ -425,10 +438,13 @@ impl Workbench {
                 self.send(ui, Command::Properties(c));
             }
         }
-        self.delete_confirmation(ui, &self.state.current.id.clone());
+        self.delete_confirmation(ui);
     }
 
-    fn delete_confirmation(&mut self, ui: &mut Ui<'_>, id: &str) {
+    fn delete_confirmation(&mut self, ui: &mut Ui<'_>) {
+        let Some(id) = self.panels.delete_target.clone() else {
+            return;
+        };
         if !self.panels.delete_confirm {
             return;
         }
@@ -438,10 +454,12 @@ impl Workbench {
             ui.spacer();
             if ui.button("取消").small().ghost().clicked() {
                 self.panels.delete_confirm = false;
+                self.panels.delete_target = None;
             }
             if ui.button("确认删除").small().danger().clicked() {
                 self.panels.delete_confirm = false;
-                self.send(ui, Command::Delete(id.to_owned()));
+                self.panels.delete_target = None;
+                self.send(ui, Command::Delete(id));
             }
         });
     }
@@ -458,7 +476,7 @@ impl Workbench {
                 .clicked()
             {
                 c.pinned = !c.pinned;
-                self.send(ui, Command::Properties(c));
+                self.send(ui, Command::Properties(c.clone()));
             }
             ui.menu_separator();
             if ui
@@ -476,6 +494,7 @@ impl Workbench {
                 .disabled(self.state.activity.current_run.is_some())
                 .clicked()
             {
+                self.panels.delete_target = Some(c.id.clone());
                 self.panels.delete_confirm = true;
             }
             if ui.menu_item("模型设置").icon(Icon::Cpu).clicked() {
