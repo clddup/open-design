@@ -1,11 +1,11 @@
 //! Minimal MCP stdio process. Only typed read requests can reach the host.
 use anyhow::{Context, Result, ensure};
-use design_api::read::{Query, Read, descriptions};
+use design_api::read::{Read, descriptions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read as _, Write},
-    net::{SocketAddr, TcpStream},
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -18,9 +18,39 @@ struct Rpc {
     params: Value,
 }
 
+#[cfg(windows)]
+fn connect(path: &Path) -> Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    ensure!(
+        path.to_string_lossy().starts_with(r"\\.\pipe\OpenDesign-"),
+        "无效的本机 MCP 管道"
+    );
+    let start = std::time::Instant::now();
+    loop {
+        match std::fs::File::options()
+            .read(true)
+            .write(true)
+            .security_qos_flags(0)
+            .open(path)
+        {
+            Err(e) if e.raw_os_error() == Some(231) && start.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn connect(path: &Path) -> Result<std::os::unix::net::UnixStream> {
+    let stream = std::os::unix::net::UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    Ok(stream)
+}
+
 struct Server {
-    port: u16,
-    capability: String,
+    endpoint: PathBuf,
     initialized: bool,
 }
 
@@ -31,17 +61,11 @@ impl Server {
             object.entry("arguments").or_insert(json!({}));
         }
         let read: Read = serde_json::from_value(params)?;
-        let query = Query {
-            read,
-            capability: self.capability.clone(),
-        };
-        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-            .context("OpenDesign 未运行或授权已失效")?;
-        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        serde_json::to_writer(&mut stream, &query)?;
-        stream.write_all(b"\n")?;
+        let mut stream = connect(&self.endpoint)
+            .context("无法连接本机 OpenDesign。请打开对应工作区并开启 MCP 服务后重试，不要根据名称猜测设计。")?;
+        let mut request = serde_json::to_vec(&read)?;
+        request.push(b'\n');
+        stream.write_all(&request)?;
         let mut data = Vec::new();
         BufReader::new(stream)
             .take(12 * 1024 * 1024)
@@ -63,7 +87,8 @@ impl Server {
                     .filter(|v| matches!(*v, "2025-11-25" | "2025-06-18" | "2025-03-26"))
                     .unwrap_or("2025-11-25");
                 json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                    "serverInfo":{"name":"opendesign","version":env!("CARGO_PKG_VERSION")}})
+                    "serverInfo":{"name":"opendesign","version":env!("CARGO_PKG_VERSION")},
+                    "instructions":format!("{}\n{}", design_api::read::HANDOFF, design_api::read::WEB_LAYOUT)})
             }
             "ping" => json!({}),
             _ if !self.initialized => return Some(error(id, -32002, "Initialize first")),
@@ -83,8 +108,9 @@ fn error(id: Value, code: i32, message: &str) -> Value {
 
 fn main() -> Result<()> {
     let mut server = Server {
-        port: std::env::var("OD_MCP_PORT")?.parse()?,
-        capability: std::env::var("OD_MCP_CAPABILITY")?,
+        endpoint: std::env::var_os("OD_MCP_ENDPOINT")
+            .context("请用 OpenDesign 接入提示词重新配置此客户端")?
+            .into(),
         initialized: false,
     };
     let mut stdin = std::io::stdin().lock();

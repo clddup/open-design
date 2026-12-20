@@ -24,7 +24,7 @@ pub use agent::{
     ServiceId, Tuning,
 };
 pub use model_gateway::{Effort, Model, ModelTransport, Provider};
-pub use share::Access;
+pub use share::{Access, design_prompt};
 mod editing;
 pub use editing::{Action, Selection};
 
@@ -62,6 +62,7 @@ pub enum Command {
     },
     Revoke(String),
     Mcp(bool),
+    McpAll(bool),
     Send(Request),
     Resume(Request),
     Redirect(String, Request),
@@ -120,6 +121,7 @@ pub struct Snapshot {
     pub thumbnails: HashMap<String, Arc<[u8]>>,
     pub attachments: Vec<storage::Attachment>,
     pub grants: Vec<Access>,
+    pub mcp_error: Option<String>,
     pub activity: Activity,
     pub conversations: Vec<Conversation>,
     pub current: Conversation,
@@ -146,6 +148,7 @@ pub struct Host {
     history: std::cell::RefCell<history::History>,
     thumbnails: std::cell::RefCell<HashMap<String, Arc<[u8]>>>,
     shares: Vec<share::Service>,
+    mcp_error: Option<String>,
     jobs: agent::Jobs,
     store: Store,
     current: Conversation,
@@ -161,16 +164,21 @@ impl Host {
         }
         let current = store.list()?.remove(0);
         let editor = Editor::load(&store, &current.design)?;
-        Ok(Self {
+        let mut host = Self {
             history: Default::default(),
             thumbnails: Default::default(),
             shares: Vec::new(),
+            mcp_error: None,
             jobs: agent::Jobs::new(&store.root)?,
             store,
             editors: HashMap::from([(current.design.clone(), editor)]),
             current,
             preview: None,
-        })
+        };
+        if let Err(error) = host.restore_mcp() {
+            host.mcp_error = Some(format!("MCP 未启动：{error}"));
+        }
+        Ok(host)
     }
 
     fn editor(&self) -> &Editor {
@@ -215,6 +223,7 @@ impl Host {
             thumbnails: self.thumbnails(&attachments, &history.images),
             attachments,
             grants: self.grants(),
+            mcp_error: self.mcp_error.clone(),
             activity: self.jobs.activity(&self.current.id),
             messages: Arc::clone(&history.messages),
             current,
@@ -279,14 +288,12 @@ impl Host {
             } => self.grant(design, client, board),
             Command::Revoke(id) => self.revoke(id),
             Command::Mcp(enabled) => self.set_mcp(enabled),
+            Command::McpAll(all) => self.set_mcp_scope(all),
             Command::Send(request) => self.start(request, None, true),
             Command::Resume(request) => self.start(request, None, false),
             Command::Redirect(id, request) => self.start(request, Some(&id), true),
             Command::Stop(id) => self.stop(&id),
-            Command::New { reuse } => {
-                let id = self.store.create(reuse.then_some(&self.current.design))?;
-                self.switch(&id)
-            }
+            Command::New { reuse } => self.new_conversation(reuse),
             Command::Switch(id) => self.switch(&id),
             Command::Delete(id) => self.delete(&id),
             Command::Properties(c) => self.store.update(&c),
@@ -305,6 +312,11 @@ impl Host {
             Command::ExportFromDialog(path, format) => self.export(path, format, true),
             Command::Import(path) => self.import(&path),
         }
+    }
+
+    fn new_conversation(&mut self, reuse: bool) -> Result<()> {
+        let id = self.store.create(reuse.then_some(&self.current.design))?;
+        self.switch(&id)
     }
 
     fn delete(&mut self, id: &str) -> Result<()> {

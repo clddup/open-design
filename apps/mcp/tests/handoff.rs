@@ -23,7 +23,14 @@ impl Client {
             .spawn()
             .unwrap();
         let mut client = Self(process);
-        assert!(client.rpc("initialize",json!({"protocolVersion":"2025-11-25"}))["capabilities"]["tools"].is_object());
+        let init = client.rpc("initialize", json!({"protocolVersion":"2025-11-25"}));
+        assert!(init["capabilities"]["tools"].is_object());
+        assert!(
+            init["instructions"]
+                .as_str()
+                .unwrap()
+                .contains(design_api::read::WEB_LAYOUT)
+        );
         let tools = client.rpc("tools/list", json!({}));
         let list = tools["tools"].as_array().unwrap();
         assert_eq!(list.len(), 8);
@@ -279,39 +286,6 @@ fn verify_resolved(client: &mut Client, args: &Value) {
     }
 }
 
-#[test]
-fn app_toggle_follows_only_the_active_design_until_disabled() {
-    let dir = std::env::temp_dir().join(format!("od-active-{}", Uuid::new_v4()));
-    let mut host = Host::open(&dir).unwrap();
-    host.handle(Command::Mcp(true)).unwrap();
-    host.handle(Command::Mcp(true)).unwrap();
-    let mut snapshot = host.snapshot().unwrap();
-    assert_eq!(snapshot.grants.len(), 1);
-    let first = snapshot.current.design;
-    let connection = snapshot.grants.remove(0);
-    let mut client = Client::new(&connection.configuration().unwrap());
-    change(&mut host, vec![], Action::Artboard);
-    assert_eq!(
-        client.call("list_designs", json!({}))["structuredContent"]["designs"][0]["design_id"],
-        first
-    );
-    host.handle(Command::New { reuse: false }).unwrap();
-    let second = host.snapshot().unwrap().current.design;
-    assert_ne!(second, first);
-    assert_eq!(
-        client.call("list_designs", json!({}))["structuredContent"]["designs"][0]["design_id"],
-        second
-    );
-    assert_eq!(
-        client.call("get_design", json!({"design_id":first}))["isError"],
-        true
-    );
-    host.handle(Command::Mcp(false)).unwrap();
-    assert_eq!(client.call("list_designs", json!({}))["isError"], true);
-    drop(host);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 fn read_pages(client: &mut Client, name: &str, id: &str, revision: u64) -> Vec<Value> {
     let mut items = vec![];
     loop {
@@ -392,6 +366,7 @@ fn web_design_handoff_captures_one_complete_revision() {
     let styles = read_pages(&mut client, "get_styles", id, revision);
     let components = read_pages(&mut client, "get_components", id, revision);
     assert!(nodes.len() > 64);
+    workspace::verify_selection_pages(&mut client, id, revision, &nodes);
     assert_eq!(nodes.len(), styles.len());
     check_typography(&styles, &view);
     assert_eq!(design["data"]["count"], nodes.len());
@@ -497,3 +472,5 @@ fn radial_gradient_survives_package_restart_and_stdio() {
 
 #[path = "handoff/crop.rs"]
 mod crop;
+#[path = "handoff/workspace.rs"]
+mod workspace;

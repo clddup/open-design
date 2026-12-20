@@ -112,17 +112,26 @@ mod tests {
             ..Default::default()
         });
         let labels = render(&mut app, "external-connections")?;
-        for label in ["MCP 服务", "复制配置", "返回工作台"] {
+        for label in ["MCP 服务", "复制接入提示词", "返回工作台"] {
             assert!(labels.iter().any(|s| s == label), "{labels:?}");
         }
-        for old in ["客户端备注", "读取范围", "创建只读连接", "添加只读连接"] {
+        for old in [
+            "交付当前作品",
+            "复制作品提示词",
+            "复制 ID",
+            "复制配置",
+            "客户端备注",
+            "读取范围",
+            "创建只读连接",
+            "添加只读连接",
+        ] {
             assert!(!labels.iter().any(|s| s == old));
         }
         app.state.grants.clear();
         assert!(
             !render(&mut app, "external-off")?
                 .iter()
-                .any(|s| s == "复制配置")
+                .any(|s| s == "复制接入提示词")
         );
         Ok(())
     }

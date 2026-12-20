@@ -1,5 +1,7 @@
 mod assets;
+mod catalog;
 pub use assets::{Attachment, MAX_ATTACHMENTS, digest};
+pub use catalog::DesignEntry;
 mod history;
 mod snapshots;
 pub use history::HistoryLinks;

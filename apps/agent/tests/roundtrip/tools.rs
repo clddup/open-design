@@ -67,20 +67,27 @@ fn check_icon_history(mut host: Host, path: PathBuf) {
     assert_eq!(reopened.scene.png(512).unwrap(), original.png(512).unwrap());
     host.handle(Command::Mcp(true)).unwrap();
     let view = host.snapshot().unwrap();
-    let access = &view.grants[0];
-    let config: Value = serde_json::from_str(&access.configuration().unwrap()).unwrap();
-    let request = json!({
-        "capability":config["mcpServers"]["opendesign"]["env"]["OD_MCP_CAPABILITY"],
-        "read":{"name":"get_asset","arguments":{
-            "design_id":view.current.design,"revision":view.revision,"id":"secret"
-        }}
-    });
-    let mut stream = TcpStream::connect(("127.0.0.1", access.port)).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+    let config: Value = serde_json::from_str(&view.grants[0].configuration().unwrap()).unwrap();
+    let path_ipc = config["mcpServers"]["opendesign"]["env"]["OD_MCP_ENDPOINT"]
+        .as_str()
         .unwrap();
+    let request = json!({"name":"get_asset","arguments":{
+        "design_id":view.current.design,"revision":view.revision,"id":"secret"
+    }});
+    #[cfg(windows)]
+    let mut stream = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path_ipc)
+        .unwrap();
+    #[cfg(unix)]
+    let mut stream = std::os::unix::net::UnixStream::connect(path_ipc).unwrap();
     writeln!(stream, "{request}").unwrap();
-    let response: Value = serde_json::from_reader(stream).unwrap();
+    let line = std::io::BufRead::lines(std::io::BufReader::new(stream))
+        .next()
+        .unwrap()
+        .unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
     let asset = &response["structuredContent"];
     assert_eq!(asset["mimeType"], "image/svg+xml");
     assert!(asset["svg"].as_str().unwrap().contains("<path"));

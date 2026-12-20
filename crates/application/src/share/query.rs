@@ -10,55 +10,76 @@ fn published<'a>(doc: &'a Document, board: Option<&'a str>) -> Published<'a> {
 }
 
 impl Scope {
-    fn snapshot(&self, store: &Store, rev: u64, board: Option<&str>) -> Result<Document> {
+    fn snapshot(&self, store: &Store, rev: u64) -> Result<Document> {
         ensure!(
             rev >= self.start && rev <= store.revision(&self.design)?,
-            "revision_unavailable: call get_design again"
+            "revision_unavailable: call get_design again and use the returned revision for every page"
         );
         let doc = store.load(&self.design, rev)?;
-        if let (Some(requested), Some(granted)) = (board, &self.board) {
-            ensure!(requested == granted, "outside grant");
+        if let Some(root) = &self.board {
+            ensure!(
+                doc.nodes()
+                    .get(root)
+                    .is_some_and(|n| matches!(n.content, Content::Artboard)),
+                "granted artboard unavailable"
+            );
         }
-        let Some(root) = board.or(self.board.as_deref()) else {
-            return Ok(doc);
-        };
-        ensure!(
-            doc.nodes()
-                .get(root)
-                .is_some_and(|n| matches!(n.content, Content::Artboard)),
-            "artboard unavailable"
-        );
         Ok(doc)
     }
 
+    fn board<'a>(&'a self, doc: &'a Document, requested: Option<&str>) -> Result<Option<&'a str>> {
+        let Some(key) = requested else {
+            return Ok(self.board.as_deref());
+        };
+        let mut boards = doc
+            .boards()
+            .map(|(n, _)| n)
+            .filter(|n| self.board.as_ref().is_none_or(|id| &n.id == id));
+        if let Some(node) = doc.nodes().get(key).filter(|n| {
+            matches!(n.content, Content::Artboard)
+                && self.board.as_ref().is_none_or(|id| &n.id == id)
+        }) {
+            return Ok(Some(&node.id));
+        }
+        let first = boards
+            .find(|n| n.name == key)
+            .context("artboard unavailable: use an artboard ID returned by get_design")?;
+        ensure!(
+            !boards.any(|n| n.name == key),
+            "ambiguous artboard name: use its ID from get_design"
+        );
+        Ok(Some(&first.id))
+    }
+
     pub(super) fn answer(&self, store: &Store, read: Read) -> Result<Value> {
-        let latest = store.revision(&self.design)?;
         let (id, revision) = match &read {
-            Read::List(_) => {
-                return Ok(text(
-                    json!({"designs":[{"design_id":self.design,"revision":latest,"artboard":self.board}]}),
-                ));
+            Read::List(args) => return Ok(text(self.list(store, args)?)),
+            Read::Design(a) => (a.design_id.as_deref(), a.revision),
+            Read::Nodes(a) | Read::Styles(a) | Read::Components(a) => {
+                (Some(a.design_id.as_str()), Some(a.revision))
             }
-            Read::Design(a) => (&a.design_id, a.revision.unwrap_or(latest)),
-            Read::Nodes(a) | Read::Styles(a) | Read::Components(a) => (&a.design_id, a.revision),
-            Read::Preview(a) => (&a.design_id, a.revision),
-            Read::Asset(a) => (&a.design_id, a.revision),
-            Read::Changes(a) => (&a.design_id, a.revision),
+            Read::Preview(a) => (Some(a.design_id.as_str()), Some(a.revision)),
+            Read::Asset(a) => (Some(a.design_id.as_str()), Some(a.revision)),
+            Read::Changes(a) => (Some(a.design_id.as_str()), Some(a.revision)),
         };
-        ensure!(id == &self.design, "outside grant");
-        let board = if let Read::Preview(a) = &read {
-            a.artboard.as_deref()
-        } else {
-            None
+        let (scope, latest) = self.select(store, id)?;
+        scope.read_at(store, &read, revision.unwrap_or(latest))
+    }
+
+    fn read_at(&self, store: &Store, read: &Read, revision: u64) -> Result<Value> {
+        let board = match read {
+            Read::Preview(a) => a.artboard.as_deref(),
+            Read::Nodes(a) | Read::Styles(a) | Read::Components(a) => a.artboard.as_deref(),
+            _ => None,
         };
-        let source = self.snapshot(store, revision, board)?;
-        let root = board.or(self.board.as_deref());
-        if let Read::Preview(a) = &read {
+        let source = self.snapshot(store, revision)?;
+        let root = self.board(&source, board)?;
+        if let Read::Preview(a) = read {
             return preview(store, &source, root, a.region);
         }
         let doc = published(&source, root);
-        let payload = match &read {
-            Read::Design(_) => summary(&doc),
+        let payload = match read {
+            Read::Design(a) => summary(&doc, a.offset),
             Read::Nodes(a) => page(&doc, a, Some, |n| Ok(json!(n)))?,
             Read::Styles(a) => {
                 let mut fonts = graphics::TextMeasurer::default();
@@ -69,7 +90,7 @@ impl Scope {
             Read::Preview(_) => unreachable!(),
             Read::Changes(a) => {
                 ensure!(a.since <= revision, "invalid range");
-                let old = self.snapshot(store, a.since, None)?;
+                let old = self.snapshot(store, a.since)?;
                 changes(&doc, &published(&old, self.board.as_deref()), a.offset)
             }
             Read::List(_) => unreachable!(),
@@ -80,38 +101,52 @@ impl Scope {
     }
 }
 
-fn summary(doc: &Published<'_>) -> Value {
-    let boards: Vec<_> = doc
-        .values()
-        .filter(|n| n.parent.is_none())
-        .take(128)
-        .map(|n| json!({"id":n.id,"name":n.name,"width":n.width,"height":n.height}))
+fn summary(doc: &Published<'_>, offset: usize) -> Value {
+    let mut iter = doc.values().filter(|n| n.parent.is_none()).skip(offset);
+    let boards: Vec<_> = iter.by_ref().take(128)
+        .map(|n| json!({"id":n.id,"name":n.name,"x":n.x,"y":n.y,"width":n.width,"height":n.height,"fill":n.fill}))
         .collect();
-    json!({"artboards":boards,"count":doc.len(),"format":1})
+    let next = iter.next().map(|_| offset + boards.len());
+    json!({"artboards":boards,"count":doc.len(),"format":1,"next_offset":next,
+        "web_guidance":design_api::read::WEB_LAYOUT,
+        "next":"Use the returned design_id and revision for get_nodes, get_styles and get_preview. Pass a board ID as artboard, not design_id or ids."})
 }
 
 fn page<'a, T>(
     doc: &Published<'a>,
     a: &Page,
     select: impl Fn(&'a Node) -> Option<T>,
-    project: impl FnMut(T) -> Result<Value>,
+    mut project: impl FnMut(T) -> Result<Value>,
 ) -> Result<Value> {
-    ensure!(
-        a.ids.len() <= 64 && a.ids.iter().all(|id| doc.contains_key(id.as_str())),
-        "invalid node selection"
-    );
-    let mut nodes = doc
+    let ids: std::collections::HashSet<_> = a.ids.iter().map(String::as_str).collect();
+    for (i, id) in a.ids.iter().enumerate() {
+        ensure!(
+            doc.contains_key(id.as_str()),
+            "ids[{i}] is unavailable. Omit ids to read all nodes or pass artboard to read one board."
+        );
+    }
+    let nodes = doc
         .values()
-        .filter(|n| a.ids.is_empty() || a.ids.contains(&n.id))
+        .filter(|n| ids.is_empty() || ids.contains(n.id.as_str()))
         .copied()
         .filter_map(select)
         .skip(a.offset);
-    let items = nodes
-        .by_ref()
-        .take(64)
-        .map(project)
-        .collect::<Result<Vec<_>>>()?;
-    let next = nodes.next().map(|_| a.offset + 64);
+    let mut items = Vec::new();
+    let mut bytes = 0;
+    let mut next = None;
+    for node in nodes.take(65) {
+        if items.len() == 64 {
+            next = Some(a.offset + items.len());
+            break;
+        }
+        let item = project(node)?;
+        bytes += serde_json::to_vec(&item)?.len();
+        if bytes > 256 * 1024 && !items.is_empty() {
+            next = Some(a.offset + items.len());
+            break;
+        }
+        items.push(item);
+    }
     Ok(json!({"items":items,"next_offset":next}))
 }
 
