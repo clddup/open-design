@@ -8,6 +8,8 @@ use std::{
 };
 use storage::Message;
 
+mod markdown;
+
 #[derive(Default)]
 pub(super) struct Timeline {
     expanded: HashSet<usize>,
@@ -270,6 +272,7 @@ impl Timeline {
         match msg.role.as_str() {
             "guidance" => note(ui, Icon::FileText, &format!("已读取 {text} 设计指南")),
             "inspect" => self.detail(ui, index, Icon::Search, "已检查设计对象", text),
+            "query" => note(ui, Icon::Layers, &format!("已完成：{text}")),
             "browse" => self.detail(ui, index, Icon::Layers, "已读取画布结构", text),
             "summary" => self.detail(ui, index, Icon::FileText, "思考摘要", text),
             "retry" => self.detail(ui, index, Icon::RotateCcw, "已请求修正参数", text),
@@ -371,7 +374,7 @@ fn thinking_text(ui: &mut Ui<'_>, text: &str) -> f32 {
 fn reply(ui: &mut Ui<'_>, body: &str) {
     let body = body.trim_end().trim_start_matches(['\r', '\n']);
     if !body.is_empty() {
-        ui.text(body).text_size(13).line_height(21).selectable();
+        markdown::render(ui, body);
     }
 }
 

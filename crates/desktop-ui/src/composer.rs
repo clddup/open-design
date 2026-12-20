@@ -38,14 +38,6 @@ impl Workbench {
             }
             return;
         }
-        if self.composer.focused
-            && let Some(id) = &self.state.activity.current_run
-            && ui.input().preedit.is_empty()
-            && ui.key_pressed(Key::Escape)
-        {
-            ui.take_key(Key::Escape);
-            self.send(ui, Command::Stop(id.clone()));
-        }
         let hover = ui.files_hovering();
         let theme = ui.theme();
         let panel = ui
@@ -116,13 +108,9 @@ impl Workbench {
         let can_send = !empty && model.is_some();
         let stopping = run.is_some() && !can_send;
         let (label, icon, hint) = if stopping {
-            ("停止生成", Icon::Stop, "停止生成 · Esc")
+            ("停止生成", Icon::Stop, "停止生成")
         } else if run.is_some() {
-            (
-                "补充并继续",
-                Icon::ArrowUp,
-                "Enter 补充并继续 · Esc 停止生成",
-            )
+            ("补充并继续", Icon::ArrowUp, "Enter 补充并继续")
         } else {
             ("发送", Icon::ArrowUp, "Enter 发送 · Shift+Enter 换行")
         };

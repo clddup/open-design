@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn composer_swaps_one_action_in_place_and_enter_never_stops() -> Result<()> {
+fn composer_swaps_one_action_in_place_and_escape_never_stops() -> Result<()> {
     let mut desk = Desk::new(750., 500.)?;
     let send = desk.find("发送");
     let (bridge, requests) = Bridge::recording();
@@ -39,7 +39,7 @@ fn composer_swaps_one_action_in_place_and_enter_never_stops() -> Result<()> {
     );
     desk.context.input.push_key(Key::Escape);
     desk.frame();
-    assert!(matches!(requests.try_recv()?.1,Command::Stop(id) if id=="active"));
+    assert!(requests.try_recv().is_err());
     desk.click("设计需求");
     desk.context.input.push_key(Key::Enter);
     desk.frame();
