@@ -11,7 +11,7 @@ fn anthropic_edit() -> Vec<Value> {
         json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"正在绘制"}}),
         json!({"type":"content_block_stop","index":0}),
-        json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"edit","input":{}}}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"create","input":{}}}),
         json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":first}}),
         json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":last}}),
         json!({"type":"content_block_stop","index":1}),

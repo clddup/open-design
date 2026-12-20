@@ -15,7 +15,7 @@ pub struct Styles {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Override {
-    /// ID of the component root or one of its descendants.
+    /// Original source ID within the component or copied subtree.
     pub target: String,
     pub fill: Option<String>,
     pub text: Option<String>,
@@ -67,7 +67,8 @@ impl Node {
         self.appearance.affine = affine;
     }
 
-    pub(super) fn apply_override(&mut self, value: &Override) -> Result<()> {
+    /// Apply to an already resolved target. The resulting edit still needs document validation.
+    pub fn apply_override(&mut self, value: &Override) -> Result<()> {
         if let Some(fill) = &value.fill {
             self.styles.color_from = None;
             self.fill.clone_from(fill);

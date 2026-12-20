@@ -30,13 +30,10 @@ fn repeated_inspection_and_final_turn_prompt_a_reply_without_an_extra_call() {
     fs::remove_dir_all(path).unwrap();
     recovery::no_request(listener);
     let final_prompt = last["messages"][0].to_string();
-    for note in [
-        "already read at this revision",
-        "no follow-up turn for another read",
-    ] {
-        assert!(prompts.iter().all(|prompt| !prompt.contains(note)));
-        assert!(final_prompt.contains(note), "{note}");
-    }
+    let note = "no follow-up turn for another read";
+    assert!(prompts.iter().all(|prompt| !prompt.contains(note)));
+    assert!(final_prompt.contains(note));
+    assert_eq!(chat_context(&last)["last_tool_result"]["tool"], "inspect");
     assert_eq!(
         chat_context(&last)["run_progress"]["remaining_after_this"],
         0
@@ -98,10 +95,15 @@ fn design_can_finish_after_sixteen_turns_and_keeps_commit_receipts_after_inspect
     let provider = thread::spawn(move || {
         for i in 0..4 {
             let (stream, _) = author_request(&listener);
-            serve(stream, vec![edit(&format!("#abcdef0{i}"))]);
+            serve(
+                stream,
+                vec![(if i == 0 { edit } else { recolor })(&format!(
+                    "#abcdef0{i}"
+                ))],
+            );
             for read in [
                 tool("inspect", json!({"ids":["card"]})),
-                tool("browse", json!({"offset":0})),
+                tool("search_nodes", json!({})),
                 tool("inspect", json!({"ids":["card"]})),
             ] {
                 let (stream, _) = author_request(&listener);
@@ -116,10 +118,13 @@ fn design_can_finish_after_sixteen_turns_and_keeps_commit_receipts_after_inspect
         assert_eq!(progress["recent_commits"][3]["label"], "画板配色");
         assert_eq!(progress["recent_commits"][3]["committed"], 4);
         assert_eq!(progress["repeated_read"], true);
-        assert_eq!(ctx["last_tool_result"]["items"][0]["source"]["id"], "card");
+        assert_eq!(
+            ctx["last_tool_result"]["result"]["items"][0]["source"]["id"],
+            "card"
+        );
         let reads = ctx["recent_reads"].as_array().unwrap();
         assert_eq!(reads.len(), 1);
-        assert!(reads[0].get("next_offset").is_some());
+        assert!(reads[0].get("next_cursor").is_some());
         serve(stream, vec![answer("配色已调整。")]);
     });
     until(&mut host, |h| !h.running());
@@ -135,31 +140,154 @@ fn design_can_finish_after_sixteen_turns_and_keeps_commit_receipts_after_inspect
     fs::remove_dir_all(path).unwrap();
 }
 
+fn first_page(request: &Value) -> Value {
+    assert!(
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["function"]["name"] == "search_nodes")
+    );
+    let ctx = chat_context(request);
+    assert!(ctx["last_tool_result"]["notices"] == json!([]));
+    assert!(ctx["last_tool_result"]["ok"] == true);
+    assert!(ctx["last_tool_result"]["result"]["next_cursor"].is_string());
+    assert_eq!(
+        ctx["last_tool_result"]["result"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        64
+    );
+    assert_eq!(ctx["board_label_samples"]["card"][0][2], "地址管理");
+    ctx
+}
+
+fn large_board(listener: &TcpListener) {
+    let (stream, _) = author_request(listener);
+    serve(stream, vec![edit("#ffffff")]);
+    let (stream, _) = author_request(listener);
+    let mut nodes: Vec<_> = (0..64)
+        .map(|i| {
+            json!({
+                "id":format!("row-{i}"), "parent":"card", "name":"row", "x":0, "y":i,
+                "width":10, "height":1, "fill":"#eeeeee", "z":i, "type":"rectangle"
+            })
+        })
+        .collect();
+    nodes.push(
+        json!({"id":"title", "parent":"card", "name":"label", "x":0, "y":80,
+        "width":120, "height":24, "fill":"#333333", "z":65,
+        "type":"text", "text":"地址管理", "size":14}),
+    );
+    serve(stream, vec![tool("create", json!({"nodes":nodes}))]);
+}
+
 #[test]
-fn repeated_reads_at_one_revision_pause_instead_of_spending_the_whole_budget() {
+fn repeated_search_returns_the_full_page_with_separate_advice_and_all_tools() {
+    let (mut host, listener, path) = create();
+    let provider = thread::spawn(move || {
+        large_board(&listener);
+        check_search_pages(&listener);
+        let (stream, last) = author_request(&listener);
+        assert!(last["last_tool_result"]["notices"] == json!([]));
+        assert_eq!(
+            last["last_tool_result"]["result"]["next_cursor"],
+            Value::Null
+        );
+        serve(stream, vec![recolor("#eeeeee")]);
+        let (stream, changed) = author_request(&listener);
+        assert_eq!(changed["run_progress"]["repeated_read"], false);
+        serve(stream, vec![answer("已调整。")]);
+    });
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    let snapshot = host.snapshot().unwrap();
+    assert_eq!(snapshot.revision, 3);
+    assert_eq!(snapshot.messages.last().unwrap().role, "status");
+    assert!(
+        snapshot
+            .messages
+            .iter()
+            .all(|m| !m.body.contains("This read succeeded"))
+    );
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn repeated_search_respects_total_budget_and_resume_gets_fresh_labels_not_old_reads() {
+    let options = model_gateway::ModelOptions {
+        max_turns: 6,
+        ..Default::default()
+    };
+    let (mut host, listener, path) = configured_fixture("openai", "chat/completions", options);
+    let provider = thread::spawn(move || {
+        large_board(&listener);
+        for _ in 0..4 {
+            let (stream, _) = author_request(&listener);
+            serve(stream, vec![tool("search_nodes", json!({}))]);
+        }
+        let (stream, ctx) = author_request(&listener);
+        assert_eq!(ctx["resuming"], true);
+        assert_eq!(ctx["recent_reads"], json!([]));
+        assert_eq!(ctx["run_progress"]["repeated_read"], false);
+        assert_eq!(ctx["board_label_samples"]["card"][0][2], "地址管理");
+        serve(stream, vec![answer("已找到。")]);
+    });
+    until(&mut host, |h| !h.running());
+    let snapshot = host.snapshot().unwrap();
+    let last = snapshot.messages.last().unwrap();
+    assert_eq!(last.role, "paused");
+    assert!(last.body.contains("调用上限（6 次）"));
+    assert_eq!(
+        snapshot
+            .messages
+            .iter()
+            .filter(|m| m.role == "query")
+            .count(),
+        4
+    );
+    host.handle(Command::Resume(request(&host, "继续")))
+        .unwrap();
+    until(&mut host, |h| !h.running());
+    provider.join().unwrap();
+    drop(host);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn repeated_inspections_can_continue_until_the_model_decides_to_finish() {
     let (mut host, listener, path) = create();
     let provider = thread::spawn(move || {
         let (stream, _) = author_request(&listener);
         serve(stream, vec![edit("#aa1122")]);
-        for i in 0..3 {
+        for i in 0..=8 {
             let (stream, ctx) = author_request(&listener);
-            assert_eq!(ctx["run_progress"]["repeated_read"], i == 2);
-            serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
+            assert_eq!(ctx["run_progress"]["repeated_read"], i >= 2);
+            if i >= 2 {
+                assert_eq!(ctx["last_tool_result"]["tool"], "inspect");
+                assert_eq!(
+                    ctx["last_tool_result"]["notices"][0]["previous_matches"],
+                    (i - 1).min(6)
+                );
+                assert_eq!(
+                    ctx["last_tool_result"]["result"]["items"][0]["source"]["id"],
+                    "card"
+                );
+            }
+            if i == 8 {
+                serve(stream, vec![answer("已核对。")]);
+            } else {
+                serve(stream, vec![tool("inspect", json!({"ids":["card"]}))]);
+            }
         }
-        listener
     });
     until(&mut host, |h| !h.running());
-    let listener = provider.join().unwrap();
-    listener.set_nonblocking(true).unwrap();
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
-    );
+    provider.join().unwrap();
     let snapshot = host.snapshot().unwrap();
     assert_eq!(snapshot.revision, 1);
-    let status = snapshot.messages.last().unwrap();
-    assert_eq!(status.role, "paused");
-    assert!(status.body.contains("重复读取"));
+    assert_eq!(snapshot.messages.last().unwrap().role, "status");
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
@@ -178,7 +306,12 @@ fn last_allowed_edit_is_not_lost_or_followed_by_an_extra_model_call() {
             let history = context["conversation"].as_array().unwrap();
             assert_eq!(history.len(), 1 + (round - 1).min(6) as usize);
             assert_eq!(context["resuming"], false);
-            serve(stream, vec![edit(&format!("#1234{round:02x}"))]);
+            serve(
+                stream,
+                vec![(if round == 1 { edit } else { recolor })(&format!(
+                    "#1234{round:02x}"
+                ))],
+            );
         }
         listener
     });
@@ -224,4 +357,37 @@ fn custom_one_turn_budget_executes_exactly_one_edit() {
     assert!(snapshot.messages.last().unwrap().body.contains("1 次"));
     drop(host);
     fs::remove_dir_all(path).unwrap();
+}
+
+fn check_search_pages(listener: &TcpListener) {
+    let (stream, _) = author_request(listener);
+    let page = tool("search_nodes", json!({}));
+    serve(stream, vec![page.clone()]);
+    let (stream, first) = review::next_request(listener);
+    let original = first_page(&first);
+    let mut stream = stream;
+    for prior in 1..=3 {
+        serve(stream, vec![page.clone()]);
+        let (next, body) = review::next_request(listener);
+        let ctx = chat_context(&body);
+        assert_eq!(body["tools"], first["tools"]);
+        assert_eq!(
+            ctx["last_tool_result"]["result"],
+            original["last_tool_result"]["result"]
+        );
+        assert_eq!(ctx["last_tool_result"]["tool"], "search_nodes");
+        assert_eq!(
+            ctx["last_tool_result"]["notices"][0]["previous_matches"],
+            prior
+        );
+        assert_eq!(ctx["recent_reads"], json!([]));
+        stream = next;
+    }
+    serve(
+        stream,
+        vec![tool(
+            "search_nodes",
+            json!({"cursor":original["last_tool_result"]["result"]["next_cursor"]}),
+        )],
+    );
 }

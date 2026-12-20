@@ -11,19 +11,19 @@ fn parent_failures_identify_the_broken_link_before_retrying() {
         let (mut stream, _) = author_request(&listener);
         let batch = |parent: &str, kind: &str| {
             let card = json!({"id":"panel","name":"Panel","parent":"card","x":0,"y":0,
-                "width":200,"height":200,"z":1,"fill":"#222222","content":{"kind":kind}});
+                "width":200,"height":200,"z":1,"fill":"#222222","type":kind});
             let child = json!({"id":"label","name":"Label","parent":parent,"x":0,"y":0,
                 "width":120,"height":24,"z":1,"fill":"#FFFFFF",
-                "content":{"kind":"text","text":"Submit","size":14}});
-            tool("edit", json!({"changes":{"put":[card,child]}}))
+                "type":"text","text":"Submit","size":14});
+            tool("create", json!({"nodes":[card,child]}))
         };
         for (parent, code) in [("absent", "missing_parent"), ("panel", "not_container")] {
             serve(stream, vec![batch(parent, "rectangle")]);
             let (next, ctx) = author_request(&listener);
             assert_eq!(ctx["revision"], 1);
-            let issue = &ctx["last_tool_result"];
+            let issue = &ctx["last_tool_result"]["error"];
             assert_eq!(issue["code"], code);
-            assert_eq!(issue["path"], r#"nodes["label"].parent"#);
+            assert_eq!(issue["path"], "create.nodes[1].parent");
             assert_eq!(issue["actual"], parent);
             assert!(issue["recovery"].as_str().unwrap().contains("frame"));
             stream = next;
@@ -52,7 +52,7 @@ fn send_fragments(listener: &TcpListener, next: mpsc::Receiver<()>) {
     let chunks = [
         json!({"delta":{"reasoning_content":"private thought"}}),
         json!({"delta":{"content":"先调整配色。"}}),
-        json!({"delta":{"tool_calls":[{"index":0,"function":{"name":"edit","arguments":a}}]}}),
+        json!({"delta":{"tool_calls":[{"index":0,"function":{"name":"create","arguments":a}}]}}),
         json!({"delta":{"tool_calls":[{"index":0,"function":{"arguments":b}}]},"finish_reason":"tool_calls"}),
     ];
     for chunk in chunks {
@@ -161,18 +161,18 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
     let provider = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let body = receive(&stream);
-        check_design_limits(edit_schema(&body));
+        check_design_limits(create_schema(&body));
         let mut bad = edit("#123456");
         let args = &mut bad["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"];
         let mut input: Value = serde_json::from_str(args.as_str().unwrap()).unwrap();
-        input["changes"]["put"][0]["appearance"] = json!({"blur":180});
+        input["nodes"][0]["appearance"] = json!({"blur":180});
         *args = json!(input.to_string());
         serve(stream, vec![bad]);
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 0);
-        let issue = &ctx["last_tool_result"];
+        let issue = &ctx["last_tool_result"]["error"];
         assert_eq!(issue["code"], "out_of_range");
-        assert_eq!(issue["path"], "edit.changes.put[0].appearance.blur");
+        assert_eq!(issue["path"], "create.nodes[0].appearance.blur");
         assert_eq!(issue["actual"].as_f64(), Some(180.));
         assert_eq!(issue["expected"]["maximum"].as_f64(), Some(128.));
         serve(stream, vec![edit("#123456")]);
@@ -188,14 +188,9 @@ fn blur_limit_is_advertised_and_recoverable_before_any_write() {
 }
 
 fn check_design_limits(params: &Value) {
-    let node =
-        &params["properties"]["changes"]["anyOf"][0]["properties"]["put"]["items"]["properties"];
+    let node = &params["properties"]["nodes"]["items"]["properties"];
     let appearance = &node["appearance"]["properties"];
-    let variants = node["content"]["oneOf"].as_array().unwrap();
-    let text = variants
-        .iter()
-        .find_map(|v| v.pointer("/properties/typography/properties"))
-        .unwrap();
+    let text = &node["typography"]["properties"];
     for (param, limit) in [
         (&appearance["blur"], 128.),
         (&appearance["shadow"]["properties"]["sigma"], 128.),
@@ -211,13 +206,13 @@ fn check_design_limits(params: &Value) {
 
 fn gradient_edit(last_offset: f32) -> Value {
     tool(
-        "edit",
-        json!({"label":"柔光","changes":{"remove":[],"put":[{
+        "create",
+        json!({"label":"柔光","nodes":[{
             "id":"glow","name":"Glow","x":0,"y":0,"width":256,"height":128,"z":0,
-            "fill":"#7866ff66","content":{"kind":"artboard"},
+            "fill":"#7866ff66","type":"artboard",
             "appearance":{"gradient":{"kind":"radial","center":[0.5,0.5],"radii":[0.5,0.5],
                 "stops":[{"offset":0.5,"color":"#7866ff22"},{"offset":last_offset,"color":"#7866ff00"}]}}
-        }]}}),
+        }]}),
     )
 }
 
@@ -227,17 +222,17 @@ fn gradient_stop_feedback_and_schema_reach_the_model() {
     let provider = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let body = receive(&stream);
-        let schema = edit_schema(&body);
-        let node = &schema["properties"]["changes"]["anyOf"][0]["properties"]["put"]["items"]["properties"];
+        let schema = create_schema(&body);
+        let node = &schema["properties"]["nodes"]["items"]["properties"];
         check_gradient_schema(&node["appearance"]["properties"]["gradient"]);
         serve(stream, vec![gradient_edit(0.25)]);
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 0);
-        let issue = &ctx["last_tool_result"];
+        let issue = &ctx["last_tool_result"]["error"];
         assert_eq!(issue["code"], "invalid_gradient");
         assert_eq!(
             issue["path"],
-            "edit.changes.put[0].appearance.gradient.stops[1].offset"
+            "create.nodes[0].appearance.gradient.stops[1].offset"
         );
         assert_eq!(issue["actual"], 0.25);
         let fix = issue["recovery"].as_str().unwrap();

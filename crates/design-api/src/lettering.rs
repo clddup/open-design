@@ -138,31 +138,21 @@ mod tests {
     use super::*;
 
     fn args(text: Value, spans: Value) -> Value {
-        json!({"changes":{"put":[
+        json!({"nodes":[
             {"id":"heading","parent":"board","name":"Headline","x":4,"y":8,
              "width":320,"height":48,"z":1,"fill":"#010203",
-             "content":{"kind":"text","text":text,"size":24,"typography":{"spans":spans}}}
-        ]}})
+             "type":"text","text":text,"size":24,"typography":{"spans":spans}}
+        ]})
     }
 
     fn edit(text: Value, spans: Value) -> Result<Edit> {
-        let Tool::Edit { changes, .. } = Tool::parse("edit", args(text, spans))? else {
-            panic!("edit")
-        };
-        changes.into_edit(&design_core::Document::default())
+        build(args(text, spans))
     }
 
     #[test]
     fn provider_and_runtime_share_the_same_inline_styles() {
-        let spec = TOOLS.iter().find(|t| t.name == "edit").unwrap();
-        let put = &spec.parameters["properties"]["changes"]["anyOf"][0]["properties"]["put"];
-        let variants = put["items"]["properties"]["content"]["oneOf"]
-            .as_array()
-            .unwrap();
-        let props = &variants
-            .iter()
-            .find(|v| v["properties"].get("text").is_some())
-            .unwrap()["properties"];
+        let spec = TOOLS.iter().find(|t| t.name == "create").unwrap();
+        let props = &spec.parameters["properties"]["nodes"]["items"]["properties"];
         let choices = &props["text"]["anyOf"];
         assert_eq!(choices[0]["type"], "string");
         let runs = &choices[1];
@@ -181,6 +171,71 @@ mod tests {
     }
 
     #[test]
+    fn text_size_and_weight_can_be_specified_together() -> Result<()> {
+        for (name, key) in [("create", "nodes"), ("update", "updates")] {
+            let tool = TOOLS.iter().find(|t| t.name == name).unwrap();
+            let fields = &tool.parameters["properties"][key]["items"]["properties"];
+            let typography = &fields["typography"];
+            assert_eq!(typography["additionalProperties"], false);
+            assert_eq!(fields["weight"]["maximum"].as_f64(), Some(1000.));
+            assert_eq!(
+                typography["properties"]["size"]["maximum"].as_f64(),
+                Some(2048.)
+            );
+        }
+        let mut flat = args(json!("标题"), json!([]));
+        flat["nodes"][0]["weight"] = json!(650);
+        flat["nodes"][0]["typography"]["tracking"] = json!(2);
+        let mut nested = flat.clone();
+        let node = nested["nodes"][0].as_object_mut().unwrap();
+        for key in ["size", "weight"] {
+            let value = node.remove(key).unwrap();
+            node["typography"][key] = value;
+        }
+        assert_eq!(build(flat)?, build(nested)?);
+        Ok(())
+    }
+
+    fn build(value: Value) -> Result<Edit> {
+        let Tool::Create { nodes, .. } = Tool::parse("create", value)? else {
+            unreachable!()
+        };
+        create(
+            &design_core::Document::default(),
+            nodes,
+            |_, _| unreachable!(),
+        )
+    }
+
+    #[test]
+    fn conflicts_and_malformed_typography_keep_original_paths() {
+        let mut call = args(json!("标题"), json!([]));
+        let base = call["nodes"][0].clone();
+        call["nodes"][0]["typography"]["size"] = json!(44);
+        for (i, style) in [
+            json!({"weight":"bold"}),
+            json!({"bad_key":42}),
+            json!({"weight":600}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut node = base.clone();
+            node["id"] = json!(format!("x{i}"));
+            node["typography"] = style;
+            call["nodes"].as_array_mut().unwrap().push(node);
+        }
+        call["nodes"][3]["weight"] = json!(900);
+        let err = build(call).unwrap_err().downcast::<InputError>().unwrap();
+        assert_eq!(err.path, "create.nodes[0].typography.size");
+        assert_eq!(err.related.len(), 3);
+        assert_eq!(err.related[0].path, "create.nodes[1].typography.weight");
+        assert_eq!(err.related[0].expected, "integer");
+        assert_eq!(err.related[1].path, "create.nodes[2].typography.bad_key");
+        assert_eq!(err.related[2].path, "create.nodes[3].typography.weight");
+    }
+
+    #[test]
     fn runs_compile_to_the_existing_document_format() -> Result<()> {
         let runs = json!([{"text":"Cafe\u{301} "},{"text":"👩‍💻","weight":600},
                          {"text":"\n 晨光","size":31,"color":"#11223344"}]);
@@ -190,7 +245,7 @@ mod tests {
         assert_eq!(result, edit(json!("Cafe\u{301} 👩‍💻\n 晨光"), spans)?);
         let legacy: Edit = serde_json::from_value(json!(result))?;
         assert_eq!(legacy, result);
-        assert!(serde_json::from_value::<Edit>(args(runs, json!([]))["changes"].take()).is_err());
+        assert!(serde_json::from_value::<Edit>(args(runs, json!([]))).is_err());
         Ok(())
     }
 
@@ -242,10 +297,10 @@ mod tests {
             (json!({"text":"x","size":"12px"}), ".size"),
         ] {
             let call = args(json!([{"text":"a"},invalid]), json!([]));
-            let error = Tool::parse("edit", call).unwrap_err();
+            let error = Tool::parse("create", call).unwrap_err();
             assert_eq!(
                 error.path,
-                format!("edit.changes.put[0].content.text[1]{field}"),
+                format!("create.nodes[0].text[1]{field}"),
                 "{error}"
             );
         }

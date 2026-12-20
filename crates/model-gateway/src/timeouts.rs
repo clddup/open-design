@@ -173,7 +173,7 @@ async fn unknown_function_is_not_dispatched_as_an_edit() -> Result<()> {
 async fn truncated_or_mismatched_chat_tool_never_executes() -> Result<()> {
     for reason in [Value::Null, json!("stop")] {
         let f = connected(Provider::OpenAi).await?;
-        let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"edit","arguments":"{}"}}]},"finish_reason":reason}]});
+        let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"create","arguments":"{}"}}]},"finish_reason":reason}]});
         assert!(f.finish(vec![event]).await?.0.is_err(), "{reason}");
     }
     Ok(())
@@ -182,7 +182,7 @@ async fn truncated_or_mismatched_chat_tool_never_executes() -> Result<()> {
 #[tokio::test]
 async fn responses_reports_argument_bytes_once_with_or_without_deltas() -> Result<()> {
     let completed = json!({"type":"response.completed","response":{"status":"completed",
-        "output":[{"type":"function_call","name":"edit","arguments":"{}","status":"completed"}]}});
+        "output":[{"type":"function_call","name":"create","arguments":"{}","status":"completed"}]}});
     for parts in [vec!["{", "}"], vec!["{"], vec![]] {
         let mut events: Vec<_> = parts
             .iter()
@@ -190,7 +190,7 @@ async fn responses_reports_argument_bytes_once_with_or_without_deltas() -> Resul
             .collect();
         events.push(completed.clone());
         let (res, updates) = connected(Provider::Responses).await?.finish(events).await?;
-        assert_eq!(Value::Object(res?.call.unwrap().arguments), json!({}));
+        assert_eq!(Value::Object(res?.calls.remove(0).arguments), json!({}));
         let expected = if parts.is_empty() {
             vec!["Arguments(2)"]
         } else {
@@ -202,11 +202,12 @@ async fn responses_reports_argument_bytes_once_with_or_without_deltas() -> Resul
 }
 
 #[tokio::test]
-async fn responses_requires_one_complete_call() -> Result<()> {
-    let call = json!({"type":"function_call","name":"edit","arguments":"{}","status":"completed"});
+async fn responses_rejects_multiple_writes_and_incomplete_calls() -> Result<()> {
+    let call =
+        json!({"type":"function_call","name":"create","arguments":"{}","status":"completed"});
     for output in [
         json!([call, call]),
-        json!([{"type":"function_call","name":"edit","arguments":"{}","status":"incomplete"}]),
+        json!([{"type":"function_call","name":"create","arguments":"{}","status":"incomplete"}]),
     ] {
         let frame =
             json!({"type":"response.completed","response":{"status":"completed","output":output}});
@@ -225,7 +226,7 @@ async fn responses_requires_one_complete_call() -> Result<()> {
 async fn anthropic_tool_requires_matching_index() -> Result<()> {
     for index in [0, 1] {
         let events = vec![
-            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"edit"}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"create"}}),
             json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
             json!({"type":"content_block_stop","index":1}),
             json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
@@ -243,7 +244,7 @@ async fn output_limit_preserves_reply_but_rejects_mutation() -> Result<()> {
         (
             Provider::OpenAi,
             vec![json!({"choices":[{"delta":{"content":"已读","tool_calls":[
-                    {"index":0,"function":{"name":"edit","arguments":"{}"}}
+                    {"index":0,"function":{"name":"create","arguments":"{}"}}
                 ]},"finish_reason":"length"}]})],
         ),
         (
@@ -260,7 +261,7 @@ async fn output_limit_preserves_reply_but_rejects_mutation() -> Result<()> {
             Provider::Anthropic,
             vec![
                 json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"已读"}}),
-                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"edit"}}),
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"create"}}),
                 json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
                 json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
             ],
@@ -458,3 +459,5 @@ async fn anthropic_signatures_and_redacted_blocks_stay_out_of_the_preview() -> R
     assert_eq!(content, ["ThinkingText(\"preview\")", "Text(\"ok\")"]);
     Ok(())
 }
+
+mod groups;

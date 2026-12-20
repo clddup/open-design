@@ -215,21 +215,19 @@ impl Scene {
 
     /// Use recording identity, not sampled edit IDs. A master edit can also
     /// rebuild other boards, and removing a child leaves no current hit.
-    pub fn single_updated_board(&self, previous: &Scene) -> Option<&str> {
-        if self.layers.len() < 2 || self.layers.len() < previous.layers.len() {
-            return None;
-        }
-        let mut old: BTreeMap<_, _> = previous.layers.iter().map(|l| (&l.id, l)).collect();
-        let mut changed = None;
+    pub fn affected_boards<'a>(&'a self, previous: &'a Scene) -> Vec<&'a str> {
+        let mut old: BTreeMap<_, _> = previous.layers.iter().map(|l| (l.id.as_str(), l)).collect();
+        let mut changed = Vec::new();
         for layer in &self.layers {
-            if old.remove(&layer.id).is_some_and(|l| Arc::ptr_eq(l, layer)) {
-                continue;
-            }
-            if changed.replace(layer.id.as_str()).is_some() {
-                return None;
+            if old
+                .remove(layer.id.as_str())
+                .is_none_or(|l| !Arc::ptr_eq(l, layer))
+            {
+                changed.push(layer.id.as_str());
             }
         }
-        changed.filter(|_| old.is_empty())
+        changed.extend(old.into_keys());
+        changed
     }
 
     fn export_layer(&self, id: &str) -> Result<&Layer> {
@@ -271,6 +269,10 @@ impl Scene {
         Self::validate_region(area)?;
         let index = self.board_index(id).context("missing artboard")?;
         Ok((b, &self.layers[index].picture))
+    }
+
+    pub fn can_preview(&self, id: &str) -> bool {
+        self.review_target(id).is_ok()
     }
 
     /// Crop in the object's own board, keeping sibling occlusion but not other boards.

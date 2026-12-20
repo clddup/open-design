@@ -1,11 +1,14 @@
 mod budget;
-mod icons;
+mod execute;
 mod inspect;
 mod preview;
 mod process;
 mod progress;
+mod query;
+mod resources;
 mod review;
 mod services;
+mod summary;
 pub use progress::{Phase, Progress};
 pub use services::*;
 
@@ -28,7 +31,8 @@ pub struct Request {
 
 enum Feedback {
     Data(Value),
-    Recovery(model_gateway::OutputLimit, Value),
+    Preview(Value, String),
+    Recovery(model_gateway::OutputLimit),
     Critique(Observation),
 }
 
@@ -36,10 +40,11 @@ struct Observation {
     review: Option<review::Ticket>,
     context: Value,
     images: Vec<String>,
+    preview: Option<String>,
 }
 enum Step {
     Start,
-    Recover(model_gateway::OutputLimit, Value),
+    Recover(model_gateway::OutputLimit),
     Execute(Tool),
     Retry(design_api::InputError),
     Reviewed(review::Ticket, Result<String>),
@@ -51,7 +56,7 @@ enum End {
 }
 enum Event {
     Compacted,
-    Observe(Step, oneshot::Sender<Result<Observation>>),
+    Observe(Step, bool, oneshot::Sender<Result<Observation>>),
     Text(bool, String),
     Thinking(String),
     Progress(Phase),
@@ -71,8 +76,9 @@ struct Run {
     reviewing: Option<u64>,
     reviews: HashMap<review::Key, Value>,
     reads: inspect::ReadHistory,
+    overview: Option<String>,
+    matching_text: Option<Value>,
     rework: inspect::Rework,
-    last_error: Option<String>,
     worker: JoinHandle<()>,
     events: Receiver<Event>,
 }
@@ -242,8 +248,9 @@ impl Host {
             reviewing: None,
             reviews: HashMap::new(),
             reads: Default::default(),
+            overview: None,
+            matching_text: None,
             rework: Default::default(),
-            last_error: None,
             worker: self.jobs.runtime.spawn(process.run()),
             events,
         };
@@ -320,12 +327,12 @@ impl Run {
                     store.message(&self.conversation.id, role, text)?;
                     return Ok(false);
                 }
-                Event::Observe(step, reply) => {
+                Event::Observe(step, full, reply) => {
                     self.flush(store)?;
                     if reply.is_closed() {
                         continue;
                     }
-                    let result = self.observe(e, store, step, id);
+                    let result = self.observe(e, store, step, id, full);
                     if reply.send(result).is_err() {
                         store.message(&self.conversation.id, "failed", "Agent 连接中断")?;
                         return Ok(false);
@@ -342,16 +349,15 @@ impl Run {
         store: &mut Store,
         step: Step,
         task: &str,
+        full: bool,
     ) -> Result<Observation> {
         self.reviewing = None;
         self.thinking.clear();
         self.progress.update(Phase::Preparing);
         let activity = step.activity();
         let node_list = step.node_list();
-        let is_read = matches!(
-            &step,
-            Step::Execute(Tool::Browse { .. } | Tool::Inspect { .. }) | Step::Reviewed(..)
-        );
+        let is_read = step.remember_result();
+        let mut preview = None;
         let feedback = self.perform(e, store, step, task);
         if feedback.is_ok()
             && let Some((role, body)) = activity
@@ -359,32 +365,56 @@ impl Run {
             store.message(&self.conversation.id, role, &body)?;
         }
         let result = match feedback {
-            Ok(Feedback::Recovery(limit, previous)) => {
+            Ok(Feedback::Recovery(limit)) => {
                 ensure!(self.base == e.doc.revision(), "画布已变化，未自动续做");
                 let detail = format!("从 v{} 继续。{limit}", self.base);
                 store.message(&self.conversation.id, "recovery", &detail)?;
-                return self.context(e, store, &previous);
+                return self.context(e, store, &Value::Null);
             }
             Ok(Feedback::Critique(capture)) => {
                 self.reviewing = Some(self.base);
                 return Ok(capture);
             }
-            Ok(Feedback::Data(value)) => {
-                self.last_error = None;
+            Ok(Feedback::Data(value)) => value,
+            Ok(Feedback::Preview(value, image)) => {
+                preview = Some(image);
                 value
             }
             Err(error) => self.retry(store, error, node_list)?,
         };
         self.sync_revision(&e.doc);
-        let observation = self.context(e, store, &result)?;
-        if is_read && self.last_error.is_none() {
+        let mut observation = self.observation(e, store, &result, full)?;
+        observation.preview = preview;
+        if is_read && result.get("failed").is_none() {
             self.reads.remember(result)?;
         }
         Ok(observation)
     }
 
+    fn observation(
+        &mut self,
+        e: &Editor,
+        store: &Store,
+        result: &Value,
+        full: bool,
+    ) -> Result<Observation> {
+        // Only the last member of a read group needs canvas images, history and references.
+        if full {
+            self.context(e, store, result)
+        } else {
+            Ok(Observation {
+                context: json!({"revision":self.base,"last_tool_result":result}),
+                images: vec![],
+                review: None,
+                preview: None,
+            })
+        }
+    }
+
     fn sync_revision(&mut self, doc: &Document) {
         if self.base != doc.revision() {
+            self.overview = None;
+            self.matching_text = None;
             self.reads = Default::default();
             self.reviews.clear();
             self.selected.retain(|id| doc.nodes().contains_key(id));
@@ -392,29 +422,23 @@ impl Run {
         }
     }
 
-    fn context(&self, e: &Editor, store: &Store, result: &Value) -> Result<Observation> {
+    fn context(&mut self, e: &Editor, store: &Store, result: &Value) -> Result<Observation> {
         let history = store.messages(&self.conversation.id)?;
         let (messages, prior_edits, resuming) = inspect::conversation(&history)?;
         let focus = inspect::Focus::new(&e.doc, &self.selected);
-        let summary: Vec<_> = e
-            .doc
-            .nodes()
-            .values()
-            .filter(|n| n.parent.is_none())
-            .take(100)
-            .map(|n| json!([n.id, n.name, n.width, n.height]))
-            .collect();
+        let summary = query::artboards(&e.doc);
         let (nodes, region_objects) = inspect::context_nodes(e, self.region, &focus)?;
         let (issues, coverage, contrast) = inspect::text_issues(&e.scene);
         let mut context = json!({"conversation":messages,"resuming":resuming,"revision":self.base,"artboards":summary,
             "selected":focus.selected,"selected_ids":focus.ids,"selection_descendants":focus.contents(),
-            "only_edit_selection":self.restrict,"nodes":nodes,"region_objects":region_objects,
+            "only_edit_selection":self.restrict,"nodes":summary::sample(&nodes,e.doc.nodes().len()),"region_objects":region_objects,
             "resolved_geometry":inspect::geometry(&e.doc,&focus),
             "run_progress":{"reworked_ids":self.rework.ids(self.base),
-                "batch_limit":budget::batch_limit(e.doc.nodes().is_empty())},
+                "batch_limit":budget::BATCH},
             "recent_reads":self.reads.previous(result),"prior_edits":prior_edits,
             "text_issues":issues,"text_coverage":coverage,"text_contrast":contrast,
             "total_nodes":e.doc.nodes().len(),"text_overflow_ids":e.scene.text_overflow().iter().take(64).collect::<Vec<_>>(),"last_tool_result":result});
+        self.summarize(e, &mut context, result);
         let mut images = self.previews(&e.scene, &mut context)?;
         context["reference_material"] =
             Value::Array(assets::references(store, &self.references, &mut images)?);
@@ -422,50 +446,8 @@ impl Run {
             context,
             images,
             review: None,
+            preview: None,
         })
-    }
-
-    fn perform(
-        &mut self,
-        e: &mut Editor,
-        store: &mut Store,
-        step: Step,
-        task: &str,
-    ) -> Result<Feedback> {
-        match step {
-            Step::Execute(Tool::Review { ids, domain }) => {
-                return self.review(e, store, ids, domain);
-            }
-            Step::Reviewed(ticket, verdict) => self.receive_review(e, store, ticket, verdict),
-            Step::Start => Ok(Value::Null),
-            Step::Recover(limit, previous) => return Ok(Feedback::Recovery(limit, previous)),
-            Step::Retry(problem) => return Err(problem.into()),
-            Step::Execute(Tool::Guidance { .. }) => Ok(json!("guidance loaded")),
-            Step::Execute(Tool::Browse { offset }) => {
-                ensure!(offset <= e.doc.nodes().len(), "invalid browse offset");
-                let nodes: Vec<_> = e.doc.nodes().values().skip(offset).take(64).collect();
-                let next = offset + nodes.len();
-                Ok(json!({"items":nodes,"next_offset":(next<e.doc.nodes().len()).then_some(next)}))
-            }
-            Step::Execute(Tool::Inspect { ids }) => {
-                let (data, names) = inspect::inspect(e, &ids)?;
-                store.message(&self.conversation.id, "inspect", &names)?;
-                Ok(data)
-            }
-            Step::Execute(Tool::Edit {
-                label,
-                changes,
-                icons,
-            }) => {
-                let mut edit = changes.into_edit(&e.doc)?;
-                icons::append(&mut edit, icons)?;
-                let limit = budget::batch_limit(e.doc.nodes().is_empty());
-                let count = edit.put.len() + edit.remove.len();
-                ensure!(count <= limit, progress::BatchLimitError { count, limit });
-                self.apply_changes(e, store, task, label, edit)
-            }
-        }
-        .map(Feedback::Data)
     }
 
     fn apply_changes(
@@ -495,7 +477,12 @@ impl Run {
             selected,
         )?;
         let mut receipt = inspect::receipt(e, &label, &changes, &inverse, &mut self.rework);
-        if let Some(board) = e.scene.single_updated_board(&before) {
+        let affected = e.scene.affected_boards(&before);
+        receipt["affected_artboards"] = json!(affected);
+        if e.scene.board_count() > 1
+            && let [board] = affected.as_slice()
+            && e.scene.has(board)
+        {
             receipt["artboard_id"] = json!(board);
         }
         Ok(receipt)

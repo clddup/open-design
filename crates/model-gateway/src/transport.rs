@@ -248,21 +248,21 @@ impl Frames {
             let response = &event["response"];
             ensure!(response["status"] == "completed", "模型响应中断");
             let items = response["output"].as_array().context("模型响应缺少输出")?;
-            let mut calls = items.iter().filter(|i| i["type"] == "function_call");
-            if let Some(call) = calls.next() {
+            let mut size = 0;
+            for call in items.iter().filter(|i| i["type"] == "function_call") {
                 ensure!(
-                    calls.next().is_none() && call.get("status").is_none_or(|s| s == "completed"),
-                    "模型未完成单个操作"
+                    call.get("status").is_none_or(|s| s == "completed"),
+                    "模型未完成操作"
                 );
-                let size = call["arguments"]
+                size += call["arguments"]
                     .as_str()
                     .context("模型缺少操作参数")?
                     .len();
-                if size > self.arguments {
-                    http.notice(Update::Arguments(size))?;
-                }
-            } else {
-                ensure!(self.arguments == 0, "模型未完成操作");
+                ensure!(size < design_api::WIRE_LIMIT / 2, "模型输出过大");
+            }
+            ensure!(size > 0 || self.arguments == 0, "模型未完成操作");
+            if size > self.arguments {
+                http.notice(Update::Arguments(size))?;
             }
         }
         Ok(())

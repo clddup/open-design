@@ -1,10 +1,10 @@
 use super::*;
 use design_api::Domain;
 
-pub(super) type Key = (Option<Domain>, Vec<String>);
+pub(super) type Key = (Option<Domain>, Vec<String>, Vec<String>);
 
-pub(super) fn key(domain: Option<Domain>, ids: &[String]) -> Key {
-    (domain, budget::targets(ids))
+pub(super) fn key(domain: Option<Domain>, ids: &[String], focus: &[String]) -> Key {
+    (domain, budget::targets(ids), budget::targets(focus))
 }
 
 // Use the same clipped scene bounds as the capture, not authored coordinates
@@ -47,6 +47,7 @@ pub(super) struct Ticket {
     revision: u64,
     ids: Vec<String>,
     domain: Option<Domain>,
+    focus: Vec<String>,
 }
 
 fn web_components(e: &Editor, id: &str) -> Option<Value> {
@@ -131,7 +132,7 @@ impl Ticket {
     }
 
     fn key(&self) -> Key {
-        key(self.domain, &self.ids)
+        key(self.domain, &self.ids, &self.focus)
     }
 
     pub fn instructions(&self) -> String {
@@ -154,21 +155,29 @@ impl Run {
         store: &mut Store,
         mut ids: Vec<String>,
         domain: Option<Domain>,
+        focus: Vec<String>,
     ) -> Result<Feedback> {
         ensure!(
             self.base == e.doc.revision(),
             "stale review request: inspect the current revision"
         );
-        ensure!(
-            (1..=4).contains(&ids.len()),
-            "review requires 1-4 visible IDs"
-        );
+        for (index, id) in ids.iter().enumerate() {
+            ensure!(
+                e.scene.can_preview(id),
+                design_api::InputError::invalid(
+                    format!("review.ids[{index}]"),
+                    "visible object ID",
+                    "missing or hidden object"
+                )
+            );
+        }
         let mut seen = std::collections::HashSet::new();
         ids.retain(|id| seen.insert(id.clone()));
         let ticket = Ticket {
             revision: self.base,
             ids,
             domain,
+            focus,
         };
         if let Some(previous) = self.reviews.get(&ticket.key()) {
             let mut result = previous.clone();
@@ -196,7 +205,7 @@ impl Run {
             let number = add(progress::object_name(&e.doc, id), png)?;
             captures.push(ticket.description(e, store, id, area, number)?);
         }
-        let mut context = json!({"revision":ticket.revision,"domain":ticket.domain,
+        let mut context = json!({"revision":ticket.revision,"domain":ticket.domain,"focus":ticket.focus,
             "design_captures":captures});
         if ticket.domain == Some(Domain::Logo) {
             let number = add("标志缩放对照".into(), e.scene.logo_proof(&ticket.ids)?)?;
@@ -211,6 +220,7 @@ impl Run {
             images,
             context,
             review: Some(ticket),
+            preview: None,
         })
     }
 
@@ -227,7 +237,7 @@ impl Run {
             "stale review: discard old capture and inspect current revision"
         );
         let result = json!({"visual_review":text,"reviewed_revision":ticket.revision,
-            "targets":ticket.ids,"domain":ticket.domain});
+            "targets":ticket.ids,"domain":ticket.domain,"focus":ticket.focus});
         let scope = result["domain"]
             .as_str()
             .map(|domain| storage::ReviewScope {

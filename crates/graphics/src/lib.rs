@@ -220,16 +220,25 @@ impl Scene {
         c.restore();
     }
 
+    pub fn canvas_bounds(&self) -> [f32; 4] {
+        let b = self.bounds;
+        [b.left, b.top, b.width(), b.height()]
+    }
+
     pub fn png(&self, max_edge: u32) -> Result<Vec<u8>> {
         Self::raster(self.bounds, max_edge, |c| self.draw_layers(c))
     }
 
-    pub fn validate_region([x, y, w, h]: [f32; 4]) -> Result<()> {
+    pub fn invalid_region_field(area: [f32; 4]) -> Option<usize> {
+        area.into_iter().enumerate().position(|(i, v)| {
+            let min = if i < 2 { -1e8 } else { 0.01 };
+            !(min..=1e8).contains(&v)
+        })
+    }
+
+    pub fn validate_region(area: [f32; 4]) -> Result<()> {
         ensure!(
-            x.abs() <= 1e8
-                && y.abs() <= 1e8
-                && (0.01..=1e8).contains(&w)
-                && (0.01..=1e8).contains(&h),
+            Self::invalid_region_field(area).is_none(),
             "invalid preview region"
         );
         Ok(())

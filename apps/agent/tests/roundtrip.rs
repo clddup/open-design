@@ -50,11 +50,12 @@ fn serve(mut stream: TcpStream, events: Vec<Value>) {
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
 }
 
+use repairs::recolor;
 fn edit(color: &str) -> Value {
     let args = json!({"label":"画板配色",
-        "changes":{"put":[{"id":"card","name":"Morrow","x":0,"y":0,"width":256,"height":256,
-        "z":0,"fill":color,"content":{"kind":"artboard"}}]}});
-    tool("edit", args)
+        "nodes":[{"id":"card","name":"Morrow","x":0,"y":0,"width":256,"height":256,
+        "z":0,"fill":color,"type":"artboard"}]});
+    tool("create", args)
 }
 
 fn create() -> (Host, TcpListener, PathBuf) {
@@ -132,7 +133,7 @@ fn streaming_agent_reads_back_real_pixels_and_groups_undo() {
             }
             let event = match round {
                 0 => edit("#123456"),
-                1 => edit("#654321"),
+                1 => recolor("#654321"),
                 _ => {
                     json!({"choices":[{"delta":{"content":"已完成色卡。"},"finish_reason":"stop"}]})
                 }
@@ -187,12 +188,12 @@ fn tool(name: &str, args: Value) -> Value {
     json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]})
 }
 
-fn edit_schema(body: &Value) -> &Value {
+fn create_schema(body: &Value) -> &Value {
     let edit = body["tools"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["function"]["name"] == "edit")
+        .find(|t| t["function"]["name"] == "create")
         .unwrap();
     &edit["function"]["parameters"]
 }
@@ -200,15 +201,18 @@ fn edit_schema(body: &Value) -> &Value {
 fn linked_edit() -> Value {
     let sample: Value =
         serde_json::from_str(include_str!("../../../tests/fixtures/reusable.json")).unwrap();
-    let nodes: Vec<_> = sample["nodes"].as_object().unwrap().values().collect();
-    tool(
-        "edit",
-        json!({"label":"建立组件","changes":{"put":nodes,"remove":[]}}),
-    )
+    let nodes: Vec<_> = sample["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .cloned()
+        .map(repairs::fixture_node)
+        .collect();
+    tool("create", json!({"label":"建立组件","nodes":nodes}))
 }
 
 fn check_inspected_label(context: &Value) {
-    let items = &context["last_tool_result"]["items"];
+    let items = &context["last_tool_result"]["result"]["items"];
     assert_eq!(items[0]["source"]["width"], 160.);
     assert_eq!(items[0]["rendered"]["width"], 340.);
     assert!(items[1]["source"].is_null());
@@ -233,7 +237,7 @@ fn agent_inspects_exact_resolved_instance_and_authored_source() {
             let context = chat_context(&body);
             let event = match round {
                 0 => {
-                    let schema = edit_schema(&body).to_string();
+                    let schema = create_schema(&body).to_string();
                     for field in ["stack", "component", "overrides", "color_from", "text_from"] {
                         assert!(schema.contains(field));
                     }
@@ -311,12 +315,12 @@ fn isolated_visual_review_can_inform_a_real_refinement() {
         let stream = critique(&listener);
         serve(stream, vec![answer("对比过强，建议压暗")]);
         let (stream, ctx) = author_request(&listener);
-        assert_eq!(ctx["last_tool_result"]["reviewed_revision"], 1);
+        assert_eq!(ctx["last_tool_result"]["result"]["reviewed_revision"], 1);
         assert_eq!(
-            ctx["last_tool_result"]["visual_review"],
+            ctx["last_tool_result"]["result"]["visual_review"],
             "对比过强，建议压暗"
         );
-        serve(stream, vec![edit("#dabb36")]);
+        serve(stream, vec![recolor("#dabb36")]);
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 2);
         assert_eq!(ctx["nodes"][0]["fill"], "#dabb36");
@@ -353,7 +357,7 @@ fn concurrent_human_edit_discards_review_of_stale_pixels() {
         let (stream, ctx) = author_request(&listener);
         assert_eq!(ctx["revision"], 2);
         assert!(
-            ctx["last_tool_result"]["failed"]
+            ctx["last_tool_result"]["error"]["message"]
                 .as_str()
                 .unwrap()
                 .contains("stale review")
@@ -423,7 +427,7 @@ fn correction_revokes_only_the_previous_run_and_keeps_committed_work() {
             context["conversation"][2]["body"],
             "这张色卡保留，只换成绿色"
         );
-        serve(stream, vec![edit("#00ff00")]);
+        serve(stream, vec![recolor("#00ff00")]);
         let (stream, context) = author_request(&listener);
         assert_eq!(context["nodes"][0]["fill"], "#00ff00");
         serve(stream, vec![answer("改好了")]);
@@ -432,7 +436,7 @@ fn correction_revokes_only_the_previous_run_and_keeps_committed_work() {
         !h.snapshot().unwrap().activity.partial.is_empty()
     });
     let mut stream = rx.recv().unwrap();
-    write!(stream, "data: {}\n\ndata: [DONE]\n\n", edit("#aaaaaa")).unwrap();
+    write!(stream, "data: {}\n\ndata: [DONE]\n\n", recolor("#aaaaaa")).unwrap();
     let id = host.snapshot().unwrap().activity.current_run.unwrap();
     assert!(host.handle(redirect(&host, &id, 0)).is_err());
     host.handle(redirect(&host, &id, 1)).unwrap();
@@ -445,7 +449,6 @@ fn correction_revokes_only_the_previous_run_and_keeps_committed_work() {
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
-
 #[path = "roundtrip/anthropic.rs"]
 mod anthropic;
 
@@ -456,7 +459,7 @@ fn review_cannot_execute_an_unexpected_tool_call() {
         serve(critique(&listener), vec![edit("#000000")]);
         let (stream, context) = author_request(&listener);
         assert_eq!(context["revision"], 1);
-        assert!(context["last_tool_result"]["failed"].is_string());
+        assert!(context["last_tool_result"]["error"]["message"].is_string());
         serve(stream, vec![answer("需要重新检查")]);
     });
     until(&mut host, |h| !h.running());
@@ -467,33 +470,31 @@ fn review_cannot_execute_an_unexpected_tool_call() {
     drop(host);
     fs::remove_dir_all(path).unwrap();
 }
+#[path = "roundtrip/activity.rs"]
+mod activity;
+#[path = "roundtrip/attachments.rs"]
+mod attachments;
 #[path = "roundtrip/budget.rs"]
 mod budget;
+#[path = "roundtrip/lettering.rs"]
+mod lettering;
 #[path = "roundtrip/observations.rs"]
 mod observations;
 #[path = "roundtrip/preview.rs"]
 mod preview;
+#[path = "roundtrip/recovery.rs"]
+mod recovery;
 #[path = "roundtrip/region.rs"]
 mod region;
 #[path = "roundtrip/repairs.rs"]
 mod repairs;
-#[path = "roundtrip/review.rs"]
-mod review;
-
-#[path = "roundtrip/activity.rs"]
-mod activity;
 #[path = "roundtrip/responses.rs"]
 mod responses;
+#[path = "roundtrip/reuse.rs"]
+mod reuse;
+#[path = "roundtrip/review.rs"]
+mod review;
 #[path = "roundtrip/services.rs"]
 mod services;
 #[path = "roundtrip/tools.rs"]
 mod tools;
-
-#[path = "roundtrip/recovery.rs"]
-mod recovery;
-
-#[path = "roundtrip/lettering.rs"]
-mod lettering;
-
-#[path = "roundtrip/attachments.rs"]
-mod attachments;

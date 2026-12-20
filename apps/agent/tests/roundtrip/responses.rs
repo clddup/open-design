@@ -13,13 +13,13 @@ fn responses_stream_includes_real_image_and_commits_only_the_final_call() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|t| t["name"] == "edit")
+                .any(|t| t["name"] == "create")
         );
         assert_eq!(body["input"][0]["content"][0]["type"], "input_text");
         let args = edit("#fefefe")["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
             .clone();
         let call =
-            json!({"type":"function_call","arguments":args,"name":"edit","status":"completed"});
+            json!({"type":"function_call","arguments":args,"name":"create","status":"completed"});
         serve(
             stream,
             vec![

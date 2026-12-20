@@ -5,8 +5,8 @@ pub const MAX_SPANS: usize = 256;
 const MAX_TRACKING: f32 = 256.;
 const MIN_LINE: f32 = 0.5;
 const MAX_LINE: f32 = 5.;
-const MIN_WEIGHT: u16 = 1;
-const MAX_WEIGHT: u16 = 1000;
+pub const MIN_WEIGHT: u16 = 1;
+pub const MAX_WEIGHT: u16 = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]

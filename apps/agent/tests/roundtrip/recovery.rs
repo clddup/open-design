@@ -31,7 +31,7 @@ fn truncated_edit_resumes_from_committed_canvas_without_replaying_arguments() {
         assert_eq!(resumed["conversation"][2]["body"], "正在调色。");
         assert_eq!(resumed["conversation"].as_array().unwrap().len(), 3);
         assert!(!resumed.to_string().contains("#ddee00"));
-        serve(stream, vec![edit("#654321")]);
+        serve(stream, vec![recolor("#654321")]);
         let (stream, context) = author_request(&listener);
         assert_eq!(context["revision"], 2);
         serve(stream, vec![answer("完成。")]);
@@ -93,7 +93,7 @@ fn repeated_truncation_stops_after_one_recovery() {
 fn partial_edit() -> Value {
     let mut event = truncated(edit("#123456"));
     event["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] =
-        json!(r#"{"changes":{"put":[{"id":"partial-card","#);
+        json!(r#"{"nodes":[{"id":"partial-card","#);
     event
 }
 
@@ -205,7 +205,10 @@ fn a_new_commit_allows_the_next_truncated_batch_to_resume() {
             serve(stream, vec![partial_edit()]);
             let (stream, raised) = author_request(&listener);
             assert_eq!(raised["revision"], revision);
-            serve(stream, vec![edit(color)]);
+            serve(
+                stream,
+                vec![(if revision == 0 { edit } else { recolor })(color)],
+            );
         }
         let (stream, context) = author_request(&listener);
         assert_eq!(context["revision"], 2);
@@ -236,7 +239,7 @@ fn read_only_steps_do_not_unlock_more_retries_at_the_same_revision() {
         let (stream, _) = author_request(&listener);
         serve(stream, vec![partial_edit()]);
         let (stream, _) = author_request(&listener);
-        serve(stream, vec![tool("browse", json!({"offset":0}))]);
+        serve(stream, vec![tool("search_nodes", json!({}))]);
         let (stream, context) = author_request(&listener);
         assert_eq!(context["revision"], 0);
         serve(stream, vec![partial_edit()]);

@@ -12,7 +12,7 @@ impl std::fmt::Display for BatchLimitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "编辑批次包含 {} 个对象，当前阶段最多允许 {} 个",
+            "编辑批次包含 {} 个对象，单次最多允许 {} 个",
             self.count, self.limit
         )
     }
@@ -58,6 +58,39 @@ impl Progress {
     }
 }
 
+fn input_summary(error: &design_api::InputError) -> String {
+    let describe = |e: &design_api::InputError| {
+        let hint = match e.expected.as_str() {
+            "object" => "需要按字段名填写对象",
+            "array" => "需要数组",
+            "required field" => "缺少必填字段",
+            "valid field for this node type" if e.actual == "missing" => "缺少必填字段",
+            "#RRGGBB or #RRGGBBAA" => "颜色需要 6 位或 8 位十六进制值，开头加 #",
+            "integer 1–65535" => "图标边长需要 1–65535 的整数",
+            "square icon: size, width and height must agree" => "图标的边长、宽度和高度应一致",
+            "path (icons are stored as paths)" => "图标以矢量路径保存，请按 path 搜索",
+            "visible object ID" => "需要可见对象的 ID",
+            "cursor for this revision and query, or omit to restart" => "游标已失效，请重新查询",
+            "id alone, or artboard and/or region" => "对象 ID 不能与画板或区域同时指定",
+            "nonblank text" => "不能是空白文本",
+            "integer" => "需要整数",
+            "number" => "需要数字",
+            "string" => "需要文本",
+            "boolean" => "需要布尔值",
+            "no additional field" => "不支持此字段",
+            "weight in one place" => "字重重复指定",
+            "size in one place" => "字号重复指定",
+            _ => return e.to_string(),
+        };
+        format!("{}：{hint}", e.path)
+    };
+    std::iter::once(error)
+        .chain(&error.related)
+        .map(describe)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl Run {
     // Provider previews are transient. Only explicit summaries and assistant replies enter history.
     pub(super) fn think(&mut self, text: &str) {
@@ -77,15 +110,15 @@ impl Run {
         node_list: NodeList,
     ) -> Result<Value> {
         let why = error.to_string();
-        let (key, feedback) = diagnostic(&error, &why, node_list);
-        if self.last_error.as_ref() == Some(&key) {
-            if let Some(path) = feedback["path"].as_str() {
-                anyhow::bail!("模型连续两次提交的参数有误（{path}）。本次操作未写入画布。");
-            }
-            anyhow::bail!("重复操作失败：{why}");
-        }
-        store.message(&self.conversation.id, "retry", &why)?;
-        self.last_error = Some(key);
+        let feedback = diagnostic(&error, &why, node_list);
+        let summary = error
+            .downcast_ref::<design_api::InputError>()
+            .map(input_summary);
+        store.message(
+            &self.conversation.id,
+            "retry",
+            summary.as_deref().unwrap_or(&why),
+        )?;
         Ok(feedback)
     }
 
@@ -115,56 +148,50 @@ impl Run {
 
 pub(super) struct NodeList {
     prefix: &'static str,
-    icon_start: usize,
+    ids: Vec<String>,
 }
-
 impl NodeList {
-    fn path(&self, error: &design_core::NodeRangeError) -> String {
-        let (prefix, index) = match error.index.checked_sub(self.icon_start) {
-            Some(index) => ("edit.icons", index),
-            None => (self.prefix, error.index),
-        };
-        format!("{prefix}[{index}].{}", error.field)
+    fn path(&self, index: usize, field: &str) -> String {
+        let field = field.strip_prefix("content.").unwrap_or(field);
+        if self.prefix == "duplicate" {
+            return format!("duplicate.position.{field}");
+        }
+        format!("{}[{index}].{field}", self.prefix)
     }
 }
-
 impl Step {
     pub(super) fn node_list(&self) -> NodeList {
-        use design_api::Changes;
-        match self {
-            Self::Execute(Tool::Edit {
-                changes: Changes::Adjust(items),
-                ..
-            }) => NodeList {
-                prefix: "edit.changes",
-                icon_start: items.len(),
-            },
-            Self::Execute(Tool::Edit {
-                changes: Changes::Batch(batch),
-                ..
-            }) => NodeList {
-                prefix: "edit.changes.put",
-                icon_start: batch.put.len(),
-            },
-            _ => NodeList {
-                prefix: "edit.changes.put",
-                icon_start: usize::MAX,
-            },
-        }
+        let (prefix, ids) = match self {
+            Self::Execute(Tool::Create { nodes, .. }) => {
+                ("create.nodes", nodes.iter().map(|n| n.id.clone()).collect())
+            }
+            Self::Execute(Tool::Update { updates, .. }) => (
+                "update.updates",
+                updates.iter().map(|n| n.id.clone()).collect(),
+            ),
+            Self::Execute(Tool::Duplicate { .. }) => ("duplicate", vec![]),
+            Self::Execute(Tool::Delete { .. }) => ("delete.ids", vec![]),
+            _ => ("arguments", vec![]),
+        };
+        NodeList { prefix, ids }
     }
-
     pub(super) fn activity(&self) -> Option<(&'static str, String)> {
         let Self::Execute(tool) = self else {
             return None;
         };
-        match tool {
-            Tool::Guidance { domain } => Some(("guidance", domain_name(*domain).into())),
-            Tool::Browse { offset } => Some((
-                "browse",
-                format!("从第 {} 个对象开始", offset.saturating_add(1)),
-            )),
-            Tool::Inspect { .. } | Tool::Review { .. } | Tool::Edit { .. } => None,
-        }
+        let detail = match tool {
+            Tool::Guidance { domain, .. } => {
+                return Some(("guidance", domain_name(*domain).into()));
+            }
+            Tool::GetCanvas {} => "画布概览",
+            Tool::GetTree(_) => "图层树",
+            Tool::SearchNodes(_) => "搜索图层",
+            Tool::SearchIcons { .. } => "搜索图标",
+            Tool::GetResources { .. } => "设计资源",
+            Tool::Preview { .. } => "渲染预览",
+            _ => return None,
+        };
+        Some(("query", detail.into()))
     }
 }
 
@@ -184,41 +211,46 @@ pub(super) fn object_name(doc: &Document, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String, Value) {
+fn input_issue(e: &design_api::InputError, why: &str) -> Value {
+    let mut result = issue(
+        why,
+        "invalid_arguments",
+        &e.path,
+        json!(e.expected),
+        json!(e.actual),
+        &format!("Correct {why}. {}", e.recovery()),
+    );
+    if !e.related.is_empty() {
+        result["related"] = json!(e.related);
+    }
+    result
+}
+
+fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> Value {
     if let Some(e) = error.downcast_ref::<BatchLimitError>() {
         issue(
             why,
             "batch_too_large",
-            "edit.changes",
-            json!({"maximum":e.limit,"strategy":"next self-contained region"}),
+            node_list.prefix,
+            json!({"maximum":e.limit,"unit":"nodes"}),
             json!(e.count),
-            &format!(
-                "Split the design into the next complete region, with no more than {} objects. Preserve committed objects and submit only that region now.",
-                e.limit
-            ),
+            &format!("Submit at most {} nodes, including descendants.", e.limit),
         )
     } else if let Some(e) = error.downcast_ref::<design_api::InputError>() {
-        issue(
-            why,
-            "invalid_arguments",
-            &e.path,
-            json!(e.expected),
-            json!(e.actual),
-            &format!("Correct {why}. {}", e.recovery()),
-        )
+        input_issue(e, why)
     } else if let Some(e) = error.downcast_ref::<design_core::ParentError>() {
-        parent_issue(e, why)
+        parent_issue(e, why, &node_list)
     } else if let Some(e) = error.downcast_ref::<design_core::BatchSizeError>() {
         issue(
             why,
             "invalid_batch_size",
-            "edit.changes",
-            json!({"minimum":1,"maximum":design_core::MAX_BATCH}),
+            node_list.prefix,
+            json!({"minimum":1,"maximum":budget::BATCH}),
             json!(e.0),
-            "Send a nonempty adjustment list, complete nodes in put or existing IDs in remove. Split oversized batches.",
+            "Send a nonempty batch within the size limit.",
         )
     } else if let Some(e) = error.downcast_ref::<design_core::NodeRangeError>() {
-        let path = node_list.path(e);
+        let path = node_list.path(e.index, e.field);
         issue(
             why,
             "out_of_range",
@@ -228,41 +260,41 @@ fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> (String,
             &format!("Set {path} between {} and {} inclusive.", e.min, e.max),
         )
     } else if let Some(e) = error.downcast_ref::<design_core::SpanError>() {
-        span_issue(e, why)
+        span_issue(e, why, &node_list)
     } else if let Some(e) = error.downcast_ref::<design_core::GradientError>() {
-        let path = format!("edit.changes.put[{}].appearance.{}", e.index, e.field);
-        let mut fix = format!("Correct {path}: {}.", e.expected);
-        if e.field.ends_with(".offset") {
-            fix.push_str(" The node fill is the color at offset 0. Omit that stop. Use strictly increasing offsets up to 1; a two-color gradient needs only the stop at 1.");
-        }
-        issue(
-            why,
-            "invalid_gradient",
-            &path,
-            json!(e.expected),
-            e.actual.clone(),
-            &fix,
-        )
+        gradient_issue(e, why, &node_list)
     } else {
-        (
-            why.to_owned(),
-            json!({"failed":why,"recovery":"Use the current revision. Correct the operation, do not repeat the same input."}),
-        )
+        json!({"failed":why,"message":why,"code":"rejected","path":node_list.prefix,"recovery":"Check the current revision and operation parameters."})
     }
 }
+fn gradient_issue(e: &design_core::GradientError, why: &str, node_list: &NodeList) -> Value {
+    let path = node_list.path(e.index, &format!("appearance.{}", e.field));
+    let mut fix = format!("Correct {path}: {}.", e.expected);
+    if e.field.ends_with(".offset") {
+        fix.push_str(" The node fill is the color at offset 0. Omit that stop. Use strictly increasing offsets up to 1; a two-color gradient needs only the stop at 1.");
+    }
+    issue(
+        why,
+        "invalid_gradient",
+        &path,
+        json!(e.expected),
+        e.actual.clone(),
+        &fix,
+    )
+}
 
-fn span_issue(e: &design_core::SpanError, why: &str) -> (String, Value) {
+fn span_issue(e: &design_core::SpanError, why: &str, list: &NodeList) -> Value {
     issue(
         why,
         "invalid_span",
-        &format!("edit.changes.put[{}].content.{}", e.index, e.field),
+        &list.path(e.index, &e.field),
         e.expected.clone(),
         e.actual.clone(),
         "Use a plain string for uniform text. For mixed styles send text as an array of {text,color?,weight?,size?} runs with no typography.spans.",
     )
 }
 
-fn parent_issue(e: &design_core::ParentError, why: &str) -> (String, Value) {
+fn parent_issue(e: &design_core::ParentError, why: &str, list: &NodeList) -> Value {
     let (code, recovery) = if e.missing {
         (
             "missing_parent",
@@ -277,7 +309,11 @@ fn parent_issue(e: &design_core::ParentError, why: &str) -> (String, Value) {
     issue(
         why,
         code,
-        &format!("nodes[{}].parent", json!(e.child)),
+        &list
+            .ids
+            .iter()
+            .position(|id| id == &e.child)
+            .map_or_else(|| "duplicate.parent".into(), |i| list.path(i, "parent")),
         json!("container ID"),
         json!(e.parent),
         recovery,
@@ -291,13 +327,15 @@ fn issue(
     expected: Value,
     actual: Value,
     recovery: &str,
-) -> (String, Value) {
-    (
-        format!("{code}:{path}"),
-        json!({
-            "failed":why,"message":why,"code":code,"path":path,
-            "expected":expected,"actual":actual,
-            "recovery":format!("Nothing committed. {recovery} Resubmit the corrected call.")
-        }),
-    )
+) -> Value {
+    let status = if design_api::writes(path.split('.').next().unwrap_or_default()) {
+        "Nothing committed. "
+    } else {
+        ""
+    };
+    json!({
+        "failed":why,"message":why,"code":code,"path":path,
+        "expected":expected,"actual":actual,
+        "recovery":format!("{status}{recovery} Resubmit the corrected call.")
+    })
 }

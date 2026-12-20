@@ -19,7 +19,7 @@ pub enum Action {
     Copy,
 }
 
-fn fresh() -> String {
+pub(super) fn fresh() -> String {
     Uuid::new_v4().to_string()
 }
 
@@ -145,25 +145,30 @@ impl Action {
             ));
         }
         let names: HashMap<_, _> = ids.iter().map(|id| (id.clone(), fresh())).collect();
-        let mut edit = Edit::default();
-        for id in ids {
-            let mut n = doc.nodes()[&id].clone();
-            n.id = names[&id].clone();
-            n.remap_links(&names);
-            if let Some(parent) = n.parent.as_ref().and_then(|p| names.get(p)) {
-                n.parent = Some(parent.clone());
-            } else {
-                n.x += if n.parent.is_none() {
-                    n.width + 48.
-                } else {
-                    16.
-                };
-                n.z = n.z.saturating_add(1);
-            }
-            edit.put.push(n);
-        }
-        Ok((edit, "复制"))
+        Ok((copy_nodes(doc, &names), "复制"))
     }
+}
+
+pub(super) fn copy_nodes(doc: &Document, names: &HashMap<String, String>) -> Edit {
+    let ids: BTreeSet<_> = names.keys().collect();
+    let mut edit = Edit::default();
+    for id in ids {
+        let mut n = doc.nodes()[id].clone();
+        n.id = names[id].clone();
+        n.remap_links(names);
+        if let Some(parent) = n.parent.as_ref().and_then(|p| names.get(p)) {
+            n.parent = Some(parent.clone());
+        } else {
+            n.x += if n.parent.is_none() {
+                n.width + 48.
+            } else {
+                16.
+            };
+            n.z = n.z.saturating_add(1);
+        }
+        edit.put.push(n);
+    }
+    edit
 }
 
 fn selection_roots(doc: &Document, ids: Vec<String>) -> Result<Vec<Node>> {

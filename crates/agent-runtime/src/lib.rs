@@ -1,6 +1,6 @@
 //! One independent worker per user request. Network, credentials, and persistence stay in the host.
 use anyhow::{Result, ensure};
-use design_api::{Answer, Domain, RunStart, TOOLS, Tool, ToolReceipt, WIRE_LIMIT, Worker};
+use design_api::{Answer, RunStart, TOOLS, ToolReceipt, WIRE_LIMIT, Worker};
 use rig_agent::run::{
     AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError, TurnPolicy,
 };
@@ -8,15 +8,6 @@ use rig_core::message::{AssistantContent, AssistantMessage, ToolCall, ToolFuncti
 use rig_core::tool::{ToolExecutionError, ToolOutput, ToolResult};
 use serde::de::DeserializeOwned;
 use std::io::{BufRead, Read, Write};
-
-fn knowledge(domain: Domain) -> &'static str {
-    match domain {
-        Domain::Web => include_str!("../../../skills/web.md"),
-        Domain::Mobile => include_str!("../../../skills/mobile.md"),
-        Domain::Logo => include_str!("../../../skills/logo.md"),
-        Domain::Poster => include_str!("../../../skills/poster.md"),
-    }
-}
 
 fn send(out: &mut impl Write, event: Worker) -> Result<()> {
     serde_json::to_writer(&mut *out, &event)?;
@@ -40,10 +31,10 @@ fn model_turn(turn: usize, answer: Answer) -> Result<ModelTurn> {
     if !answer.text.trim().is_empty() {
         choice.push(AssistantContent::text(answer.text));
     }
-    if let Some(call) = answer.call {
+    for (index, call) in answer.calls.into_iter().enumerate() {
         let function = ToolFunction::new(ToolName::new(call.name)?, call.arguments.into());
         choice.push(AssistantContent::ToolCall(ToolCall::from_wire(
-            format!("design-{turn}"),
+            format!("design-{turn}-{index}"),
             function,
         )));
     }
@@ -58,30 +49,55 @@ fn model_turn(turn: usize, answer: Answer) -> Result<ModelTurn> {
     ))
 }
 
-fn execute(name: &str, args: serde_json::Value, guidance: &mut &'static str) -> Worker {
-    match Tool::parse(name, args) {
-        Ok(operation) => {
-            if let Tool::Guidance { domain } = &operation {
-                *guidance = knowledge(*domain);
-            }
-            Worker::Execute { operation }
-        }
-        Err(problem) => Worker::Retry { problem },
+fn execute(
+    run: &mut AgentRun,
+    calls: Vec<PendingToolCall>,
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    let mut batch = Vec::new();
+    for item in calls {
+        let PendingToolCall::Execute(call) = item else {
+            anyhow::bail!("unexpected operation")
+        };
+        let args = call.arguments();
+        batch.push(design_api::Call {
+            name: call.name().as_str().into(),
+            arguments: serde_json::from_value(args)?,
+        });
+        pending.push(call);
     }
+    ensure!(design_api::valid_group(&batch), "invalid tool group");
+    send(writer, Worker::Execute { calls: batch })?;
+    let ToolReceipt { results } = receive(reader)?;
+    ensure!(pending.len() == results.len(), "missing tool receipts");
+    for (index, (call, result)) in pending.into_iter().zip(results).enumerate() {
+        ensure!(
+            result["index"] == index && result["tool"] == call.name().as_str(),
+            "mismatched receipt"
+        );
+        let answer = if result["ok"] == true {
+            ToolResult::success(ToolOutput::json(result))
+        } else {
+            ToolResult::failed(
+                ToolExecutionError::refused("operation rejected")
+                    .with_model_output(ToolOutput::json(result)),
+            )
+        };
+        run.answer(call.answer(answer))?;
+    }
+    Ok(())
 }
 
 pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
     let start: RunStart = receive(&mut reader)?;
     let mut run = AgentRun::new(start.prompt).max_turns(start.max_turns);
-    let mut guidance = "";
+
     loop {
         match run.next_step() {
             Ok(AgentRunStep::CallModel { turn, .. }) => {
-                let instructions = format!(
-                    "{}\n{}",
-                    include_str!("../../../skills/foundation.md"),
-                    guidance
-                );
+                let instructions = include_str!("../../../skills/foundation.md").into();
                 send(&mut writer, Worker::Generate { instructions })?;
                 let outcome = run.model_response(model_turn(turn, receive(&mut reader)?)?)?;
                 ensure!(
@@ -89,23 +105,8 @@ pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
                     "invalid model turn"
                 );
             }
-            Ok(AgentRunStep::CallTools { mut calls }) => {
-                ensure!(calls.len() == 1, "expected one operation");
-                let Some(PendingToolCall::Execute(call)) = calls.pop() else {
-                    anyhow::bail!("unexpected operation");
-                };
-                let event = execute(call.name().as_str(), call.arguments(), &mut guidance);
-                send(&mut writer, event)?;
-                let ToolReceipt { result } = receive(&mut reader)?;
-                let answer = if result.get("failed").is_some() {
-                    ToolResult::failed(
-                        ToolExecutionError::refused("operation rejected")
-                            .with_model_output(ToolOutput::json(result)),
-                    )
-                } else {
-                    ToolResult::success(ToolOutput::json(result))
-                };
-                run.answer(call.answer(answer))?;
+            Ok(AgentRunStep::CallTools { calls }) => {
+                execute(&mut run, calls, &mut reader, &mut writer)?
             }
             Ok(AgentRunStep::Done(_)) => return send(&mut writer, Worker::Finish),
             Err(PromptError::MaxTurns { .. }) => return send(&mut writer, Worker::BudgetReached),

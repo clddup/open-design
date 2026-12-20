@@ -3,16 +3,16 @@ use super::*;
 
 fn panels() -> Value {
     let left = json!({"id":"left","name":"Left","parent":"card","x":0,"y":0,
-        "width":128,"height":256,"fill":"#dd3311","z":1,"content":{"kind":"frame"}});
+        "width":128,"height":256,"fill":"#dd3311","z":1,"type":"frame"});
     let right = json!({"id":"right","name":"Right","parent":"card","x":128,"y":0,
-        "width":128,"height":256,"fill":"#aa1111","z":2,"content":{"kind":"frame"}});
-    tool("edit", json!({"changes":{"put":[left,right]}}))
+        "width":128,"height":256,"fill":"#aa1111","z":2,"type":"frame"});
+    tool("create", json!({"nodes":[left,right]}))
 }
 
 fn cover() -> Value {
     let board = json!({"id":"blue","name":"Blue","x":0,"y":0,
-        "width":256,"height":256,"fill":"#0000ff","z":1,"content":{"kind":"artboard"}});
-    tool("edit", json!({"changes":{"put":[board]}}))
+        "width":256,"height":256,"fill":"#0000ff","z":1,"type":"artboard"});
+    tool("create", json!({"nodes":[board]}))
 }
 
 fn exchange(listener: &TcpListener, step: Value) -> Value {
@@ -31,18 +31,15 @@ fn author_sees_the_exact_board_after_inspection_changes_and_deletion() {
         let blue = exchange(&listener, tool("inspect", json!({"ids":["left","right"]})));
         let checked = exchange(
             &listener,
-            tool("edit", json!({"changes":[{"id":"left","width":110}]})),
+            tool("update", json!({"updates":[{"id":"left","width":110}]})),
         );
-        let changed = exchange(
-            &listener,
-            tool("edit", json!({"changes":{"remove":["left","right"]}})),
-        );
+        let changed = exchange(&listener, tool("delete", json!({"ids":["left","right"]})));
         let deleted = exchange(&listener, tool("inspect", json!({"ids":["card","blue"]})));
         let both = exchange(
             &listener,
             tool(
-                "edit",
-                json!({"changes":[{"id":"card","x":10},{"id":"blue","x":300}]}),
+                "update",
+                json!({"updates":[{"id":"card","x":10},{"id":"blue","x":300}]}),
             ),
         );
         let moved = exchange(&listener, answer("已调整两页。"));
@@ -79,7 +76,7 @@ fn wide_overview_keeps_a_readable_detail_and_does_not_change_selection() {
         exchange(&listener, edit("#ff0000"));
         exchange(&listener, panels());
         let red = exchange(&listener, cover());
-        let move_board = tool("edit", json!({"changes":[{"id":"card","x":2400}]}));
+        let move_board = tool("update", json!({"updates":[{"id":"card","x":2400}]}));
         exchange(&listener, move_board);
         let side = exchange(&listener, answer("已分开画板。"));
         (red, side)
@@ -150,10 +147,7 @@ fn removing_part_of_a_selection_keeps_the_survivor_on_its_own_artboard() {
         exchange(&listener, panels());
         exchange(&listener, cover());
         exchange(&listener, answer("已叠放。"));
-        exchange(
-            &listener,
-            tool("edit", json!({"changes":{"remove":["left"]}})),
-        );
+        exchange(&listener, tool("delete", json!({"ids":["left"]})));
         exchange(&listener, answer("已删除左侧。"))
     });
     until(&mut host, |h| !h.running());

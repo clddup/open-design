@@ -7,7 +7,7 @@ mod layout;
 mod projection;
 mod ranges;
 use ranges::*;
-pub use ranges::{MAX_COORD, MAX_SIZE, MIN_SIZE, NodeRangeError};
+pub use ranges::{MAX_COORD, MAX_FONT, MAX_SIZE, MIN_FONT, MIN_SIZE, NodeRangeError};
 mod transaction;
 pub use components::*;
 pub use layout::*;
@@ -158,15 +158,7 @@ pub struct Document {
 
 impl Node {
     fn validate(&self, index: usize) -> Result<()> {
-        ensure!(
-            !self.id.is_empty()
-                && self.id.len() <= 128
-                && self
-                    .id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
-            "invalid node id"
-        );
+        ensure!(valid_node_id(&self.id), "invalid node id");
         ensure!(
             !self.name.trim().is_empty() && self.name.len() <= 512,
             "{}: invalid name",
@@ -331,7 +323,14 @@ impl Document {
     }
 }
 
-fn is_container(n: &Node) -> bool {
+pub fn valid_node_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+}
+
+pub fn is_container(n: &Node) -> bool {
     matches!(
         n.content,
         Content::Frame | Content::Group | Content::Artboard | Content::Component

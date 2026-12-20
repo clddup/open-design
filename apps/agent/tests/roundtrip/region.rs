@@ -3,17 +3,17 @@ use super::*;
 fn large_nodes() -> Vec<Value> {
     let mut nodes = vec![
         json!({"id":"board","name":"Overview","x":-200,"y":50,"width":600,"height":320,
-            "fill":"#ffffff","z":0,"content":{"kind":"artboard"}}),
+            "fill":"#ffffff","z":0,"type":"artboard"}),
         json!({"id":"z-panel","name":"Panel","parent":"board","x":300,"y":70,
-            "width":200,"height":80,"fill":"#eeeeee","z":140,"content":{"kind":"frame"}}),
+            "width":200,"height":80,"fill":"#eeeeee","z":140,"type":"frame"}),
         json!({"id":"z-title","name":"Title","parent":"z-panel","x":10,"y":12,
             "width":80,"height":24,"fill":"#111111","z":1,
-            "content":{"kind":"text","text":"Nova","size":14}}),
+            "type":"text","text":"Nova","size":14}),
     ];
     nodes.extend((0..130).map(|i| {
         json!({
             "id":format!("line-{i:03}"),"name":"Line","parent":"board","x":0,"y":i,
-            "width":100,"height":1,"fill":"#112233","z":i,"content":{"kind":"rectangle"}
+            "width":100,"height":1,"fill":"#112233","z":i,"type":"rectangle"
         })
     }));
     nodes
@@ -25,14 +25,14 @@ fn setup() -> (Host, TcpListener, PathBuf) {
         let nodes = large_nodes();
         for chunk in nodes.chunks(8) {
             let (stream, _) = author_request(&listener);
-            serve(stream, vec![tool("edit", json!({"changes":{"put":chunk}}))]);
+            serve(stream, vec![tool("create", json!({"nodes":chunk}))]);
         }
         let (stream, _) = author_request(&listener);
         serve(
             stream,
             vec![tool(
-                "edit",
-                json!({"changes":[{"id":"line-129","width":84}]}),
+                "update",
+                json!({"updates":[{"id":"line-129","width":84}]}),
             )],
         );
         let (stream, _) = author_request(&listener);
@@ -54,7 +54,7 @@ fn drawn_region_locates_layers_beyond_the_sample_and_tracks_edits() {
         let (stream, before) = author_request(&listener);
         serve(
             stream,
-            vec![tool("edit", json!({"changes":[{"id":"z-title","x":72}]}))],
+            vec![tool("update", json!({"updates":[{"id":"z-title","x":72}]}))],
         );
         let (stream, after) = author_request(&listener);
         serve(stream, vec![answer("已右移。")]);
@@ -99,7 +99,7 @@ fn dense_region_is_bounded_and_does_not_expand_edit_permissions() {
         let (stream, ctx) = author_request(&listener);
         serve(
             stream,
-            vec![tool("edit", json!({"changes":[{"id":"line-129","x":8}]}))],
+            vec![tool("update", json!({"updates":[{"id":"line-129","x":8}]}))],
         );
         let (stream, rejected) = author_request(&listener);
         serve(stream, vec![answer("未更改选区外的对象。")]);
@@ -115,7 +115,7 @@ fn dense_region_is_bounded_and_does_not_expand_edit_permissions() {
     assert_eq!(region["items"][0]["id"], "line-129");
     assert_eq!(ctx["selected"][0]["id"], "z-title");
     assert_eq!(ctx["only_edit_selection"], true);
-    assert!(rejected["last_tool_result"]["failed"].is_string());
+    assert!(rejected["last_tool_result"]["error"]["message"].is_string());
     assert_eq!(rejected["revision"], base);
 }
 
@@ -131,7 +131,7 @@ fn selected_panel_includes_its_contents_before_any_inspection() {
         let (stream, before) = author_request(&listener);
         serve(
             stream,
-            vec![tool("edit", json!({"changes":[{"id":"z-title","x":72}]}))],
+            vec![tool("update", json!({"updates":[{"id":"z-title","x":72}]}))],
         );
         let (stream, after) = author_request(&listener);
         serve(stream, vec![answer("侧栏标题已右移。")]);
@@ -172,10 +172,7 @@ fn large_selection_retains_every_live_id_but_not_deleted_targets() {
     host.handle(Command::Send(req)).unwrap();
     let provider = thread::spawn(move || {
         let (stream, before) = author_request(&listener);
-        serve(
-            stream,
-            vec![tool("edit", json!({"changes":{"remove":["line-129"]}}))],
-        );
+        serve(stream, vec![tool("delete", json!({"ids":["line-129"]}))]);
         let (stream, after) = author_request(&listener);
         serve(stream, vec![answer("已删除。")]);
         (before, after)

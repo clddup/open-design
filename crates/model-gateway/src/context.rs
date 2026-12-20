@@ -47,6 +47,14 @@ fn omit_board(context: &mut Value) -> Result<()> {
     ] {
         fields.remove(field);
     }
+    if let Some(results) = context["tool_results"].as_array_mut() {
+        for receipt in results {
+            if let Some(number) = receipt["result"]["image_number"].as_u64() {
+                ensure!(number > 2, "无效的预览序号");
+                receipt["result"]["image_number"] = json!(number - 1);
+            }
+        }
+    }
     if let Some(refs) = context["reference_material"].as_array_mut() {
         for item in refs {
             if let Some(number) = item["image_number"].as_u64() {
@@ -124,7 +132,7 @@ fn compact(value: &mut Value, available: usize, field: &str) -> Result<()> {
     if first != latest {
         history.push(messages[latest].clone());
     }
-    value["compacted"] = json!({"history":true,"browse_for_omitted_nodes":false});
+    value["compacted"] = json!({"history":true,"search_for_omitted_nodes":false});
     trim_samples(value, available);
     let mut space = available.saturating_sub(tokens(&value.to_string()));
     let mut tail = Vec::new();
@@ -165,20 +173,35 @@ fn trim_review_samples(value: &mut Value) {
     }
 }
 
-fn trim_samples(value: &mut Value, available: usize) {
-    let oversized = tokens(&value.to_string()) > available;
-    if oversized {
-        trim_review_samples(value);
+fn trim_indices(value: &mut Value) {
+    if let Some(progress) = value.get_mut("run_progress").and_then(Value::as_object_mut) {
+        progress.remove("copy_ids");
     }
-    if oversized
-        && let Some(commits) = value
-            .pointer_mut("/run_progress/recent_commits")
-            .and_then(Value::as_array_mut)
+    if let Some(commits) = value
+        .pointer_mut("/run_progress/recent_commits")
+        .and_then(Value::as_array_mut)
     {
         for commit in commits.iter_mut().filter_map(Value::as_object_mut) {
             commit.remove("changed_ids");
             commit.remove("removed_ids");
         }
+    }
+    if let Some(fields) = value.as_object_mut() {
+        for key in [
+            "board_label_samples",
+            "board_region_samples",
+            "component_samples",
+            "matching_text_boards",
+        ] {
+            fields.remove(key);
+        }
+    }
+}
+
+fn trim_samples(value: &mut Value, available: usize) {
+    if tokens(&value.to_string()) > available {
+        trim_review_samples(value);
+        trim_indices(value);
     }
     for field in ["recent_reads", "nodes"] {
         if tokens(&value.to_string()) <= available {
@@ -188,12 +211,15 @@ fn trim_samples(value: &mut Value, available: usize) {
             continue;
         }
         value[field] = json!([]);
-        value["compacted"]["browse_for_omitted_nodes"] = json!(true);
+        value["compacted"]["search_for_omitted_nodes"] = json!(true);
     }
-    if value.pointer("/last_tool_result/child_layout").is_some()
+    if value
+        .pointer("/last_tool_result/result/child_layout")
+        .is_some()
         && tokens(&value.to_string()) > available
     {
-        value["last_tool_result"]["child_layout"] = json!({"groups":{}, "truncated":true});
+        value["last_tool_result"]["result"]["child_layout"] =
+            json!({"groups":{}, "truncated":true});
     }
     if value["selected_ids"]
         .as_array()
@@ -320,12 +346,12 @@ mod tests {
     fn child_positions_never_displace_the_actual_edit_receipt() {
         let mut context = json!({
             "conversation":[{"role":"user","body":"收紧导航"}],
-            "last_tool_result":{"committed":2,"layout":[{"id":"top","lines":1}],
-                "child_layout":{"groups":{"nav":vec!["row";128]},"truncated":false}}
+            "last_tool_result":{"result":{"committed":2,"layout":[{"id":"top","lines":1}],
+                "child_layout":{"groups":{"nav":vec!["row";128]},"truncated":false}}}
         });
         compact(&mut context, 150, "conversation").unwrap();
         assert!(tokens(&context.to_string()) <= 150);
-        let result = &context["last_tool_result"];
+        let result = &context["last_tool_result"]["result"];
         assert_eq!(result["committed"], 2);
         assert_eq!(result["layout"][0]["id"], "top");
         assert_eq!(

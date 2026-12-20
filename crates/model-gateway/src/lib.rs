@@ -73,7 +73,7 @@ impl Gateway {
     pub async fn review(&self, prompt: Prompt<'_>) -> Result<String> {
         let answer = self.request(prompt, false, |_| {}).await?;
         ensure!(
-            answer.call.is_none() && !answer.text.trim().is_empty() && answer.text.len() <= 16384,
+            answer.calls.is_empty() && !answer.text.trim().is_empty() && answer.text.len() <= 16384,
             "无效的视觉复核结果"
         );
         Ok(answer.text)

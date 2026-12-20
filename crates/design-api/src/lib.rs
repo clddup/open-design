@@ -1,10 +1,15 @@
 //! Wire values only. The worker has no way to supply a path, URL, token, or target design.
 mod changes;
-pub use changes::Changes;
+mod constraints;
+#[cfg(test)]
+mod contract_tests;
+pub use changes::*;
+mod query;
+pub use query::*;
 mod lettering;
 pub use lettering::TextInput;
 mod icons;
-pub use icons::{IconPlacement, MAX_ICONS};
+pub use icons::{MAX_ICONS, Symbol};
 use schemars::JsonSchema;
 mod tools;
 use serde::{Deserialize, Serialize};
@@ -23,38 +28,135 @@ pub enum Domain {
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Tool {
-    /// Read 1-64 IDs together with authored source, rendered layout, text metrics and direct child positions. Inspect the container once to compare siblings. Virtual IDs have no source. Unresolved IDs appear in missing_ids; use browse to find current IDs.
-    Inspect { ids: Vec<String> },
-    /// Browse a page of up to 64 nodes by stable ID order. Use next_offset to continue.
-    Browse { offset: usize },
-    /// Request an independent visual critique of 1-4 visible boards or objects at the observed revision.
-    Review {
+    /// Overview of boards, selection and reusable resources.
+    GetCanvas {},
+    /// Hierarchy in parent-first order. Root is depth 0. Geometry is resolved. Reuse cursor with the same filters.
+    GetTree(Tree),
+    /// Find by ID, name or text, optionally under root. Region is world [x,y,width,height].
+    SearchNodes(Search),
+    /// Inspect 1-64 IDs. Omit include for full source, rendered geometry, children and metrics.
+    Inspect {
+        #[schemars(length(min = 1, max = MAX_INSPECT))]
         ids: Vec<String>,
-        /// Choose the applicable design discipline. For logo, include the mark ID for a small-size proof.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        domain: Option<Domain>,
+        #[serde(default)]
+        #[schemars(length(max = MAX_FIELDS))]
+        include: Vec<Detail>,
     },
-    /// Load focused creative guidance if useful. This does not change the design.
-    Guidance { domain: Domain },
-    /// Commit one atomic batch. Pass changes as JSON, not a string. Use changes.put for complete nodes (including changes to z, fill or text) and changes.remove for IDs. Put icons as a top-level sibling of changes, never inside changes or content.kind="icon". The array form allows ONLY id plus x, y, width or height, e.g. {"changes":[{"id":"existing-id","width":160}]}.
-    Edit {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Create new IDs atomically. For a distinct page, create its artboard and original content here; reuse can bring selected shared subtrees along. Supply width and height except for icons (icon + integer size, default 24, max 64 icons per call). Only artboards omit parent. Text needs text; image needs asset; path needs d; instance needs component.
+    Create {
+        /// Nonblank, up to 512 UTF-8 bytes.
         label: Option<String>,
-        /// Use one format per call. The object form may contain only put and/or remove; icons is a sibling field, never changes.icons. Omit unchanged properties in adjustments and unused lists in batches.
-        changes: Changes,
-        /// Optional line icons, converted to editable paths in this same batch. Use changes:{} for icons alone.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[schemars(length(max = MAX_ICONS))]
-        icons: Vec<IconPlacement>,
+        #[schemars(length(min = 1, max = MAX_BATCH))]
+        nodes: Vec<NewNode>,
+        reuse: Option<Reuse>,
     },
+    /// Patch existing source IDs atomically. Objects merge (supply complete new styles); arrays replace. Use unset to clear optional fields. layout[].inherited reports sources: styles.color_from and styles.text_from control fill and type; instances inherit component paint, radius and stack.
+    Update {
+        /// Nonblank, up to 512 UTF-8 bytes.
+        label: Option<String>,
+        #[schemars(length(min = 1, max = MAX_BATCH), transform = constraints::patch_fields)]
+        updates: Vec<Patch>,
+    },
+    /// Copy a subtree, remapping links. Position is parent-local. Overrides use original IDs. For different pages prefer create with reuse. An unchanged whole artboard requires exact_copy:true.
+    Duplicate {
+        /// Nonblank, up to 512 UTF-8 bytes.
+        label: Option<String>,
+        source: String,
+        #[serde(default)]
+        exact_copy: bool,
+        #[schemars(regex(pattern = "^[A-Za-z0-9_.-]{1,128}$"))]
+        id: Option<String>,
+        name: Option<String>,
+        parent: Option<String>,
+        position: Option<Position>,
+        #[serde(default)]
+        #[schemars(length(max = MAX_BATCH))]
+        exclude_subtrees: Vec<String>,
+        #[serde(default)]
+        #[schemars(length(max = MAX_BATCH))]
+        overrides: Vec<design_core::Override>,
+    },
+    /// Remove existing IDs atomically. Use recursive to include descendants.
+    Delete {
+        /// Nonblank, up to 512 UTF-8 bytes.
+        label: Option<String>,
+        #[schemars(length(min = 1, max = MAX_BATCH))]
+        ids: Vec<String>,
+        #[serde(default)]
+        recursive: bool,
+    },
+    /// List reusable components, instances, colors, typography or authorized images.
+    GetResources {
+        kind: Resource,
+        #[schemars(range(min = 1, max = MAX_PAGE))]
+        limit: Option<usize>,
+        cursor: Option<String>,
+    },
+    /// Find available vector icons by name or keyword. Empty query lists the catalog.
+    SearchIcons {
+        query: Option<String>,
+        #[schemars(range(min = 1, max = MAX_PAGE))]
+        limit: Option<usize>,
+    },
+    /// Render the canvas (no target), id alone, artboard, or world region [x,y,width,height] optionally isolated to an artboard. max_size defaults to 1280 px.
+    Preview {
+        id: Option<String>,
+        artboard: Option<String>,
+        region: Option<[f32; 4]>,
+        #[schemars(range(min = MIN_PREVIEW, max = MAX_PREVIEW))]
+        max_size: Option<u32>,
+    },
+    /// Independent visual critique of 1-4 visible IDs, optionally focused on specific concerns.
+    Review {
+        #[schemars(length(min = 1, max = MAX_REVIEW))]
+        ids: Vec<String>,
+        domain: Option<Domain>,
+        /// Up to 256 UTF-8 bytes per concern.
+        #[serde(default)]
+        #[schemars(length(max = MAX_FIELDS))]
+        focus: Vec<String>,
+    },
+    /// Consult design guidance for a discipline and optionally a topic (up to 256 UTF-8 bytes).
+    Guidance {
+        domain: Domain,
+        topic: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Reuse {
+    /// New destination container in this create call.
+    pub parent: String,
+    /// Existing non-artboard subtrees to copy at their original local positions.
+    #[schemars(length(min = 1, max = MAX_BATCH))]
+    pub roots: Vec<String>,
+    #[serde(default)]
+    #[schemars(length(max = MAX_BATCH))]
+    pub overrides: Vec<design_core::Override>,
+}
+
+pub const MAX_CALLS: usize = 8;
+pub const MAX_BATCH: usize = 256;
+pub fn writes(name: &str) -> bool {
+    matches!(name, "create" | "update" | "duplicate" | "delete")
+}
+pub fn valid_group(calls: &[Call]) -> bool {
+    match calls {
+        [_] => true,
+        _ => {
+            (2..=MAX_CALLS).contains(&calls.len())
+                && calls.iter().all(|c| !writes(&c.name))
+                && calls.iter().filter(|c| c.name == "review").count() <= 1
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields, tag = "type", rename_all = "snake_case")]
 pub enum Worker {
     Generate { instructions: String },
-    Execute { operation: Tool },
-    Retry { problem: InputError },
+    Execute { calls: Vec<Call> },
     BudgetReached,
     Finish,
 }
@@ -63,10 +165,10 @@ pub enum Worker {
 #[serde(deny_unknown_fields)]
 pub struct Answer {
     pub text: String,
-    pub call: Option<Call>,
+    pub calls: Vec<Call>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Call {
     pub name: String,
@@ -86,5 +188,5 @@ pub struct RunStart {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolReceipt {
-    pub result: Value,
+    pub results: Vec<Value>,
 }

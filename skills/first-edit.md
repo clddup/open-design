@@ -1,4 +1,3 @@
-The canvas is empty. If the user only asks a question, answer without editing. For a new design, submit 1–3 nodes now: one solid-fill artboard and at most two primary layers. Defer gradients, icons, shadows and other details until the first commit. Do not plan the whole page before this call.
-Here is one valid edit argument object. Adapt all content, sizes, colors and IDs to the brief. The button illustrates nesting; do not copy it into unrelated designs.
-{"changes":{"put":[{"id":"page","name":"Page","x":0,"y":0,"width":1440,"height":900,"z":0,"fill":"#F8FAFC","content":{"kind":"artboard"}},{"id":"action","name":"Action","parent":"page","x":72,"y":96,"width":200,"height":48,"z":1,"fill":"#243B76","radius":8,"content":{"kind":"frame"}},{"id":"label","name":"Label","parent":"action","x":16,"y":12,"width":168,"height":24,"z":1,"fill":"#FFFFFF","content":{"kind":"text","text":"Continue","size":16}}]}}
-For a plain shape use the same child fields with "content":{"kind":"rectangle"}. Only a container can have children. Commit the parents before adding icons or decorative effects.
+
+The canvas is empty. Example create arguments (choose dimensions and style for this brief):
+{"nodes":[{"type":"artboard","id":"page","width":1024,"height":768,"fill":"#FFFFFF"},{"type":"text","id":"title","parent":"page","x":48,"y":64,"width":400,"height":60,"text":"Title","size":40,"weight":700,"fill":"#182332"}]}

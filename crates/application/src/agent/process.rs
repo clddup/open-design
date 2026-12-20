@@ -1,8 +1,10 @@
-use super::budget::{Budget, Operation};
+use super::budget::{self, Budget};
 use super::{End, Event, Phase, Step};
 use anyhow::{Context, Result, ensure};
 use design_api::{Answer, RunStart, ToolReceipt, WIRE_LIMIT, Worker};
+use design_api::{Call, Tool};
 use model_gateway::{Gateway, OutputLimit, Prompt, ToolCallProtocolError, Update};
+use serde_json::{Value, json};
 use std::{path::PathBuf, process::Stdio, sync::mpsc::Sender};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -13,56 +15,14 @@ use tokio::{
 
 const IPC_WAIT: Duration = Duration::from_secs(30);
 
-fn progressive_focus(progress: &serde_json::Value, empty: bool) -> String {
-    let limit = progress["batch_limit"].as_u64().unwrap_or(16);
-    let first = if empty {
-        "This is the first visible foundation. Prioritize the artboard and one self-contained primary region."
-    } else {
-        "Choose the next smallest self-contained region that materially advances the user's request."
-    };
-    format!(
-        "\n{first} The host enforces a safety ceiling of {limit} objects in this atomic edit. Prefer a much smaller meaningful region; do not fit the whole page into one call. Decide the milestone dynamically from the current canvas, submit it, then use the receipt before choosing the next milestone."
-    )
-}
-
-fn focus(instructions: &str, context: &serde_json::Value) -> String {
-    let progress = &context["run_progress"];
+fn focus(instructions: &str, context: &Value) -> String {
     let mut prompt = instructions.to_owned();
-    let errors = progress["recent_edit_errors"]
-        .as_array()
-        .map_or(0, Vec::len);
-    let empty = context["total_nodes"] == 0 && context["only_edit_selection"] == false;
-    prompt.push_str(&progressive_focus(progress, empty));
-    if errors > 0 {
-        prompt.push_str("\nRejected edits changed nothing. Check ALL run_progress.recent_edit_errors and last_tool_result. \
-            Do not repeat a plan or apologize. Correct the arguments directly, without narration.");
-    }
-    if empty {
-        prompt.push('\n');
-        prompt.push_str(if errors > 0 {
-            include_str!("../../../../skills/retry-artboard.md")
-        } else {
-            include_str!("../../../../skills/first-edit.md")
-        });
-    } else if errors >= 2 {
-        prompt.push_str("\nRetry the smallest self-contained change possible within the authorized scope. \
-            Keep dependent changes atomic, preserve existing properties, and defer unrelated decoration.");
-    }
-    if progress["reworked_ids"]
-        .as_array()
-        .is_some_and(|ids| !ids.is_empty())
-    {
-        prompt.push('\n');
-        prompt.push_str(include_str!("../../../../skills/rework.md"));
-    }
-    if progress["repeated_read"] == true {
-        prompt.push_str("\nThese targets were already read at this revision. Use the returned evidence. \
-            If the request is satisfied, reply now without a tool. Otherwise make the specific missing change.");
+    let progress = &context["run_progress"];
+    if context["total_nodes"] == 0 {
+        prompt.push_str(include_str!("../../../../skills/first-edit.md"));
     }
     if progress["remaining_after_this"] == 0 {
-        prompt.push_str("\nThere is no follow-up turn for another read or review. \
-            Use the current canvas to answer briefly or submit a necessary, self-contained edit now. \
-            State any unresolved work honestly. Do not promise a later step.");
+        prompt.push_str("\nThere is no follow-up turn for another read or review. Report unresolved work honestly.");
     }
     prompt
 }
@@ -70,10 +30,10 @@ fn focus(instructions: &str, context: &serde_json::Value) -> String {
 const RESUME: &str =
     "The previous response hit its output limit. No operation from that response ran.
 Continue from the committed canvas and last tool result. Do not repeat completed edits or narration.
-For design work, plan only the next small part and submit one complete edit of a few nodes now.
+Reduce the amount of output if necessary.
 Never append to partial JSON. If only text remains, finish the reply briefly without repeating it.";
 
-const TOOL_PROTOCOL_RETRY: &str = "Your previous response violated the tool protocol and nothing was committed. Send exactly one call to one registered tool now; never emit parallel tool calls or invent a tool name. If several steps are needed, submit only the smallest complete edit in this call and continue after its receipt. Do not explain the correction.";
+const TOOL_PROTOCOL_RETRY: &str = "Your previous response violated the tool protocol and nothing was committed. Use registered tools only: one write alone or up to eight independent reads including at most one review.";
 
 async fn reply(
     stdin: &mut tokio::process::ChildStdin,
@@ -162,52 +122,99 @@ impl Process {
             },
         )
         .await?;
-        let mut observation = Some(self.observe(Step::Start).await?);
+        let mut observation = Some(self.observe(Step::Start, true).await?);
         let mut budget = Budget::new(max_turns);
+        let mut pending = Vec::new();
         loop {
             let event = timeout(IPC_WAIT, receive(&mut reader))
                 .await
                 .context("Agent 进程 30 秒未响应，保留已提交内容")??;
-            let step = match event {
+            let calls = match event {
                 Worker::Generate { instructions } if budget.available() => {
                     let obs = observation.take().context("缺少工具执行结果")?;
                     let answer = self.generate(obs, &instructions, &mut budget).await?;
-                    reply(&mut stdin, answer).await?;
+                    reply(&mut stdin, &answer).await?;
+                    pending = answer.calls;
                     continue;
                 }
-                Worker::Finish if observation.is_none() => {
+                Worker::Finish if observation.is_none() && pending.is_empty() => {
                     drop(stdin);
                     return wait(child).await.map(|_| End::Finished);
                 }
                 Worker::BudgetReached | Worker::Generate { .. } => {
                     return Ok(End::Paused(budget.pause()));
                 }
-                Worker::Execute { operation } if observation.is_none() => Step::Execute(operation),
-                Worker::Retry { problem } if observation.is_none() => Step::Retry(problem),
-                _ => anyhow::bail!("Agent 消息顺序错误"),
+                Worker::Execute { calls }
+                    if observation.is_none()
+                        && calls == pending
+                        && design_api::valid_group(&calls) =>
+                {
+                    calls
+                }
+                _ => anyhow::bail!("Agent 消息顺序或调用不匹配"),
             };
-            let operation = Operation::key(&step);
-            let obs = self.execute(step).await?;
-            budget.record(operation, &obs.context)?;
-            reply(
-                &mut stdin,
-                ToolReceipt {
-                    result: obs.context["last_tool_result"].clone(),
-                },
-            )
-            .await?;
+            pending.clear();
+            let (obs, results) = self.group(calls, &mut budget).await?;
+            reply(&mut stdin, ToolReceipt { results }).await?;
             observation = Some(obs);
         }
     }
 
-    async fn observe(&self, step: Step) -> Result<super::Observation> {
+    async fn group(
+        &self,
+        calls: Vec<Call>,
+        budget: &mut Budget,
+    ) -> Result<(super::Observation, Vec<Value>)> {
+        let mut results = Vec::new();
+        let mut latest = None;
+        let mut previews = Vec::new();
+        let mut revision = None;
+        let mut bytes = 0;
+        let count = calls.len();
+        for (index, call) in calls.into_iter().enumerate() {
+            let step = match Tool::parse(&call.name, Value::Object(call.arguments)) {
+                Ok(tool) => Step::Execute(tool),
+                Err(err) => Step::Retry(err),
+            };
+            let key = (!design_api::writes(&call.name))
+                .then(|| budget::read_key(&step))
+                .flatten();
+            let mut obs = self.execute(step, index + 1 == count).await?;
+            let current = obs.context["revision"].as_u64().context("缺少画布版本")?;
+            ensure!(
+                revision.replace(current).is_none_or(|v| v == current),
+                "批量读取期间画布已变化，请重新读取"
+            );
+            let receipt = budget.record(&call.name, key, index, &mut obs.context)?;
+            bytes += serde_json::to_vec(&receipt)?.len();
+            ensure!(bytes < WIRE_LIMIT - 1024, "工具结果过大，请缩小查询范围");
+            if let Some(image) = obs.preview.take() {
+                previews.push((index, image));
+            }
+            latest = Some(obs);
+            results.push(receipt);
+        }
+        let mut obs = latest.context("空调用")?;
+        attach(&mut obs, previews, &mut results);
+        if results.len() == 1 {
+            obs.context["last_tool_result"] = results[0].clone();
+        } else {
+            obs.context["tool_results"] = json!(results);
+            if let Some(history) = obs.context["recent_reads"].as_array_mut() {
+                history.retain(|v| !results.iter().any(|r| r["result"] == *v));
+            }
+        }
+        Ok((obs, results))
+    }
+
+    async fn observe(&self, step: Step, full: bool) -> Result<super::Observation> {
         let (tx, rx) = oneshot::channel();
-        self.send(Event::Observe(step, tx))?;
+        self.send(Event::Observe(step, full, tx))?;
         rx.await.context("任务已停止")?
     }
 
-    async fn execute(&self, step: Step) -> Result<super::Observation> {
-        let mut obs = self.observe(step).await?;
+    async fn execute(&self, step: Step, full: bool) -> Result<super::Observation> {
+        let mut obs = self.observe(step, full).await?;
         if let Some(ticket) = obs.review.take() {
             let prompt = Prompt {
                 model: &self.model,
@@ -216,7 +223,7 @@ impl Process {
                 images: &obs.images,
             };
             let verdict = self.gateway.review(prompt).await;
-            obs = self.observe(Step::Reviewed(ticket, verdict)).await?;
+            obs = self.observe(Step::Reviewed(ticket, verdict), full).await?;
         }
         Ok(obs)
     }
@@ -229,7 +236,7 @@ impl Process {
     ) -> Result<Answer> {
         let revision = obs.context["revision"].as_u64().context("缺少画布版本")?;
         budget.begin(&mut obs.context);
-        let result = self.request(&obs, instructions).await;
+        let result = self.request(&mut obs, instructions, budget).await;
         if budget.recovered_revision == Some(revision) || !budget.available() {
             return result;
         }
@@ -238,15 +245,20 @@ impl Process {
             Err(error) => error.downcast::<OutputLimit>()?,
         };
         budget.recovered_revision = Some(revision);
-        let previous = obs.context["last_tool_result"].take();
-        drop(obs);
-        let mut next = self.observe(Step::Recover(limit, previous)).await?;
+        let refreshed = self.observe(Step::Recover(limit), true).await?;
+        let mut next = obs;
+        next.context["conversation"] = refreshed.context["conversation"].clone();
         budget.begin(&mut next.context);
-        self.request(&next, &format!("{instructions}\n{RESUME}"))
+        self.request(&mut next, &format!("{instructions}\n{RESUME}"), budget)
             .await
     }
 
-    async fn request(&self, obs: &super::Observation, instructions: &str) -> Result<Answer> {
+    async fn request(
+        &self,
+        obs: &mut super::Observation,
+        instructions: &str,
+        budget: &mut Budget,
+    ) -> Result<Answer> {
         let focused = focus(instructions, &obs.context);
         let request = Prompt {
             model: &self.model,
@@ -255,7 +267,9 @@ impl Process {
             images: &obs.images,
         };
         match self.send_generation(request).await {
-            Err(error) if error.is::<ToolCallProtocolError>() => {
+            Err(error) if error.is::<ToolCallProtocolError>() && budget.available() => {
+                budget.begin(&mut obs.context);
+                let focused = focus(instructions, &obs.context);
                 let retry = format!("{focused}\n\n{TOOL_PROTOCOL_RETRY}");
                 self.send_generation(Prompt {
                     model: &self.model,
@@ -272,7 +286,7 @@ impl Process {
     async fn send_generation(&self, request: Prompt<'_>) -> Result<Answer> {
         self.send(Event::Progress(Phase::Waiting))?;
         let answer = self.gateway.generate(request, self.updates()).await?;
-        if answer.call.is_some() {
+        if !answer.calls.is_empty() {
             self.send(Event::Progress(Phase::Validating))?;
         }
         Ok(answer)
@@ -305,5 +319,26 @@ impl Process {
                 eprintln!("{error}");
             }
         }
+    }
+}
+
+fn attach(obs: &mut super::Observation, previews: Vec<(usize, String)>, results: &mut [Value]) {
+    if previews.is_empty() {
+        return;
+    }
+    let count = previews.len();
+    let mut offset = obs.images.len();
+    if let Some(refs) = obs.context["reference_material"].as_array_mut() {
+        for item in refs {
+            if let Some(n) = item["image_number"].as_u64() {
+                offset = offset.min(n as usize - 1);
+                item["image_number"] = json!(n as usize + count);
+            }
+        }
+    }
+    for (index, image) in previews {
+        obs.images.insert(offset, image);
+        offset += 1;
+        results[index]["result"]["image_number"] = json!(offset);
     }
 }

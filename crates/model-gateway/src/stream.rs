@@ -37,9 +37,9 @@ impl std::fmt::Display for ToolCallProtocolError {
             Self::Unknown(name) => {
                 write!(f, "模型调用了未注册操作“{name}”，本次未提交，请重新生成")
             }
-            Self::Multiple => f.write_str(
-                "模型同时发起了多个设计操作，每次只能提交一个操作，本次未提交，请重新生成",
-            ),
+            Self::Multiple => {
+                f.write_str("每次可提交一项修改，或最多八项读取（含一次复核），本次未提交")
+            }
         }
     }
 }
@@ -82,7 +82,7 @@ impl Gateway {
             }));
         }
         let mut req = CompletionRequest::new(parts).preamble(prompt.instructions);
-        let mut extra = self.parameters(options.max_output);
+        let extra = self.parameters(options.max_output);
         if self.provider == Provider::Anthropic {
             req.max_tokens = Some(options.output_reserve() as u64);
         }
@@ -93,11 +93,6 @@ impl Gateway {
                     &spec.description,
                     spec.parameters.clone(),
                 ));
-            }
-            if self.provider == Provider::Anthropic {
-                extra["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});
-            } else {
-                extra["parallel_tool_calls"] = json!(false);
             }
         }
         req.additional_params = Some(extra);
@@ -231,34 +226,40 @@ impl Progress {
             response.unfinished_calls().next().is_none(),
             "模型未完成操作"
         );
-        let mut calls = response.tool_calls();
-        let call = if let Some(call) = calls.next() {
-            if calls.next().is_some() {
-                return Err(ToolCallProtocolError::Multiple.into());
-            }
+        let mut calls = Vec::new();
+        for call in response.tool_calls() {
             let name = call.function.name.as_str();
             if !TOOLS.iter().any(|s| s.name == name) {
                 return Err(ToolCallProtocolError::Unknown(name.into()).into());
             }
             ensure!(reason == Some(FinishReason::ToolCalls), "模型未完成操作");
-            Some(Call {
+            calls.push(Call {
                 name: name.into(),
                 arguments: call.function.arguments.clone(),
-            })
-        } else {
+            });
+        }
+        if calls.is_empty() {
             ensure!(
                 reason == Some(FinishReason::Stop) && self.bytes == 0,
                 "模型响应中断"
             );
-            None
-        };
+        } else if !design_api::valid_group(&calls) {
+            return Err(ToolCallProtocolError::Multiple.into());
+        }
         let text = response.text();
         let tail = text.strip_prefix(&self.text).context("模型响应不一致")?;
         if !tail.is_empty() {
             update(Update::Text(tail.into()));
         }
-        ensure!(!text.trim().is_empty() || call.is_some(), "模型返回空响应");
-        Ok(Answer { text, call })
+        ensure!(
+            !text.trim().is_empty() || !calls.is_empty(),
+            "模型返回空响应"
+        );
+        ensure!(
+            text.len() + serde_json::to_vec(&calls)?.len() < design_api::WIRE_LIMIT / 2,
+            "模型输出过大"
+        );
+        Ok(Answer { text, calls })
     }
 
     fn output_limit(&self, response: &CompletionResponse) -> OutputLimit {

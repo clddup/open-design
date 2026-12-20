@@ -3,8 +3,8 @@ use super::*;
 pub const MAX_COORD: f32 = 1e6;
 pub const MIN_SIZE: f32 = 0.01;
 pub const MAX_SIZE: f32 = 65536.;
-pub(super) const MIN_FONT: f32 = 1.;
-pub(super) const MAX_FONT: f32 = 2048.;
+pub const MIN_FONT: f32 = 1.;
+pub const MAX_FONT: f32 = 2048.;
 
 #[derive(Debug)]
 pub struct NodeRangeError {

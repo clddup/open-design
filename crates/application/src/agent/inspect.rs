@@ -210,12 +210,33 @@ fn children<'a, 'p>(
     (names, json!({"groups":groups, "truncated":truncated}))
 }
 
-pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
-    ensure!(!ids.is_empty() && ids.len() <= 64, "inspect 1-64 IDs");
+fn inspect_item(e: &Editor, visible: &Node) -> Value {
+    let doc = &e.doc;
+    let id = &visible.id;
+    let mut item = json!({"source":doc.nodes().get(id),"rendered":visible});
+    if let Some(metrics) = text_metrics(&e.scene, id) {
+        item["text_metrics"] = metrics;
+    }
+    if let Some(metrics) = image_metrics(&e.scene, id) {
+        item["image_metrics"] = metrics;
+    }
+    item
+}
+
+pub(super) fn inspect(
+    e: &Editor,
+    ids: &[String],
+    include: &[design_api::Detail],
+) -> Result<(Value, String)> {
+    ensure!(
+        (1..=design_api::MAX_INSPECT).contains(&ids.len()),
+        "inspect 1-64 IDs"
+    );
     let doc = &e.doc;
     let mut entries = Vec::new();
     let mut names = Vec::new();
     let mut missing = Vec::new();
+    let mut bytes = 0;
     for id in ids {
         let Some(visible) = doc.resolved(id) else {
             missing.push(id);
@@ -226,34 +247,43 @@ pub(super) fn inspect(e: &Editor, ids: &[String]) -> Result<(Value, String)> {
         } else {
             visible.name.as_str()
         });
-        let mut item = json!({"source":doc.nodes().get(id),"rendered":visible});
-        if let Some(metrics) = text_metrics(&e.scene, id) {
-            item["text_metrics"] = metrics;
-        }
-        if let Some(metrics) = image_metrics(&e.scene, id) {
-            item["image_metrics"] = metrics;
-        }
-        entries.push(item);
+        let item = inspect_item(e, visible);
+        let selected = super::query::details(e, visible, item, include);
+        bytes += serde_json::to_vec(&selected)?.len();
+        ensure!(
+            bytes <= 384 * 1024,
+            "inspect result too large; request fewer IDs or fields"
+        );
+        entries.push(selected);
     }
-    let (names_by_id, layout) = children(doc, ids.iter().map(String::as_str));
-    let mut result = json!({"items":entries,"children":names_by_id,"child_layout":layout});
+    let mut result = json!({"items":entries});
+    if include.is_empty() || include.contains(&design_api::Detail::Children) {
+        let (names_by_id, layout) = children(doc, ids.iter().map(String::as_str));
+        result["children"] = json!(names_by_id);
+        result["child_layout"] = layout;
+    }
     if e.scene.board_count() > 1
         && let Some(board) = e.scene.common_board(ids)
     {
         result["artboard_id"] = json!(board);
     }
+    let summary = inspect_summary(&mut result, &names, &missing);
+    Ok((result, summary))
+}
+
+fn inspect_summary(result: &mut Value, names: &[&str], missing: &[&String]) -> String {
     let mut summary = names.join("、");
     if !missing.is_empty() {
         result["missing_ids"] = json!(missing);
         result["recovery"] = json!(
-            "These IDs are absent at this revision. Use returned items or browse for current IDs. Do not repeat missing IDs."
+            "These IDs are absent at this revision. Use returned items or search_nodes for current IDs."
         );
         if !summary.is_empty() {
             summary.push_str(" · ");
         }
         summary.push_str(&format!("{} 个对象未找到", missing.len()));
     }
-    Ok((result, summary))
+    summary
 }
 
 pub(super) fn image_metrics(scene: &Scene, id: &str) -> Option<Value> {
@@ -394,6 +424,16 @@ pub(super) fn receipt(
         .iter()
         .filter_map(|id| {
             let mut item = local_geometry(e.doc.resolved(id)?);
+            let source = e.doc.nodes().get(*id)?;
+            if let Some(color) = &source.styles.color_from {
+                item["inherited"]["fill"] = json!(color);
+            }
+            if let Some(text) = &source.styles.text_from {
+                item["inherited"]["text_style"] = json!(text);
+            }
+            if let Content::Instance { component, .. } = &source.content {
+                item["inherited"]["component"] = json!(component);
+            }
             if let Some(metrics) = e.scene.text_metrics(id) {
                 item["lines"] = json!(metrics.lines);
                 item["overflow"] = json!(metrics.overflow);
@@ -406,7 +446,7 @@ pub(super) fn receipt(
         })
         .collect();
     let removed = &edit.remove[..edit.remove.len().min(SAMPLE)];
-    json!({"committed":e.doc.revision(),"label":label,
+    json!({"committed":e.doc.revision(),"label":label,"created_count":inverse.remove.len(),
         "changed_ids":changed_ids,"changed_count":count,"layout":layout,
         "child_layout":affected_layout(&e.doc,&changed_ids,removed,inverse),
         "removed_ids":removed,"removed_count":edit.remove.len()})

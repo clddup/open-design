@@ -3,6 +3,29 @@ use schemars::generate::SchemaSettings;
 use serde_path_to_error::{Path, Segment};
 use std::sync::LazyLock;
 
+// Avoid repeating Rust numeric format hints and serialized default objects
+// in every request. Keep constraints, descriptions and scalar defaults.
+fn trim_annotations(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if fields.get("format").is_some_and(Value::is_string) {
+                fields.remove("format");
+            }
+            if fields
+                .get("default")
+                .is_some_and(|v| v.is_object() || v.is_null() || v.is_array())
+            {
+                fields.remove("default");
+            }
+            for child in fields.values_mut() {
+                trim_annotations(child);
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(trim_annotations),
+        _ => (),
+    }
+}
+
 #[derive(Serialize)]
 pub struct ToolSpec {
     pub name: String,
@@ -14,7 +37,8 @@ pub struct ToolSpec {
 pub static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     let mut settings = SchemaSettings::draft07();
     settings.inline_subschemas = true;
-    let schema = Value::from(settings.into_generator().into_root_schema_for::<Tool>());
+    let mut schema = Value::from(settings.into_generator().into_root_schema_for::<Tool>());
+    trim_annotations(&mut schema);
     schema["oneOf"]
         .as_array()
         .expect("Tool variants")
@@ -42,7 +66,11 @@ pub struct InputError {
     pub message: String,
     pub expected: String,
     pub actual: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<InputError>,
 }
+
+pub(crate) const MAX_RELATED: usize = 7;
 
 impl std::fmt::Display for InputError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -52,91 +80,8 @@ impl std::fmt::Display for InputError {
 
 impl std::error::Error for InputError {}
 
-const ICON_FIX: &str = r##"Rewrite the whole edit call. `changes` may contain only `put` and/or `remove`; it must never contain `icons`. Put the nonempty icons array beside `changes` at the top level. Example: {"changes":{"put":[...]},"icons":[{"id":"lock","icon":"lock","parent":"field","x":8,"y":8,"size":16,"fill":"#111111","z":1}]}. If there are no node changes, use `changes`:{} and still keep `icons` beside it."##;
-
-// Advice only: never move fields, parse a second JSON string or submit a partial batch.
-fn edit_correction(path: &str, actual: &str) -> Option<(&'static str, &'static str, &'static str)> {
-    match path {
-        "edit.changes" if actual == "string" => Some((
-            "changes 应直接传入对象或数组，不能是字符串",
-            "JSON object or adjustment array, not a string",
-            r##"Send changes as a JSON object, not a string. Example: {"changes":{"put":[{"id":"page","name":"Page","x":0,"y":0,"width":800,"height":600,"z":0,"fill":"#FFFFFF","content":{"kind":"artboard"}}]}}. Use an array only for geometry adjustments."##,
-        )),
-        "edit.changes.icons" => Some((
-            "icons 应与 changes 同级，不要放在 changes 内",
-            "edit.icons alongside edit.changes",
-            ICON_FIX,
-        )),
-        "edit.put" | "edit.remove" => Some((
-            "put 和 remove 必须放在 changes 内",
-            "edit.changes.put or edit.changes.remove",
-            "Use changes.put for complete nodes or changes.remove for IDs, not top-level lists.",
-        )),
-        _ if path.starts_with("edit.changes[") => {
-            let (index, field) = path.strip_prefix("edit.changes[")?.split_once("].")?;
-            index.parse::<usize>().ok()?;
-            matches!(field, "z" | "fill" | "content" | "appearance" | "radius" | "parent" | "name").then_some((
-                "调整数组只能修改位置和尺寸，其他属性请用 changes.put 提交完整图层",
-                "id and geometry only: x, y, width, height",
-                "Use changes.put with the complete existing node, keeping its ID and unchanged fields. Read the source with inspect if needed. An array cannot change stacking, style, text or parent.",
-            ))
-        }
-        _ => {
-            let (index, field) = path.strip_prefix("edit.changes.put[")?.split_once("].")?;
-            index.parse::<usize>().ok()?;
-            match field {
-                "content.kind" if actual == "icon" => Some((
-                    "图标不是普通图层类型，请将图标放入与 changes 同级的 icons 数组",
-                    "edit.icons alongside edit.changes",
-                    ICON_FIX,
-                )),
-                "type" | "kind" | "content.type" => Some((
-                    "图层类型应填写在 content.kind 中",
-                    "node.content.kind",
-                    r#"Use content.kind, never type or kind on the node itself. Example field: "content":{"kind":"artboard"}. Keep geometry and fill on the node."#,
-                )),
-                _ => None,
-            }
-        }
-    }
-}
-
-fn normalize_edit_icons(name: &str, arguments: Value) -> Value {
-    if name != "edit" {
-        return arguments;
-    }
-    let Value::Object(mut fields) = arguments else {
-        return arguments;
-    };
-    let misplaced = fields
-        .get_mut("changes")
-        .and_then(Value::as_object_mut)
-        .and_then(|changes| {
-            let icons = changes.remove("icons")?;
-            if icons.is_array() {
-                Some(icons)
-            } else {
-                changes.insert("icons".into(), icons);
-                None
-            }
-        });
-    if let Some(icons) = misplaced {
-        if fields.contains_key("icons") {
-            if let Some(changes) = fields.get_mut("changes").and_then(Value::as_object_mut) {
-                changes.insert("icons".into(), icons);
-            }
-        } else {
-            fields.insert("icons".into(), icons);
-        }
-    }
-    Value::Object(fields)
-}
-
 impl InputError {
     pub fn recovery(&self) -> &str {
-        if let Some((_, _, fix)) = edit_correction(&self.path, &self.actual) {
-            return fix;
-        }
         let name = self.path.split('.').next();
         TOOLS
             .iter()
@@ -145,25 +90,68 @@ impl InputError {
                 spec.description.as_str()
             })
     }
+
+    pub fn invalid(path: String, expected: &str, actual: &str) -> Self {
+        Self::field((path, expected.into(), actual.into()))
+    }
+
+    fn field((path, expected, actual): (String, String, String)) -> Self {
+        Self {
+            path: path.chars().take(256).collect(),
+            message: format!("Expected {expected}, received {actual}"),
+            expected,
+            actual,
+            related: vec![],
+        }
+    }
+
+    // Only scan siblings after rejection. Report one issue per other node and
+    // never copy text, assets or whole bad arguments into the receipt.
+    fn with_siblings(mut self, name: &str, args: &Value) -> Self {
+        let key = match name {
+            "create" => "nodes",
+            "update" => "updates",
+            _ => return self,
+        };
+        if let Some(items) = args[key].as_array() {
+            let schema = &parameters(name)["properties"][key]["items"];
+            for (i, value) in items.iter().take(MAX_BATCH).enumerate() {
+                let path = format!("{name}.{key}[{i}]");
+                if !self.path.starts_with(&path)
+                    && let Some(issue) = detail(schema, value, &path)
+                {
+                    self.related.push(Self::field(issue));
+                    if self.related.len() == MAX_RELATED {
+                        break;
+                    }
+                }
+            }
+        }
+        self
+    }
 }
 
 impl Tool {
     pub fn parse(name: &str, arguments: Value) -> Result<Self, InputError> {
-        let arguments = normalize_edit_icons(name, arguments);
+        if !arguments.is_object() {
+            return Err(InputError {
+                path: name.into(),
+                message: "Expected named arguments".into(),
+                expected: "object".into(),
+                actual: kind(&arguments).into(),
+                related: vec![],
+            });
+        }
+        if let Some(issue) = positional(parameters(name), &arguments, name) {
+            return Err(issue.with_siblings(name, &arguments));
+        }
         let input = Value::Object(serde_json::Map::from_iter([(name.to_owned(), arguments)]));
-        serde_path_to_error::deserialize(&input).map_err(|e| {
-            let (path, expected, actual) = describe(name, &input[name], e.path());
-            let (message, expected) = match edit_correction(&path, &actual) {
-                Some((hint, expected, _)) => (hint.into(), expected.into()),
-                None => (e.inner().to_string().chars().take(384).collect(), expected),
-            };
-            InputError {
-                path,
-                message,
-                expected,
-                actual,
-            }
-        })
+        let tool: Self = serde_path_to_error::deserialize(&input).map_err(|e| {
+            InputError::field(describe(name, &input[name], e.path()))
+                .with_siblings(name, &input[name])
+        })?;
+        tool.check_inputs(name)?;
+        Ok(tool)
     }
 }
 
@@ -179,34 +167,106 @@ fn kind(value: &Value) -> &'static str {
 }
 
 fn branch<'a>(schema: &'a Value, value: &Value) -> &'a Value {
-    if let Some(tag) = value.get("kind")
-        && let Some(variants) = schema["oneOf"].as_array()
-        && let Some(variant) = variants.iter().find(|v| {
-            let field = &v["properties"]["kind"];
-            field.get("const") == Some(tag) || field["enum"][0] == *tag
-        })
+    let Some(options) = schema
+        .get("oneOf")
+        .or_else(|| schema.get("anyOf"))
+        .and_then(Value::as_array)
+    else {
+        return schema;
+    };
+    if options
+        .first()
+        .is_some_and(|v| v["properties"].get("kind").is_some())
     {
-        return variant;
+        if let Some(tag) = value.get("kind") {
+            return options
+                .iter()
+                .find(|v| {
+                    let field = &v["properties"]["kind"];
+                    field.get("const") == Some(tag)
+                        || field["enum"].as_array().is_some_and(|a| a.contains(tag))
+                })
+                .unwrap_or(schema);
+        }
+        // A partial gradient can omit its kind; a complete gradient cannot.
+        if schema.get("anyOf").is_some()
+            && let Some(fields) = value.as_object()
+        {
+            return options
+                .iter()
+                .find(|v| fields.keys().all(|k| v["properties"].get(k).is_some()))
+                .unwrap_or(schema);
+        }
+        return schema;
     }
-    schema["anyOf"]
-        .as_array()
-        .and_then(|variants| variants.iter().find(|s| s["type"] == kind(value)))
-        .unwrap_or(schema)
+    options
+        .iter()
+        .find(|v| v["type"] == kind(value))
+        .or_else(|| options.iter().find(|v| v.get("type").is_none()))
+        .map_or(schema, |s| branch(s, value))
+}
+
+// Serde also accepts positional sequences for structs. Only descend through
+// compound inputs, leaving scalar checks and defaults to the typed decoder.
+fn positional(schema: &Value, value: &Value, path: &str) -> Option<InputError> {
+    let schema = branch(schema, value);
+    match value {
+        Value::Array(_) if expected_type(schema) == "object" => {
+            Some(InputError::invalid(path.into(), "object", "array"))
+        }
+        Value::Array(items) => {
+            let entry = schema.get("items")?;
+            items
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.is_array() || v.is_object())
+                .find_map(|(i, v)| positional(entry, v, &format!("{path}[{i}]")))
+        }
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(_, v)| v.is_array() || v.is_object())
+            .find_map(|(k, v)| positional(schema["properties"].get(k)?, v, &format!("{path}.{k}"))),
+        _ => None,
+    }
+}
+
+fn parameters(name: &str) -> &'static Value {
+    TOOLS
+        .iter()
+        .find(|s| s.name == name)
+        .map(|s| &s.parameters)
+        .unwrap_or(&Value::Null)
+}
+
+// Diagnose the complete, merged objects, not the intentionally partial patch.
+pub(super) fn nested_error(node: &Value, prefix: &str) -> Option<InputError> {
+    let fields = &parameters("create")["properties"]["nodes"]["items"]["properties"];
+    ["appearance", "layout", "styles", "typography", "crop"]
+        .into_iter()
+        .find_map(|key| {
+            let value = node.get(key).or_else(|| node["content"].get(key))?;
+            detail(&fields[key], value, &format!("{prefix}.{key}")).map(InputError::field)
+        })
 }
 
 // Follow the decoder's path in the advertised schema, never re-parse the error string.
 fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, String) {
-    let mut schema = TOOLS
-        .iter()
-        .find(|s| s.name == name)
-        .map(|s| &s.parameters)
-        .unwrap_or(&Value::Null);
+    let mut schema = parameters(name);
     for part in path.iter().skip(1) {
         schema = branch(schema, value);
         match part {
             Segment::Map { key } => {
-                schema = &schema["properties"][key];
                 value = &value[key];
+                if schema["additionalProperties"] == false
+                    && schema["properties"].get(key).is_none()
+                {
+                    return (
+                        path.to_string(),
+                        "no additional field".into(),
+                        kind(value).into(),
+                    );
+                }
+                schema = &schema["properties"][key];
             }
             Segment::Seq { index } => {
                 schema = &schema["items"];
@@ -216,24 +276,34 @@ fn describe(name: &str, mut value: &Value, path: &Path) -> (String, String, Stri
         }
     }
     let path = path.to_string();
-    // Only expose a known misplaced tag, not arbitrary rejected strings.
-    if path.starts_with("edit.changes.put[") && path.ends_with("].content.kind") && value == "icon"
-    {
-        return (
-            path.chars().take(256).collect(),
-            "node.content.kind".into(),
-            "icon".into(),
-        );
-    }
-    let (path, expected, actual) = detail(schema, value, &path)
-        .unwrap_or_else(|| (path, expected_type(schema).into(), kind(value).into()));
-    (path.chars().take(256).collect(), expected, actual)
+    detail(schema, value, &path)
+        .unwrap_or_else(|| (path, expected_type(schema).into(), kind(value).into()))
 }
 
 // Serde buffers tagged enum contents. Recover the missing suffix only for rejected
 // inputs, from the generated schema of the selected branch.
 fn detail(schema: &Value, value: &Value, path: &str) -> Option<(String, String, String)> {
     let schema = branch(schema, value);
+    if let Some(options) = schema.get("oneOf").or_else(|| schema.get("anyOf"))
+        && options[0]["properties"].get("kind").is_some()
+    {
+        if !value.is_object() {
+            return Some((path.into(), "object".into(), kind(value).into()));
+        }
+        return Some((
+            format!("{path}.kind"),
+            "linear or radial".into(),
+            if value.get("kind").is_none() {
+                "missing"
+            } else {
+                "unrecognized value"
+            }
+            .into(),
+        ));
+    }
+    if let Some(issue) = enum_issue(schema, value, path) {
+        return Some(issue);
+    }
     let expected = expected_type(schema);
     let actual = kind(value);
     if schema.get("type").is_some()
@@ -247,11 +317,21 @@ fn detail(schema: &Value, value: &Value, path: &str) -> Option<(String, String, 
         return Some((path.into(), expected.into(), actual.into()));
     }
     if let (Some(items), Some(entry)) = (value.as_array(), schema.get("items")) {
+        if let Some(n) = schema["minItems"].as_u64()
+            && schema["maxItems"] == n
+            && items.len() as u64 != n
+        {
+            return Some((path.into(), format!("{n} items"), items.len().to_string()));
+        }
         return items
             .iter()
             .enumerate()
             .find_map(|(i, item)| detail(entry, item, &format!("{path}[{i}]")));
     }
+    object_issue(schema, value, path)
+}
+
+fn object_issue(schema: &Value, value: &Value, path: &str) -> Option<(String, String, String)> {
     if let (Some(fields), Some(required)) = (value.as_object(), schema["required"].as_array())
         && let Some(key) = required
             .iter()
@@ -277,6 +357,20 @@ fn detail(schema: &Value, value: &Value, path: &str) -> Option<(String, String, 
     })
 }
 
+fn enum_issue(schema: &Value, value: &Value, path: &str) -> Option<(String, String, String)> {
+    if let Some(variants) = schema["enum"].as_array()
+        && !variants.contains(value)
+    {
+        let expected = if path.ends_with(".icon") {
+            "a name from search_icons".to_string()
+        } else {
+            format!("one of {}", schema["enum"])
+        };
+        return Some((path.into(), expected, "unrecognized value".into()));
+    }
+    None
+}
+
 fn expected_type(schema: &Value) -> &str {
     let types = &schema["type"];
     types
@@ -297,164 +391,83 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn icon_node_is_rejected_with_a_working_standalone_call() {
-        let bad = |kind: &str| {
-            let node = json!({"id":"symbol","name":"Symbol","parent":"field","x":8,"y":8,
-                "width":16,"height":16,"fill":"#111111","z":1,"content":{"kind":kind}});
-            Tool::parse("edit", json!({"changes":{"put":[node]}})).unwrap_err()
-        };
-        let issue = bad("icon");
-        assert_eq!(issue.path, "edit.changes.put[0].content.kind");
-        assert_eq!(issue.expected, "edit.icons alongside edit.changes");
-        assert!(issue.recovery().contains("\"icons\""));
-        let args = json!({
-            "changes": {},
-            "icons": [{"id":"lock","icon":"lock","parent":"field",
-                "x":8,"y":8,"size":16,"fill":"#111111","z":1}]
-        });
-        let Tool::Edit { icons, .. } = Tool::parse("edit", args).unwrap() else {
-            panic!("expected edit");
-        };
-        assert_eq!(icons.len(), 1);
-        assert_ne!(bad("button").recovery(), ICON_FIX);
-    }
-
-    #[test]
-    fn misplaced_nonempty_icons_are_normalized_without_relaxing_other_fields() {
-        let args = json!({
-            "changes": {
-                "put": [{
-                    "id":"page","name":"Page","x":0,"y":0,"width":240,"height":160,
-                    "z":0,"fill":"#ffffff","content":{"kind":"artboard"}
-                }],
-                "icons": [{"id":"lock","icon":"lock","parent":"page","x":8,"y":8,"size":16,"fill":"#111111","z":1}]
-            }
-        });
-        let Tool::Edit { changes, icons, .. } = Tool::parse("edit", args).unwrap() else {
-            panic!("expected edit");
-        };
-        assert_eq!(icons.len(), 1);
-        assert!(changes.into_edit(&design_core::Document::default()).is_ok());
-    }
-
-    #[test]
-    fn review_accepts_an_optional_design_domain() {
-        let args = json!({"ids":["mark"]});
-        let legacy = Tool::parse("review", args.clone()).unwrap();
-        assert_eq!(serde_json::to_value(legacy).unwrap()["review"], args);
-        let spec = &TOOLS
+    fn advertised_functions_have_named_arguments_and_complete_icon_catalog() {
+        let names: Vec<_> = TOOLS.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "get_canvas",
+                "get_tree",
+                "search_nodes",
+                "inspect",
+                "create",
+                "update",
+                "duplicate",
+                "delete",
+                "get_resources",
+                "search_icons",
+                "preview",
+                "review",
+                "guidance"
+            ]
+        );
+        for spec in TOOLS.iter() {
+            assert_eq!(spec.parameters["type"], "object", "{}", spec.name);
+            assert_eq!(
+                spec.parameters["additionalProperties"], false,
+                "{}",
+                spec.name
+            );
+            assert!(Tool::parse(&spec.name, json!({"unexpected":true})).is_err());
+        }
+        let create = &TOOLS
             .iter()
-            .find(|t| t.name == "review")
+            .find(|t| t.name == "create")
             .unwrap()
             .parameters;
-        assert_eq!(spec["required"], json!(["ids"]));
-        let domain = &spec["properties"]["domain"];
-        for name in ["web", "mobile", "logo", "poster"] {
-            let args = json!({"ids":["mark"],"domain":name});
-            let tool = Tool::parse("review", args.clone()).unwrap();
-            assert_eq!(serde_json::to_value(tool).unwrap()["review"], args);
-            assert!(domain.to_string().contains(&format!("\"{name}\"")));
-        }
-        let error = Tool::parse("review", json!({"ids":["mark"],"domain":"unknown"})).unwrap_err();
-        assert_eq!(error.path, "review.domain");
-    }
-
-    #[test]
-    fn non_geometry_fields_require_a_full_replacement() {
-        for (key, value) in [("z", json!(2)), ("fill", json!("#334455"))] {
-            let args = json!({"changes":[{"id":"a","x":8},{"id":"b",(key):value}]});
-            let error = Tool::parse("edit", args).unwrap_err();
-            assert_eq!(error.path, format!("edit.changes[1].{key}"));
-            assert!(
-                error
-                    .recovery()
-                    .contains("changes.put with the complete existing node")
-            );
-            assert!(error.expected.contains("geometry only"));
+        let icon = &create["properties"]["nodes"]["items"]["properties"]["icon"];
+        let names: Vec<_> = icon["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(json!(names), json!(Symbol::ALL));
+        for name in Symbol::ALL {
+            let args = json!({"nodes":[{"type":"icon","id":"glyph","parent":"board","icon":name,"size":20}]});
+            assert!(Tool::parse("create", args).is_ok());
         }
     }
 
     #[test]
-    fn geometry_adjustment_schema_and_diagnostics_follow_array_items() {
-        let edit = &TOOLS.iter().find(|t| t.name == "edit").unwrap().parameters;
-        let list = &edit["properties"]["changes"]["anyOf"][1];
-        assert_eq!(list["type"], "array");
-        assert_eq!(list["items"]["additionalProperties"], false);
-        assert_eq!(list["items"]["required"], json!(["id"]));
-        let width = &list["items"]["properties"]["width"];
-        assert_eq!(
-            width["maximum"].as_f64(),
-            Some(design_core::MAX_SIZE as f64)
-        );
-        let bad = json!({"changes":[{"id":"a","height":10},{"id":"b","width":"124px"}]});
-        let issue = Tool::parse("edit", bad).unwrap_err();
-        assert_eq!(issue.path, "edit.changes[1].width");
-        assert_eq!(issue.actual, "string");
-        assert_eq!(issue.expected, "number");
-        for (entry, field) in [
-            (json!({"width":124}), ".id"),
-            (json!({"id":"a","props":{"width":124}}), ".props"),
-            (json!(["a", 10, 20, 124, 21]), ""),
+    fn batch_diagnostics_are_bounded_and_do_not_echo_values() {
+        let invalid = json!({"id":"x","weight":"not-a-font-weight"});
+        let args = json!({"updates":vec![invalid;MAX_BATCH]});
+        let error = Tool::parse("update", args).unwrap_err();
+        assert_eq!(error.path, "update.updates[0].weight");
+        assert_eq!(error.related.len(), MAX_RELATED);
+        assert_eq!(error.related[0].path, "update.updates[1].weight");
+        assert!(!json!(error).to_string().contains("not-a-font-weight"));
+    }
+
+    #[test]
+    fn named_fields_and_batch_exclusivity_are_enforced() {
+        for (name, args) in [
+            ("create", json!({"nodes":[["id"]]})),
+            ("update", json!({"updates":[["id"]]})),
+            ("get_canvas", json!([])),
         ] {
-            let issue = Tool::parse("edit", json!({"changes":[entry]})).unwrap_err();
-            assert_eq!(issue.path, format!("edit.changes[0]{field}"));
+            assert_eq!(Tool::parse(name, args).unwrap_err().expected, "object");
         }
-    }
-
-    #[test]
-    fn each_function_receives_its_own_arguments() {
-        assert_eq!(TOOLS.len(), 5);
-        for spec in TOOLS.iter() {
-            assert_eq!(spec.parameters["type"], "object");
-            assert_eq!(spec.parameters["additionalProperties"], false);
-            assert!(!spec.description.is_empty());
+        let call = |name: &str| Call {
+            name: name.to_string(),
+            arguments: Default::default(),
+        };
+        for name in ["create", "update", "duplicate", "delete"] {
+            assert!(!valid_group(&[call("get_tree"), call(name)]));
+            assert!(!valid_group(&[call(name), call(name)]));
         }
-        let edit = &TOOLS.iter().find(|t| t.name == "edit").unwrap().parameters;
-        assert_eq!(edit["required"], json!(["changes"]));
-        let changes = &edit["properties"]["changes"]["anyOf"][0];
-        assert!(changes.get("required").is_none());
-        assert_eq!(changes["properties"]["put"]["type"], "array");
-        assert_eq!(changes["properties"]["remove"]["type"], "array");
-        let issue = Tool::parse("edit", json!({"changes":{"put":[{"width":"32px"}]}})).unwrap_err();
-        assert_eq!(issue.path, "edit.changes.put[0].width");
-        assert_eq!(issue.actual, "string");
-        assert_eq!(issue.expected, "number");
-        let missing = Tool::parse("edit", json!({"label":"test"})).unwrap_err();
-        assert_eq!(missing.path, "edit.changes");
-        assert_eq!(missing.actual, "missing");
+        assert!(!valid_group(&vec![call("inspect"); MAX_CALLS + 1]));
+        assert!(!valid_group(&[call("review"), call("review")]));
     }
-}
-
-#[test]
-fn edit_image_crop_is_advertised_and_bounds_errors_identify_the_edge() {
-    use design_core::{Document, NodeRangeError};
-    use serde_json::json;
-    let spec = TOOLS.iter().find(|s| s.name == "edit").unwrap();
-    let node = &spec.parameters["properties"]["changes"]["anyOf"][0]["properties"]["put"]["items"];
-    let variants = node["properties"]["content"]["oneOf"].as_array().unwrap();
-    let image = variants
-        .iter()
-        .find(|v| v["properties"].get("asset").is_some())
-        .unwrap();
-    assert!(
-        image["properties"].get("crop").is_some(),
-        "image has no source crop"
-    );
-    let args = json!({"changes":{"put":[
-        {"id":"board","name":"海报","x":0,"y":0,"width":400,"height":300,"z":0,
-         "fill":"#ffffff","content":{"kind":"artboard"}},
-        {"id":"photo","parent":"board","name":"题图","x":10,"y":10,"width":200,"height":200,
-         "z":1,"fill":"#ffffff","content":{"kind":"image","asset":"a".repeat(64),
-         "crop":{"left":0.6,"top":0,"right":0.5,"bottom":1}}}
-    ]}});
-    let Tool::Edit { changes, .. } = Tool::parse("edit", args).unwrap() else {
-        panic!("edit")
-    };
-    let mut doc = Document::default();
-    let error = doc.apply(0, &changes.into_edit(&doc).unwrap()).unwrap_err();
-    let issue = error.downcast_ref::<NodeRangeError>().unwrap();
-    assert_eq!(issue.index, 1);
-    assert_eq!(issue.field, "content.crop.right");
-    assert_eq!(doc.revision(), 0);
-    assert!(doc.nodes().is_empty());
 }
