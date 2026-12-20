@@ -106,7 +106,8 @@ impl Workbench {
                 }
                 Some((key, value)) if key == field => {
                     if value != original {
-                        let (reload, apply) = conflict(ui, value, self.text.is_empty());
+                        let (reload, apply) =
+                            conflict(ui, &mut self.stage, value, self.text.is_empty());
                         if reload {
                             return self.edit_selected_text();
                         }
@@ -122,12 +123,7 @@ impl Workbench {
                 }
             },
         };
-        let (done, cancel) = self.text_field(ui, replace, ready);
-        if cancel {
-            self.close_text();
-        } else if (overwrite || ready && done) && !self.text.is_empty() {
-            self.save_text(ui, replace);
-        }
+        self.text_field(ui, replace, ready, overwrite);
     }
 
     fn save_text(&mut self, ui: &Ui<'_>, replace: bool) {
@@ -143,7 +139,7 @@ impl Workbench {
         }
     }
 
-    fn text_field(&mut self, ui: &mut Ui<'_>, replace: bool, ready: bool) -> (bool, bool) {
+    fn text_field(&mut self, ui: &mut Ui<'_>, replace: bool, ready: bool, overwrite: bool) {
         let mut done = false;
         let mut cancel = false;
         ui.row().w_fill().items_center().gap(4).children(|ui| {
@@ -175,19 +171,26 @@ impl Workbench {
                 .icon_only()
                 .clicked();
         });
-        (done, cancel)
+        if cancel {
+            self.close_text();
+        } else if (overwrite || ready && done) && !self.text.is_empty() {
+            self.save_text(ui, replace);
+        }
     }
 }
 
-fn conflict(ui: &mut Ui<'_>, latest: &str, empty: bool) -> (bool, bool) {
+fn conflict(ui: &mut Ui<'_>, stage: &mut Stage, latest: &str, empty: bool) -> (bool, bool) {
     let mut reload = false;
     let mut overwrite = false;
     ui.row().w_fill().gap(4).items_center().children(|ui| {
-        ui.text(format!("画布已更新：{}", latest.replace(['\n', '\r'], " ")))
+        let label = ui
+            .text(format!("画布已更新：{}", latest.replace(['\n', '\r'], " ")))
             .text_sm()
             .w_fill()
             .truncate()
-            .tooltip(latest);
+            .tooltip(latest)
+            .response();
+        stage.text_hint(ui, label, latest);
         reload = ui.button("载入新版").small().ghost().clicked();
         overwrite = ui
             .button("覆盖新版")

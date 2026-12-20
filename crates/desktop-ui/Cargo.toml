@@ -12,10 +12,10 @@ storage.workspace = true
 application.workspace = true
 canvas.workspace = true
 cpui.workspace = true
+skia-safe.workspace = true
 
 [dev-dependencies]
 tempfile = "=3.27.0"
-skia-safe.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"

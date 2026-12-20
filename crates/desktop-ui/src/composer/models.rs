@@ -30,6 +30,18 @@ pub(super) struct Picker {
     changed: Option<ModelKey>,
 }
 
+// Keep long model IDs inside the narrowest conversation pane.
+fn model_hint(ui: &mut Ui<'_>, target: &Response, text: &str) {
+    ui.tooltip_with(target, text)
+        .side(Side::Top)
+        .align(Align::Start)
+        .children(|ui| {
+            ui.column().max_w(248.).children(|ui| {
+                ui.text(text);
+            });
+        });
+}
+
 impl Picker {
     fn resolve<'a>(activity: &'a Activity, key: &ModelKey) -> Option<(&'a Service, &'a Model)> {
         let service = activity
@@ -120,12 +132,11 @@ impl Picker {
             .w(width)
             .aria_label("切换模型")
             .response();
-        ui.tooltip_with(
+        model_hint(
+            ui,
             &trigger,
-            format!("{} · {}\n会话、参考资料和画布预览", service.name, model.id),
-        )
-        .side(Side::Top)
-        .align(Align::Start);
+            &format!("{} · {}\n会话、参考资料和画布预览", service.name, model.id),
+        );
         trigger
     }
 
@@ -253,9 +264,7 @@ impl Picker {
                 .checked(self.active.as_ref() == Some(&key))
                 .response();
             if label != key.id {
-                ui.tooltip_with(&item, &key.id)
-                    .side(Side::Top)
-                    .align(Align::Start);
+                model_hint(ui, &item, &key.id);
             }
             let arrow = ui
                 .button(format!("调整 {}", key.id))

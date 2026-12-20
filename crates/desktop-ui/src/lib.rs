@@ -1,3 +1,7 @@
+const DELETE_DIALOG: &str = "delete-session";
+const EXPORT_DIALOG: &str = "export-options";
+mod export;
+
 mod bridge;
 mod composer;
 #[cfg(target_os = "macos")]
@@ -97,13 +101,14 @@ struct Panels {
     right: f32,
     search: String,
     rename: Option<String>,
-    delete_confirm: bool,
+    row_rename: Option<(String, String)>,
     delete_target: Option<String>,
     hovered_session: Option<String>,
     edit_text: Option<TextTarget>,
     saving_text: bool,
-    exporting: bool,
+    exporting: Option<export::Options>,
     pending_export: Option<(application::Target, Format)>,
+    exported: Option<usize>,
     timeline: timeline::Timeline,
 }
 
@@ -127,8 +132,17 @@ impl Panels {
 }
 
 impl App for Workbench {
+    fn paint(&mut self, _tag: u32, frame: &mut cpui::Frame<'_>, rect: cpui::Rect) {
+        if let Some(image) = &self.stage.backdrop {
+            let (w, h) = image.size();
+            frame.pixels_scaled(rect, w, h, image.rgba(), rect);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.drain();
+        self.stage.session_menu_open = false;
+        self.stage.hint = false;
         self.finish_export(ui);
         #[cfg(target_os = "macos")]
         self.finder_events(ui);
@@ -149,6 +163,12 @@ impl App for Workbench {
             }
         } else {
             self.workspace(ui);
+            self.hint_backdrop(ui);
+        }
+        self.delete_confirmation(ui);
+        self.export_dialog(ui);
+        if let Err(error) = self.stage.sync_modal_canvas(ui) {
+            self.notice = error.to_string();
         }
         if !self.notice.is_empty() {
             ui.row().w_fill().px(12).items_center().children(|ui| {
@@ -219,6 +239,7 @@ impl Workbench {
                 }
                 Ok(bridge::Response::Sent(id, text)) => self.composer.accepted(&id, &text),
                 Ok(bridge::Response::TextSaved(result)) => self.text_saved(result),
+                Ok(bridge::Response::Exported(count)) => self.panels.exported = Some(count),
                 Ok(bridge::Response::State(state)) => {
                     let switched = state.current.id != self.state.current.id;
                     let preview = state.preview != self.state.preview;
@@ -238,10 +259,10 @@ impl Workbench {
                         }
                         self.restore_view();
                         self.panels.rename = None;
-                        self.panels.delete_confirm = false;
+                        self.panels.row_rename = None;
                         self.panels.delete_target = None;
                         self.clear_focus();
-                        self.panels.exporting = false;
+                        self.panels.exporting = None;
                     }
                     if preview && self.state.preview.is_some() {
                         self.fit();

@@ -150,6 +150,11 @@ impl Display {
         unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
     }
 
+    pub fn set_visible(&mut self, visible: bool) -> Result<()> {
+        self.layer.setHidden(!visible);
+        Ok(())
+    }
+
     pub fn gpu_cache_bytes(&self) -> usize {
         self.context.resource_cache_usage().resource_bytes
     }

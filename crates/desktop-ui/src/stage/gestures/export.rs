@@ -1,15 +1,36 @@
 use super::*;
 use std::fs;
 
-fn save_dialog(d: &mut Desk, label: &str) -> cpui::Id {
-    d.click("导出");
+fn choose(d: &mut Desk, label: &str) -> (cpui::Id, cpui::FileDialog) {
     d.context.input.pointer = Some(d.find(label));
     d.context.input.pressed = true;
     d.frame();
     d.context.input.released = true;
-    let output = d.context.frame(&mut d.screen, &mut d.app);
-    let (id, dialog) = output.file_dialog.expect("save dialog");
+    d.context
+        .frame(&mut d.screen, &mut d.app)
+        .file_dialog
+        .expect("native dialog")
+}
+
+fn save_dialog(d: &mut Desk, label: &str) -> cpui::Id {
+    d.click("导出");
+    let action = match label {
+        "画板 PNG" => "导出 1 张画板",
+        "导出作品" => {
+            d.click("可编辑作品");
+            "导出作品"
+        }
+        _ => {
+            d.click("整张画布");
+            d.click(label);
+            "导出全图"
+        }
+    };
+    let (id, dialog) = choose(d, action);
     assert_eq!(dialog.kind, cpui::FileDialogKind::SaveFile);
+    if label == "画板 PNG" {
+        assert_eq!(dialog.file_name.as_deref(), Some("Public.png"));
+    }
     id
 }
 
@@ -40,12 +61,14 @@ fn board_save_pins_the_selected_objects_artboard_before_the_dialog() -> Result<(
     assert_eq!(desk.app.canvas.selected, ["primary"]);
     desk.click("导出");
     for label in [
-        "画板 PNG",
-        "画板 SVG",
-        "全图 PNG",
-        "全图 SVG",
-        "导出作品",
-        "会话",
+        "Public",
+        "private library",
+        "按画板",
+        "整张画布",
+        "可编辑作品",
+        "PNG",
+        "SVG",
+        "导出 1 张画板",
     ] {
         assert!((0.0..750.).contains(&desk.find(label).0), "{label}");
     }
@@ -57,31 +80,63 @@ fn board_save_pins_the_selected_objects_artboard_before_the_dialog() -> Result<(
     let path = desk._root.path().join("board.png");
     let png = replace(&mut desk, id, &path)?;
     assert!(png == desk.app.state.scene.object_preview("screen", 8192)?.1);
-    let id = save_dialog(&mut desk, "全图 PNG");
+    let id = save_dialog(&mut desk, "PNG");
     let png = replace(&mut desk, id, &path)?;
     assert!(png == desk.app.state.scene.png(8192)?);
     Ok(())
 }
 
 #[test]
-fn board_formats_require_a_single_unambiguous_artboard() -> Result<()> {
+fn board_picker_handles_empty_single_and_cross_board_selections() -> Result<()> {
     let mut desk = Desk::new(1420., 900.)?;
-    desk.click("导出");
-    for (ids, offered) in [
-        (vec![], false),
-        (vec!["primary", "secondary"], true),
-        (vec!["screen"], true),
-        (vec!["primary", "kit"], false),
-        (vec!["primary", "missing"], false),
+    for (ids, count) in [
+        (vec![], 2),
+        (vec!["primary", "secondary"], 1),
+        (vec!["screen"], 1),
+        (vec!["primary", "kit"], 2),
     ] {
         desk.app.canvas.selected = ids.into_iter().map(String::from).collect();
+        desk.click("导出");
+        desk.find(&format!("导出 {count} 张画板"));
+        desk.click("取消");
+        assert!(desk.app.panels.exporting.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn choose_named_board_or_save_all_as_separate_files() -> Result<()> {
+    let mut desk = Desk::new(1420., 900.)?;
+    desk.click("导出");
+    assert!(desk.app.stage.backdrop.is_some());
+    desk.click("取消全选");
+    desk.find("导出 0 张画板");
+    desk.click("Public");
+    desk.click("SVG");
+    let (id, dialog) = choose(&mut desk, "导出 1 张画板");
+    assert_eq!(dialog.file_name.as_deref(), Some("Public.svg"));
+    desk.context.input.file_dialog = Some((id, vec![]));
+    desk.frame();
+    desk.click("导出");
+    let (id, dialog) = choose(&mut desk, "导出 2 张画板");
+    assert_eq!(dialog.kind, cpui::FileDialogKind::OpenFolder);
+    let folder = desk._root.path().join("output");
+    fs::create_dir(&folder)?;
+    desk.context.input.file_dialog = Some((id, vec![folder.clone()]));
+    desk.frame();
+    let start = Instant::now();
+    while fs::read_dir(&folder)?
+        .filter_map(|f| f.ok())
+        .filter(|f| f.path().extension().is_some_and(|s| s == "png"))
+        .count()
+        < 2
+    {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
         desk.frame();
-        let nodes = desk.context.accessibility().nodes;
-        assert_eq!(
-            nodes.iter().any(|(_, n)| n.label() == Some("画板 SVG")),
-            offered
-        );
-        assert!(nodes.iter().any(|(_, n)| n.label() == Some("导出作品")));
+    }
+    for (name, id) in [("Public.png", "screen"), ("private library.png", "kit")] {
+        assert!(fs::read(folder.join(name))? == desk.app.state.scene.board_png(id, 8192)?);
     }
     Ok(())
 }

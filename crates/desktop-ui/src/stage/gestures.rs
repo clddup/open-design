@@ -459,6 +459,7 @@ mod composer;
 mod export;
 mod models;
 mod navigation;
+mod sessions;
 mod text;
 
 #[test]

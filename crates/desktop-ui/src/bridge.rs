@@ -6,6 +6,7 @@ type Request = (Target, Command, cpui::Waker);
 
 pub enum Response {
     Configured,
+    Exported(usize),
     Sent(String, String),
     TextSaved(Result<()>),
     State(Box<Snapshot>),
@@ -166,6 +167,10 @@ fn dispatch(
             return Some(true);
         }
         Command::Configure(_) => Some(Response::Configured),
+        Command::ExportFromDialog(_, format) => Some(Response::Exported(match format {
+            application::Format::BoardsPng(ids) | application::Format::BoardsSvg(ids) => ids.len(),
+            _ => 1,
+        })),
         Command::Send(r) | Command::Redirect(_, r) => {
             Some(Response::Sent(r.conversation.clone(), r.text.clone()))
         }

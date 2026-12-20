@@ -16,7 +16,7 @@ use windows::{
             Dxgi::{Common::*, *},
         },
     },
-    core::Interface,
+    core::{IUnknown, Interface},
 };
 
 struct Layer {
@@ -31,6 +31,7 @@ pub struct Display {
     factory: IDXGIFactory4,
     device: IDCompositionDevice,
     visual: IDCompositionVisual,
+    visible: bool,
     _target: IDCompositionTarget,
 }
 
@@ -86,6 +87,7 @@ impl Display {
                 context,
                 device,
                 visual,
+                visible: true,
                 _target: target,
                 layer: None,
             })
@@ -116,9 +118,29 @@ impl Display {
                 .factory
                 .CreateSwapChainForComposition(&self.backend.queue, &desc, None)?
                 .cast()?;
-            self.visual.SetContent(&chain)?;
+            if self.visible {
+                self.visual.SetContent(&chain)?;
+            }
             self.layer = Some(Layer { size, chain });
         }
+        Ok(())
+    }
+
+    pub fn set_visible(&mut self, visible: bool) -> Result<()> {
+        if self.visible == visible {
+            return Ok(());
+        }
+        unsafe {
+            if visible {
+                let chain = self.layer.as_ref().context("swap chain")?.chain.clone();
+                self.visual.SetContent(&chain)?;
+            } else {
+                self.visual.SetContent(Option::<&IUnknown>::None)?;
+            }
+            // A modal can open and close without presenting another canvas frame.
+            self.device.Commit()?;
+        }
+        self.visible = visible;
         Ok(())
     }
 

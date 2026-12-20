@@ -97,10 +97,12 @@ pub enum Format {
     Svg,
     BoardPng(String),
     BoardSvg(String),
+    BoardsPng(Vec<String>),
+    BoardsSvg(Vec<String>),
     Design,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     conversation: String,
     revision: u64,

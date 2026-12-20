@@ -2,8 +2,10 @@ use super::*;
 use cpui::{IconName as Icon, Key, Sizing};
 use graphics::{Area, Display, MotionCache, Overlay, View};
 use std::time::{Duration, Instant};
+mod backdrop;
 mod movement;
 mod navigation;
+mod toolbar;
 
 pub fn frame_ready(ui: &mut Ui<'_>, display: &Display) -> Result<bool> {
     #[cfg(target_os = "macos")]
@@ -48,6 +50,10 @@ pub(super) struct Stage {
     changed_at: Option<Instant>,
     pub(super) display: Option<Display>,
     frame: Option<Frame>,
+    pub(super) backdrop: Option<cpui::Bitmap>,
+    pub(super) session_menu_open: bool,
+    pub(super) hint: bool,
+    painted: u64,
     saved: Option<View>,
     fit: bool,
     movement: movement::Movement,
@@ -93,61 +99,62 @@ impl Stage {
     }
 }
 
-fn tool(ui: &mut Ui<'_>, label: &str, icon: Icon, enabled: bool) -> bool {
-    ui.button(label)
-        .icon(icon)
-        .icon_only()
-        .tooltip(label)
-        .small()
-        .ghost()
-        .disabled(!enabled)
-        .clicked()
-}
-
 impl Workbench {
     pub(super) fn stage(&mut self, ui: &mut Ui<'_>) {
         ui.column().fill().children(|ui| {
             self.toolbar(ui);
-            let response = ui
-                .canvas(Sizing::FILL, Sizing::FILL)
-                .focusable()
-                .track_pointer()
-                .keys(&[
-                    Key::Backspace,
-                    Key::Delete,
-                    Key::Undo,
-                    Key::Redo,
-                    Key::Escape,
-                ])
-                .aria_label("设计画布")
-                .paint(|_| {});
-            let rect = response.rect();
-            if rect.w < 1. || rect.h < 1. {
-                ui.request_repaint();
+            if self.modal_backdrop(ui) {
                 return;
             }
-            let previous = self.canvas.view;
-            self.interact(ui, &response);
-            if previous != self.canvas.view {
-                self.stage.navigation.manual = true;
-                self.stage.fit = false;
-            }
-            let area = Area {
-                x: rect.x,
-                y: rect.y,
-                width: rect.w,
-                height: rect.h,
-                scale: ui.scale_factor(),
-            };
-            if self.stage.fit {
-                self.canvas.view = self.state.scene.fit(rect.w, rect.h);
-                self.stage.fit = false;
-            }
-            if let Err(e) = self.present(ui, area) {
-                self.notice = e.to_string();
-            }
-            self.save_view(ui);
+            self.viewport(ui);
         });
+    }
+
+    fn viewport(&mut self, ui: &mut Ui<'_>) {
+        let response = ui
+            .custom_area(0, Sizing::FILL, Sizing::FILL)
+            .revision(if self.stage.hint || self.stage.backdrop.is_some() {
+                self.stage.painted + 1
+            } else {
+                0
+            })
+            .focusable()
+            .track_pointer()
+            .keys(&[
+                Key::Backspace,
+                Key::Delete,
+                Key::Undo,
+                Key::Redo,
+                Key::Escape,
+            ])
+            .aria_label("设计画布")
+            .response();
+        let rect = response.rect();
+        if rect.w < 1. || rect.h < 1. {
+            ui.request_repaint();
+            return;
+        }
+        let previous = self.canvas.view;
+        self.interact(ui, &response);
+        if previous != self.canvas.view {
+            self.stage.navigation.manual = true;
+            self.stage.fit = false;
+        }
+        let area = Area {
+            x: rect.x,
+            y: rect.y,
+            width: rect.w,
+            height: rect.h,
+            scale: ui.scale_factor(),
+        };
+        if self.stage.fit {
+            self.canvas.view = self.state.scene.fit(rect.w, rect.h);
+            self.stage.fit = false;
+        }
+        if let Err(e) = self.present(ui, area) {
+            self.notice = e.to_string();
+        }
+        self.save_view(ui);
     }
 
     fn present(&mut self, ui: &mut Ui<'_>, area: Area) -> Result<()> {
@@ -182,6 +189,8 @@ impl Workbench {
                 )
             })?;
         }
+        s.backdrop = None;
+        s.painted += 1;
         s.frame = Some(frame);
         Ok(())
     }
@@ -256,97 +265,6 @@ impl Workbench {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut Ui<'_>) {
-        ui.row()
-            .w_fill()
-            .h(46)
-            .items_center()
-            .px(10)
-            .gap(5)
-            .children(|ui| {
-                let editable = self.state.preview.is_none();
-                self.pointer_controls(ui, editable);
-                if tool(ui, "新建画板", Icon::Plus, editable) {
-                    self.change(ui, Action::Artboard);
-                }
-                if tool(
-                    ui,
-                    "添加文字",
-                    Icon::Type,
-                    editable && !self.state.scene.empty(),
-                ) {
-                    self.begin_text();
-                }
-                if tool(ui, "撤销", Icon::Undo, editable && self.state.can_undo) {
-                    self.send(ui, Command::Undo);
-                }
-                if tool(ui, "重做", Icon::Redo, editable && self.state.can_redo) {
-                    self.send(ui, Command::Redo);
-                }
-                ui.spacer();
-                self.zoom_controls(ui);
-            });
-    }
-
-    fn pointer_controls(&mut self, ui: &mut Ui<'_>, editable: bool) {
-        let mut select = !self.canvas.hand && !self.canvas.pointing;
-        if ui
-            .toggle(&mut select, "选择")
-            .icon(Icon::Navigation)
-            .small()
-            .icon_only()
-            .tooltip("选择")
-            .clicked()
-        {
-            self.canvas.hand = false;
-            self.canvas.pointing = false;
-        }
-        if ui
-            .toggle(&mut self.canvas.hand, "抓手")
-            .icon(Icon::Move)
-            .small()
-            .icon_only()
-            .tooltip("抓手 · 按住空格拖动")
-            .clicked()
-        {
-            self.canvas.pointing = false;
-        }
-        if ui
-            .toggle(&mut self.canvas.pointing, "圈定")
-            .icon(Icon::Crop)
-            .small()
-            .icon_only()
-            .tooltip("圈定区域")
-            .disabled(!editable)
-            .clicked()
-        {
-            self.canvas.hand = false;
-        }
-    }
-
-    fn zoom_controls(&mut self, ui: &mut Ui<'_>) {
-        let center = self
-            .stage
-            .frame
-            .as_ref()
-            .map_or((0., 0.), |f| (f.area.width / 2., f.area.height / 2.));
-        if tool(ui, "缩小画布", Icon::Minus, true) {
-            self.stage.navigation.zoom(center, 0.8);
-        }
-        if ui
-            .button(format!("{:.0}%", self.canvas.view.zoom * 100.))
-            .tooltip("适应窗口")
-            .small()
-            .ghost()
-            .clicked()
-        {
-            self.fit();
-        }
-        if tool(ui, "放大画布", Icon::Plus, true) {
-            self.stage.navigation.zoom(center, 1.25);
-        }
-    }
-
     fn save_view(&mut self, ui: &Ui<'_>) {
         let v = self.canvas.view;
         if !self.canvas.dragging() && self.state.preview.is_none() && self.stage.saved != Some(v) {
@@ -399,9 +317,9 @@ pub(super) fn save_capture(target: &cpui::Offscreen, name: &str, app: &Workbench
             let [b, g, r, _] = value.to_le_bytes();
             p.copy_from_slice(&if rgba { [r, g, b, 255] } else { [b, g, r, 255] });
         }
-        // Offscreen CPUI does not own the native swap chain. Exercise the same scene projection
-        // into the reserved viewport for a layout reference, not a hardware composition test.
+        // Only composite the viewport when CPUI isn't already drawing a modal backdrop.
         if app.panels.settings.is_none()
+            && app.stage.backdrop.is_none()
             && let Some(frame) = &app.stage.frame
         {
             let area = frame.area;

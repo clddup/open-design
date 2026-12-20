@@ -118,11 +118,14 @@ impl Workbench {
                     ui.row().w(28).center().children(|ui| {
                         ui.icon(Icon::FileText).size(18);
                     });
-                    ui.text(&a.name)
+                    let label = ui
+                        .text(&a.name)
                         .text_sm()
                         .w_fill()
                         .truncate()
-                        .tooltip(&a.name);
+                        .tooltip(&a.name)
+                        .response();
+                    self.stage.text_hint(ui, label, &a.name);
                 }
                 self.attachment_actions(ui, a);
             });
@@ -169,10 +172,13 @@ impl Workbench {
                 if let Some(bitmap) = self.panels.timeline.thumbnail(&self.state, &a.digest) {
                     let (w, h) = bitmap.size();
                     let scale = (64. / w as f32).min(46. / h as f32);
-                    ui.image(bitmap)
+                    let label = ui
+                        .image(bitmap)
                         .alt(&a.name)
                         .size(w as f32 * scale, h as f32 * scale)
-                        .tooltip(&a.name);
+                        .tooltip(&a.name)
+                        .response();
+                    self.stage.text_hint(ui, label, &a.name);
                 } else {
                     ui.icon(Icon::Image).size(18);
                 }

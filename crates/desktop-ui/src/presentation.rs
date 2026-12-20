@@ -109,11 +109,11 @@ impl Presentation {
                     exit |= ui.button("返回 · Esc").small().ghost().clicked();
                     ui.text(format!("v{}", self.revision)).text_sm().muted();
                     self.navigation(ui);
-                    toggle |= ui
-                        .button("全屏")
-                        .small()
-                        .tooltip("F11 · 按 Esc 或单击退出全屏")
-                        .clicked();
+                    let full = ui.button("全屏").small().response();
+                    ui.tooltip_with(&full, "F11 · 按 Esc 或单击退出全屏")
+                        .side(cpui::Side::Left)
+                        .align(cpui::Align::Center);
+                    toggle |= full.clicked();
                 });
         }
         if toggle && !exit {
@@ -194,6 +194,7 @@ impl Presentation {
                     self.scene
                         .present_boards(c, (rect.w, rect.h), self.current, self.pinned)
                 })?;
+                display.set_visible(true)?;
             }
             self.last = Some(frame);
         }
