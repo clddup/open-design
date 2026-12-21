@@ -83,6 +83,16 @@ impl Store {
     /// Bind the draft and its history entry atomically. A continuation reuses
     /// the last sent set, never the files being composed for the next turn.
     pub fn submit(&mut self, id: &str, text: &str, use_draft: bool) -> Result<Vec<Attachment>> {
+        self.submit_with_scope(id, text, use_draft, None)
+    }
+
+    pub fn submit_with_scope(
+        &mut self,
+        id: &str,
+        text: &str,
+        use_draft: bool,
+        scope: Option<&MessageScope>,
+    ) -> Result<Vec<Attachment>> {
         let tx = self.db.transaction()?;
         let (role, draft) = if use_draft {
             ("user", Self::files(&tx, id, false)?)
@@ -97,6 +107,12 @@ impl Store {
             );
             ("resume", Vec::new())
         };
+        if let Some(scope) = scope {
+            tx.execute(
+                "INSERT INTO messages(conversation,role,body) VALUES(?,'scope_v1',?)",
+                params![id, serde_json::to_string(scope)?],
+            )?;
+        }
         Self::insert_message(&tx, id, role, text, &draft)?;
         let references = if draft.is_empty() {
             Self::files(&tx, id, true)?
@@ -180,6 +196,20 @@ mod tests {
         let messages = s.messages(&id)?;
         assert_eq!(messages[0].role, "user");
         assert_eq!(messages[2].role, "resume");
+        Ok(())
+    }
+
+    #[test]
+    fn selection_scope_roundtrips_with_the_submitted_message() -> Result<()> {
+        let mut s = workspace()?;
+        let id = s.create(None)?;
+        let scope = MessageScope {
+            ids: vec!["card".into()],
+            restrict: true,
+            region: None,
+        };
+        s.submit_with_scope(&id, "调整这个卡片", true, Some(&scope))?;
+        assert_eq!(s.messages(&id)?[0].scope, Some(scope));
         Ok(())
     }
 

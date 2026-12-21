@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use storage::{Conversation, Message, Store};
+use storage::{Conversation, Message, MessageScope, Store};
 use uuid::Uuid;
 
 mod agent;

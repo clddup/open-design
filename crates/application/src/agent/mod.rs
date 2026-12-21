@@ -227,7 +227,17 @@ impl Host {
         if let Some(id) = replacing {
             self.stop(id)?;
         }
-        let references = self.store.submit(&self.current.id, &r.text, use_draft)?;
+        let message_scope = (!r.scope.ids.is_empty() || r.region.is_some()).then(|| MessageScope {
+            ids: r.scope.ids.clone(),
+            restrict: r.restrict,
+            region: r.region,
+        });
+        let references = self.store.submit_with_scope(
+            &self.current.id,
+            &r.text,
+            use_draft,
+            message_scope.as_ref(),
+        )?;
         let (sender, events) = mpsc::channel();
         let process = process::Process {
             path: self.jobs.executable.clone(),

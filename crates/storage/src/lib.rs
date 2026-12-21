@@ -43,6 +43,13 @@ pub struct ReviewScope {
     pub targets: Vec<String>,
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct MessageScope {
+    pub ids: Vec<String>,
+    pub restrict: bool,
+    pub region: Option<[f32; 4]>,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Message {
     pub role: String,
@@ -52,6 +59,8 @@ pub struct Message {
     pub references: Vec<Attachment>,
     #[serde(skip)]
     pub review_scope: Option<ReviewScope>,
+    #[serde(skip)]
+    pub scope: Option<MessageScope>,
 }
 
 pub fn home() -> Result<PathBuf> {
@@ -213,11 +222,16 @@ impl Store {
         let mut messages = Vec::new();
         let mut rows = stmt.query(params![id, cursor])?;
         let mut references = Vec::new();
+        let mut scope = None;
         while let Some(row) = rows.next()? {
             let mut role: String = row.get(0)?;
             let mut body: String = row.get(1)?;
             if role == "references" {
                 references = serde_json::from_str(&body)?;
+                continue;
+            }
+            if role == "scope_v1" {
+                scope = Some(serde_json::from_str(&body)?);
                 continue;
             }
             let mut review_scope = None;
@@ -234,6 +248,7 @@ impl Store {
                 revision: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
                 references: std::mem::take(&mut references),
                 review_scope,
+                scope: scope.take(),
             });
         }
         Ok((cursor, messages))

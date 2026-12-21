@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use storage::Message;
+use storage::{Message, MessageScope};
 
 mod markdown;
 
@@ -215,6 +215,9 @@ impl Timeline {
             .gap(5)
             .children(|ui| {
                 self.images(ui, msg, state);
+                if let Some(scope) = &msg.scope {
+                    scope_hint(ui, scope, state);
+                }
                 ui.column()
                     .max_w(width * 0.88)
                     .bg_muted()
@@ -362,6 +365,30 @@ impl Timeline {
         });
         recover
     }
+}
+
+fn scope_hint(ui: &mut Ui<'_>, scope: &MessageScope, state: &Snapshot) {
+    let mut names = scope
+        .ids
+        .iter()
+        .map(|id| state.scene.name(id).unwrap_or(id).to_owned())
+        .collect::<Vec<_>>();
+    if names.is_empty() && scope.region.is_some() {
+        names.push("圈定区域".into());
+    }
+    if names.is_empty() {
+        return;
+    }
+    let label = if scope.restrict {
+        format!("仅改选区：{}", names.join("、"))
+    } else {
+        format!("参考选区：{}", names.join("、"))
+    };
+    let muted = ui.theme().muted_foreground;
+    ui.row().gap(5).items_center().children(|ui| {
+        ui.icon(Icon::Layers).size(13).text_color(muted);
+        ui.text(label).text_sm().muted().truncate();
+    });
 }
 
 const THINKING_LINE: f32 = 18.;

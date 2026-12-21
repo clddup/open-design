@@ -283,6 +283,7 @@ fn message(role: &str, body: &str) -> Message {
         revision: None,
         review_scope: None,
         references: vec![],
+        scope: None,
     }
 }
 
