@@ -8,6 +8,23 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 pub struct Preferences {
     pub active: Option<ModelKey>,
     pub tuning: Vec<Choice>,
+    #[serde(default)]
+    pub iconify: IconifySettings,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct IconifySettings {
+    pub enabled: bool,
+    pub endpoint: String,
+}
+
+impl Default for IconifySettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            endpoint: crate::iconify::default_endpoint(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -141,7 +158,11 @@ impl Profiles {
         Ok(())
     }
 
-    fn save(&mut self, connections: &[Connection], preferences: Preferences) -> Result<()> {
+    pub(super) fn save(
+        &mut self,
+        connections: &[Connection],
+        preferences: Preferences,
+    ) -> Result<()> {
         ensure!(self.writable, "请先恢复模型配置文件");
         let services = connections
             .iter()

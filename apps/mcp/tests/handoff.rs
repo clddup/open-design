@@ -33,7 +33,8 @@ impl Client {
         );
         let tools = client.rpc("tools/list", json!({}));
         let list = tools["tools"].as_array().unwrap();
-        assert_eq!(list.len(), 8);
+        assert_eq!(list.len(), 9);
+        assert!(list.iter().any(|tool| tool["name"] == "search_icons"));
         assert!(
             list.iter()
                 .all(|t| t["annotations"]["readOnlyHint"] == true)
@@ -121,6 +122,8 @@ fn scoped_continuous_handoff_over_stdio() {
 }
 
 fn verify_scope(client: &mut Client, id: &str) -> Value {
+    let icons = client.call("search_icons", json!({"query":"mail","limit":4}));
+    assert_eq!(icons["structuredContent"]["items"][0], "mail");
     let list = client.call("list_designs", json!({}));
     assert_eq!(list["structuredContent"]["designs"][0]["design_id"], id);
     let args = json!({"design_id":id,"revision":3});

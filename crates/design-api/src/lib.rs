@@ -11,7 +11,7 @@ pub use layout::profile as layout_profile;
 mod lettering;
 pub use lettering::TextInput;
 mod icons;
-pub use icons::{MAX_ICONS, Symbol};
+pub use icons::{IconSource, MAX_ICONS, Symbol, search_icons};
 use schemars::JsonSchema;
 mod tools;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,9 @@ pub enum Tool {
         query: Option<String>,
         #[schemars(range(min = 1, max = MAX_PAGE))]
         limit: Option<usize>,
+        /// Search the built-in catalog or the configured Iconify server.
+        #[serde(default)]
+        source: Option<IconSource>,
     },
     /// Render the canvas (no target), id alone, artboard, or world region [x,y,width,height] optionally isolated to an artboard. max_size defaults to 1280 px.
     Preview {

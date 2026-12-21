@@ -67,12 +67,21 @@ struct Scope {
     start: u64,
     application: bool,
     workspace: Option<Arc<HashMap<String, u64>>>,
+    iconify: IconifySettings,
 }
 
 pub(super) struct Service {
     access: Access,
     worker: JoinHandle<()>,
     scope: watch::Sender<Arc<Scope>>,
+}
+
+impl Service {
+    pub(super) fn set_iconify(&self, settings: IconifySettings) {
+        self.scope.send_modify(|scope| {
+            Arc::make_mut(scope).iconify = settings.clone();
+        });
+    }
 }
 
 impl Drop for Service {
@@ -163,6 +172,7 @@ impl Host {
             design: design.clone(),
             board: board.clone(),
             start: self.editor().doc.revision(),
+            iconify: self.jobs.iconify_settings(),
         }));
         let _guard = self.jobs.runtime.enter();
         let id = Uuid::new_v4().to_string();

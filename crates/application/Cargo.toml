@@ -17,6 +17,7 @@ design-api.workspace = true
 model-gateway.workspace = true
 base64.workspace = true
 tempfile = "=3.27.0"
+reqwest.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"

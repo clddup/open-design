@@ -1,4 +1,5 @@
 use super::*;
+mod icons;
 mod models;
 use cpui::{IconName, Key};
 
@@ -7,6 +8,7 @@ enum Section {
     #[default]
     Models,
     External,
+    Icons,
 }
 
 #[derive(Default)]
@@ -14,6 +16,7 @@ pub(super) struct Settings {
     section: Section,
     access: share::Connections,
     models: models::Form,
+    icons: icons::Form,
 }
 
 impl Workbench {
@@ -37,6 +40,8 @@ impl Settings {
                 .icon(IconName::Cpu);
             ui.sidebar_item(&mut self.section, Section::External, "外部 Agent（MCP）")
                 .icon(IconName::Link);
+            ui.sidebar_item(&mut self.section, Section::Icons, "图标目录")
+                .icon(IconName::Sparkle);
         });
     }
 
@@ -67,6 +72,7 @@ impl Settings {
                         match self.section {
                             Section::Models => self.models.show(ui, app),
                             Section::External => self.access.show(ui, app),
+                            Section::Icons => self.icons.show(ui, app),
                         }
                     });
                 });

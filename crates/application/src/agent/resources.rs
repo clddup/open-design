@@ -1,5 +1,5 @@
 use super::*;
-use design_api::{Resource, Symbol};
+use design_api::{IconSource, Resource, Symbol};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn images<'a>(doc: &'a Document, refs: &'a [storage::Attachment]) -> BTreeSet<&'a str> {
@@ -81,42 +81,28 @@ pub(super) fn list(
     query::page(doc, scope, limit, cursor, rows)
 }
 
-pub(super) fn icons(query: Option<String>, limit: Option<usize>) -> Result<Value> {
+pub(super) fn icons(
+    query: Option<String>,
+    limit: Option<usize>,
+    source: Option<IconSource>,
+    iconify: &IconifySettings,
+) -> Result<Value> {
     let limit = limit.unwrap_or(Symbol::ALL.len().min(design_api::MAX_PAGE));
     ensure!(
         (1..=design_api::MAX_PAGE).contains(&limit),
         "limit must be 1-128"
     );
-    let keyword = query
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase()
-        .replace([' ', '-'], "_");
-    let mut names: Vec<_> = Symbol::ALL
-        .iter()
-        .copied()
-        .filter(|icon| {
-            let aliases = match icon {
-                Symbol::Lock | Symbol::ShieldCheck | Symbol::Key => {
-                    "security password auth 安全 密码"
-                }
-                Symbol::User | Symbol::Users | Symbol::UserPlus => "person account 用户",
-                Symbol::Search => "find magnifier 搜索",
-                Symbol::Trash => "delete remove 删除",
-                Symbol::Settings => "gear preferences 设置",
-                _ => "",
-            };
-            json!(icon).as_str().is_some_and(|n| n.contains(&keyword)) || aliases.contains(&keyword)
-        })
-        .collect();
-    let total = names.len();
-    if !keyword.is_empty()
-        && let Some(index) = names.iter().position(|icon| json!(icon) == keyword)
-    {
-        names[..=index].rotate_right(1);
+    if source == Some(IconSource::Iconify) {
+        ensure!(iconify.enabled, "Iconify 搜索未启用，请先在设置中开启");
+        let result = crate::iconify::search(
+            &iconify.endpoint,
+            query.as_deref().unwrap_or_default(),
+            limit,
+        )?;
+        return Ok(json!({"items":result.icons,"source":"iconify","truncated":result.total>limit}));
     }
-    names.truncate(limit);
-    Ok(json!({"items":names,"truncated":total>limit}))
+    let (names, total) = design_api::search_icons(query.as_deref(), limit);
+    Ok(json!({"items":names,"source":"local","truncated":total>limit}))
 }
 
 fn resource_nodes(doc: &Document, kind: Resource) -> impl Iterator<Item = Value> + '_ {

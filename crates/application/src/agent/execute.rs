@@ -342,7 +342,11 @@ impl Run {
                 limit,
                 cursor,
             } => resources::list(&e.doc, &self.references, kind, limit, cursor)?,
-            Tool::SearchIcons { query, limit } => resources::icons(query, limit)?,
+            Tool::SearchIcons {
+                query,
+                limit,
+                source,
+            } => resources::icons(query, limit, source, &self.iconify)?,
             Tool::Inspect { ids, include } => {
                 let (data, names) = inspect::inspect(e, &ids, &include)?;
                 store.message(&self.conversation.id, "inspect", &names)?;

@@ -54,6 +54,28 @@ impl Scope {
     pub(super) fn answer(&self, store: &Store, read: Read) -> Result<Value> {
         let (id, revision) = match &read {
             Read::List(args) => return Ok(text(self.list(store, args)?)),
+            Read::SearchIcons(args) => {
+                let limit = args.limit.unwrap_or(16);
+                ensure!(
+                    (1..=design_api::MAX_PAGE).contains(&limit),
+                    "limit must be 1-128"
+                );
+                if args.source == Some(design_api::IconSource::Iconify) {
+                    ensure!(self.iconify.enabled, "Iconify 搜索未启用，请先在设置中开启");
+                    let result = crate::iconify::search(
+                        &self.iconify.endpoint,
+                        args.query.as_deref().unwrap_or_default(),
+                        limit,
+                    )?;
+                    return Ok(text(
+                        json!({"items":result.icons,"source":"iconify","truncated":result.total > limit}),
+                    ));
+                }
+                let (items, total) = design_api::search_icons(args.query.as_deref(), limit);
+                return Ok(text(
+                    json!({"items":items,"source":"local","truncated":total > limit}),
+                ));
+            }
             Read::Design(a) => (a.design_id.as_deref(), a.revision),
             Read::Nodes(a) | Read::Styles(a) | Read::Components(a) => {
                 (Some(a.design_id.as_str()), Some(a.revision))
@@ -94,6 +116,7 @@ impl Scope {
                 changes(&doc, &published(&old, self.board.as_deref()), a.offset)
             }
             Read::List(_) => unreachable!(),
+            Read::SearchIcons(_) => unreachable!(),
         };
         Ok(text(
             json!({"design_id":self.design,"revision":revision,"data":payload}),

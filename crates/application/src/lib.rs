@@ -14,14 +14,15 @@ mod agent;
 mod assets;
 mod export;
 mod history;
+mod iconify;
 mod undo;
 use undo::Track;
 mod package;
 pub use assets::Reference;
 mod share;
 pub use agent::{
-    Activity, Choice, Configuration, ModelKey, Phase, Preferences, Progress, Request, Service,
-    ServiceId, Tuning,
+    Activity, Choice, Configuration, IconifySettings, ModelKey, Phase, Preferences, Progress,
+    Request, Service, ServiceId, Tuning,
 };
 pub use model_gateway::{Effort, Model, ModelTransport, Provider};
 pub use share::{Access, design_prompt};
@@ -48,6 +49,7 @@ pub enum Command {
         reply: std::sync::mpsc::Sender<Result<Vec<Model>>>,
     },
     Configure(Configuration),
+    ConfigureIconify(IconifySettings),
     Prefer {
         choice: Choice,
         select: bool,
@@ -280,6 +282,13 @@ impl Host {
             }
             Command::Prefer { choice, select } => self.jobs.prefer(choice, select),
             Command::Configure(config) => self.jobs.configure(config),
+            Command::ConfigureIconify(settings) => {
+                self.jobs.configure_iconify(settings.clone())?;
+                for service in &self.shares {
+                    service.set_iconify(settings.clone());
+                }
+                Ok(())
+            }
             Command::EnableService(id, enabled) => self.jobs.enable(id, enabled),
             Command::RemoveService(id) => self.jobs.remove(id),
             Command::Reference(id, r) => self.reference(&id, r),

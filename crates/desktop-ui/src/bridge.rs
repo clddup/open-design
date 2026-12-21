@@ -166,7 +166,7 @@ fn dispatch(
                 .ok()?;
             return Some(true);
         }
-        Command::Configure(_) => Some(Response::Configured),
+        Command::Configure(_) | Command::ConfigureIconify(_) => Some(Response::Configured),
         Command::ExportFromDialog(_, format) => Some(Response::Exported(match format {
             application::Format::BoardsPng(ids) | application::Format::BoardsSvg(ids) => ids.len(),
             _ => 1,

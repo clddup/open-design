@@ -85,6 +85,18 @@ pub struct Preview {
     pub region: Option<[f32; 4]>,
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IconSearch {
+    /// Optional name or keyword, including Chinese aliases.
+    pub query: Option<String>,
+    #[schemars(range(min = 1, max = 128))]
+    pub limit: Option<usize>,
+    /// Use the built-in catalog by default, or the configured Iconify server.
+    #[serde(default)]
+    pub source: Option<crate::IconSource>,
+}
+
 macro_rules! tools {
     ($($variant:ident($ty:ty) => $name:literal, $help:literal);* $(;)?) => {
         #[derive(Debug,Serialize,Deserialize)]
@@ -110,4 +122,5 @@ tools! {
     Preview(Preview) => "get_preview","Render the design or one authorized artboard as PNG.";
     Asset(Asset) => "get_asset","Retrieve a referenced PNG by SHA-256 or SVG by path node ID. PNGs >=8 MiB or with offset return base64 pages: decode data per page and request next_offset as offset at the same revision until null. Verify the combined bytes against the ID.";
     Changes(Changes) => "get_changes","List changed and removed IDs since an authorized revision.";
+    SearchIcons(IconSearch) => "search_icons","Find available vector icons by name or keyword. Uses the built-in catalog by default; pass source=iconify to query the configured Iconify server. Results are read-only catalog data and can be used to choose an icon when implementing a handoff.";
 }

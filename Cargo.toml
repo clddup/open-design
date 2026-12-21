@@ -28,6 +28,7 @@ uuid = { version = "=1.29.2", features = ["v4"] }
 base64 = "=0.22.1"
 skia-safe = { version = "=0.159.0", features = ["textlayout"] }
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "process", "io-util", "macros", "time", "sync"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
 [profile.dev]
 debug = 1

@@ -69,6 +69,7 @@ struct Run {
     selected: Vec<String>,
     region: Option<[f32; 4]>,
     restrict: bool,
+    iconify: IconifySettings,
     partial: String,
     thinking: String,
     summary: bool,
@@ -222,6 +223,7 @@ impl Host {
             .map(|(id, _)| id.as_str());
         ensure!(active == replacing, "当前任务已经变化，请重新发送");
         let gateway = jobs.resolve(&r.model)?;
+        let iconify = jobs.iconify_settings();
         if let Some(id) = replacing {
             self.stop(id)?;
         }
@@ -241,6 +243,7 @@ impl Host {
             selected: r.scope.ids,
             region: r.region,
             restrict: r.restrict,
+            iconify,
             partial: String::new(),
             thinking: String::new(),
             summary: false,

@@ -2,8 +2,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 mod profiles;
 mod vault;
-pub use profiles::Preferences;
 pub(super) use profiles::Profiles;
+pub use profiles::{IconifySettings, Preferences};
 
 pub type ServiceId = Uuid;
 
@@ -116,6 +116,19 @@ impl Connection {
 }
 
 impl Jobs {
+    pub(crate) fn iconify_settings(&self) -> IconifySettings {
+        self.profiles.preferences.iconify.clone()
+    }
+
+    pub(crate) fn configure_iconify(&mut self, mut settings: IconifySettings) -> Result<()> {
+        settings.endpoint = crate::iconify::validate_endpoint(&settings.endpoint)?;
+        let mut preferences = (*self.profiles.preferences).clone();
+        preferences.iconify = settings;
+        self.profiles
+            .save(&self.services, preferences)
+            .context("Iconify 配置未保存")
+    }
+
     fn index(&self, id: ServiceId) -> Result<usize> {
         self.services
             .iter()
