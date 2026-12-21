@@ -19,6 +19,13 @@ pub(super) fn canvas(doc: &Document, selected: &[String], refs: &[storage::Attac
         "id":n.id,"name":n.name,"x":n.x,"y":n.y,"width":n.width,"height":n.height,
         "node_count":doc.rendered(Some(&n.id)).filter(|child|!child.id.contains('/')).count()
     })).collect();
+    let layout_profiles: Vec<_> = doc
+        .boards()
+        .take(128)
+        .map(|(board, _)| {
+            json!({"id":board.id,"profile":design_api::layout_profile(board.width, board.height)})
+        })
+        .collect();
     let styles: BTreeSet<_> = doc
         .nodes()
         .values()
@@ -26,6 +33,7 @@ pub(super) fn canvas(doc: &Document, selected: &[String], refs: &[storage::Attac
         .flatten()
         .collect();
     json!({"total_nodes":doc.nodes().len(),"artboards":boards,"truncated":doc.boards().count()>boards.len(),
+    "layout_profiles":layout_profiles,
     "selection":selected,"components":doc.nodes().values().filter(|n|matches!(n.content,Content::Component)).count(),
     "styles":styles.len(),"assets":images(doc,refs).len()})
 }

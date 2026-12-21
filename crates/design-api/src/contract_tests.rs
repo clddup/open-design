@@ -6,6 +6,19 @@ fn props(name: &str) -> &'static Value {
     &TOOLS.iter().find(|t| t.name == name).unwrap().parameters["properties"]
 }
 
+#[test]
+fn layout_profile_scales_for_desktop_and_mobile_viewports() {
+    let desktop = layout_profile(1440., 900.);
+    assert_eq!(desktop["density"], "comfortable");
+    assert_eq!(desktop["content_max_width"], 1200.);
+    assert_eq!(desktop["font_sizes"]["heading"], 48);
+
+    let mobile = layout_profile(375., 812.);
+    assert_eq!(mobile["density"], "compact");
+    assert_eq!(mobile["content_max_width"], 343.);
+    assert_eq!(mobile["font_sizes"]["heading"], 32);
+}
+
 fn build(nodes: Value) -> anyhow::Result<Edit> {
     let Tool::Create { nodes, .. } = Tool::parse("create", json!({"nodes":nodes}))? else {
         unreachable!()

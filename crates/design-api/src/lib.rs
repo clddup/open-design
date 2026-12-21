@@ -6,6 +6,8 @@ mod contract_tests;
 pub use changes::*;
 mod query;
 pub use query::*;
+mod layout;
+pub use layout::profile as layout_profile;
 mod lettering;
 pub use lettering::TextInput;
 mod icons;
@@ -106,7 +108,7 @@ pub enum Tool {
         #[schemars(range(min = MIN_PREVIEW, max = MAX_PREVIEW))]
         max_size: Option<u32>,
     },
-    /// Independent visual critique of 1-4 visible IDs, optionally focused on specific concerns.
+    /// Independent visual critique of 1-4 visible IDs. The reviewer returns PASS unless a material blocker prevents acceptance; optional polish suggestions do not require another edit.
     Review {
         #[schemars(length(min = 1, max = MAX_REVIEW))]
         ids: Vec<String>,

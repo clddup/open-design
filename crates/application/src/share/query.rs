@@ -107,7 +107,16 @@ fn summary(doc: &Published<'_>, offset: usize) -> Value {
         .map(|n| json!({"id":n.id,"name":n.name,"x":n.x,"y":n.y,"width":n.width,"height":n.height,"fill":n.fill}))
         .collect();
     let next = iter.next().map(|_| offset + boards.len());
+    let layout_profiles: Vec<_> = doc
+        .values()
+        .filter(|node| node.parent.is_none() && matches!(node.content, Content::Artboard))
+        .take(128)
+        .map(|board| {
+            json!({"id":board.id,"profile":design_api::layout_profile(board.width, board.height)})
+        })
+        .collect();
     json!({"artboards":boards,"count":doc.len(),"format":1,"next_offset":next,
+        "layout_profiles":layout_profiles,
         "web_guidance":design_api::read::WEB_LAYOUT,
         "next":"Use the returned design_id and revision for get_nodes, get_styles and get_preview. Pass a board ID as artboard, not design_id or ids."})
 }

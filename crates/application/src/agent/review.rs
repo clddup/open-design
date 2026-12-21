@@ -148,6 +148,40 @@ impl Ticket {
     }
 }
 
+fn status(text: &str) -> (&'static str, bool) {
+    let mut explicit = None;
+    for line in text.lines() {
+        let upper = line.trim().to_ascii_uppercase();
+        if let Some(value) = upper.strip_prefix("STATUS:") {
+            explicit = Some(if value.contains("BLOCK") {
+                "blocked"
+            } else {
+                "pass"
+            });
+        } else if let Some(value) = upper.strip_prefix("状态：") {
+            explicit = Some(if value.contains("阻塞") {
+                "blocked"
+            } else {
+                "pass"
+            });
+        }
+    }
+    if let Some(value) = explicit {
+        return (value, true);
+    }
+    let lower = text.to_lowercase();
+    let mentions_blocker = lower.contains("blocker") || lower.contains("阻塞性问题");
+    let denies_blocker = lower.contains("no blocker")
+        || lower.contains("无阻塞")
+        || lower.contains("没有阻塞")
+        || lower.contains("不存在阻塞");
+    if mentions_blocker && !denies_blocker {
+        ("blocked", false)
+    } else {
+        ("pass", false)
+    }
+}
+
 impl Run {
     pub(super) fn review(
         &self,
@@ -236,7 +270,10 @@ impl Run {
             ticket.revision == e.doc.revision(),
             "stale review: discard old capture and inspect current revision"
         );
-        let result = json!({"visual_review":text,"reviewed_revision":ticket.revision,
+        let (review_status, review_explicit) = status(&text);
+        let result = json!({"visual_review":text,"review_status":review_status,
+            "review_explicit":review_explicit,
+            "reviewed_revision":ticket.revision,
             "targets":ticket.ids,"domain":ticket.domain,"focus":ticket.focus});
         let scope = result["domain"]
             .as_str()
@@ -248,7 +285,12 @@ impl Run {
         if let Some(domain) = ticket.domain {
             targets = format!("{} · {targets}", progress::domain_name(domain));
         }
-        let body = format!("{targets}\n{text}");
+        let conclusion = if review_status == "blocked" {
+            "存在阻塞问题"
+        } else {
+            "通过（仅保留非阻塞建议）"
+        };
+        let body = format!("{targets}\n审核结论：{conclusion}\n{text}");
         store.review(&self.conversation.id, ticket.revision, &body, scope)?;
         self.reviews.insert(ticket.key(), result.clone());
         Ok(result)
@@ -264,5 +306,23 @@ impl Run {
             .map(|m| m.body)
             .collect();
         Ok(brief)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status;
+
+    #[test]
+    fn only_explicit_blockers_block_a_review() {
+        assert_eq!(
+            status("STATUS: PASS\nSUGGESTIONS:\n收紧间距"),
+            ("pass", true)
+        );
+        assert_eq!(
+            status("STATUS: BLOCKED\nBLOCKERS:\n按钮被裁切"),
+            ("blocked", true)
+        );
+        assert_eq!(status("没有阻塞性问题，但可以优化阴影"), ("pass", false));
     }
 }

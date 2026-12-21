@@ -254,7 +254,13 @@ impl Timeline {
         let text = msg.body.as_str();
         if let Some(rev) = msg.revision {
             if msg.role == "review" {
-                let label = format!("已复核设计 · v{rev}");
+                let label = if text.contains("审核结论：通过") {
+                    format!("审核通过 · v{rev}")
+                } else if text.contains("审核结论：存在阻塞问题") {
+                    format!("需要修正 · v{rev}")
+                } else {
+                    format!("已复核设计 · v{rev}")
+                };
                 if self.toggle(ui, index, Icon::Eye, &label) {
                     ui.text(text).text_sm().selectable();
                     return ui.button("查看复核时的版本").small().ghost().clicked();

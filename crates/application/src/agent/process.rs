@@ -137,7 +137,7 @@ impl Process {
                     pending = answer.calls;
                     continue;
                 }
-                Worker::Finish if observation.is_none() && pending.is_empty() => {
+                Worker::Finish if pending.is_empty() => {
                     drop(stdin);
                     return wait(child).await.map(|_| End::Finished);
                 }

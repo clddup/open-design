@@ -54,7 +54,7 @@ fn execute(
     calls: Vec<PendingToolCall>,
     reader: &mut impl BufRead,
     writer: &mut impl Write,
-) -> Result<()> {
+) -> Result<bool> {
     let mut pending = Vec::new();
     let mut batch = Vec::new();
     for item in calls {
@@ -72,6 +72,11 @@ fn execute(
     send(writer, Worker::Execute { calls: batch })?;
     let ToolReceipt { results } = receive(reader)?;
     ensure!(pending.len() == results.len(), "missing tool receipts");
+    let passed = results.iter().any(|result| {
+        result["ok"] == true
+            && result["result"]["review_status"] == "pass"
+            && result["result"]["review_explicit"] == true
+    });
     for (index, (call, result)) in pending.into_iter().zip(results).enumerate() {
         ensure!(
             result["index"] == index && result["tool"] == call.name().as_str(),
@@ -87,7 +92,7 @@ fn execute(
         };
         run.answer(call.answer(answer))?;
     }
-    Ok(())
+    Ok(passed)
 }
 
 pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
@@ -106,7 +111,9 @@ pub fn run(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> {
                 );
             }
             Ok(AgentRunStep::CallTools { calls }) => {
-                execute(&mut run, calls, &mut reader, &mut writer)?
+                if execute(&mut run, calls, &mut reader, &mut writer)? {
+                    return send(&mut writer, Worker::Finish);
+                }
             }
             Ok(AgentRunStep::Done(_)) => return send(&mut writer, Worker::Finish),
             Err(PromptError::MaxTurns { .. }) => return send(&mut writer, Worker::BudgetReached),
