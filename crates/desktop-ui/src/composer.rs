@@ -201,6 +201,9 @@ impl Workbench {
                 ui.spacer();
                 if !self.canvas.selected.is_empty() {
                     ui.checkbox(&mut self.composer.restrict, "仅改选区");
+                    if self.state.activity.current_run.is_some() {
+                        ui.text("已随本轮发送").text_sm().muted();
+                    }
                     self.selection_menu(ui);
                 }
                 if ui
