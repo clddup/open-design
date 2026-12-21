@@ -16,6 +16,7 @@ fn service(id: Option<ServiceId>, key: String) -> Command {
 
 #[cfg(any(target_os = "macos", windows))]
 #[test]
+#[ignore = "需要交互式系统凭据存储，不得在自动测试中访问用户钥匙串"]
 fn credential_roundtrip_is_scoped_to_original_service() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let key = Uuid::new_v4().to_string();

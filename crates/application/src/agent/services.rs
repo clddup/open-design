@@ -93,21 +93,22 @@ impl Connection {
 
     fn resolve(&self, choice: &Choice) -> Result<Gateway> {
         ensure!(self.info.enabled, "模型服务已停用");
-        let model = self
+        let model_window = self
             .info
             .models
             .iter()
             .find(|m| m.id == choice.key.id)
+            .map(|model| model.window)
             .context("模型已移除，请重新选择")?;
         let gateway = self.gateway.as_ref().context("请重新设置 API Key")?;
         let mut options = gateway.options();
         options.window = choice
             .tuning
             .window
-            .or(model.window)
+            .or(model_window)
             .unwrap_or(options.window);
         ensure!(
-            model.window.is_none_or(|limit| options.window <= limit),
+            model_window.is_none_or(|limit| options.window <= limit),
             "超过模型上下文窗口"
         );
         options.effort = choice.tuning.effort;

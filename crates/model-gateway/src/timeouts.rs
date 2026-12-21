@@ -93,17 +93,17 @@ async fn active_requests_do_not_share_a_deadline() -> Result<()> {
     let start = tokio::time::Instant::now();
     for _ in 0..2 {
         let mut f = connected(Provider::OpenAi).await?;
-        for _ in 0..7 {
+        for _ in 0..4 {
             f.emit(json!({"choices":[{"delta":{"content":"a"}}]}))
                 .await?;
             assert_eq!(f.updates.recv().await.as_deref(), Some("Text(\"a\")"));
-            elapse(70).await;
+            elapse(30).await;
         }
         f.emit(json!({"choices":[{"delta":{},"finish_reason":"stop"}]}))
             .await?;
-        assert_eq!(f.reader.await??.text, "aaaaaaa");
+        assert_eq!(f.reader.await??.text, "aaaa");
     }
-    assert!(start.elapsed() >= Duration::from_secs(980));
+    assert!(start.elapsed() >= Duration::from_secs(240));
     Ok(())
 }
 
@@ -112,7 +112,7 @@ async fn idle_body_reports_a_read_stall_not_a_decoding_error() -> Result<()> {
     let f = connected(Provider::OpenAi).await?;
     pause();
     let error = f.reader.await?.unwrap_err();
-    assert_eq!(error.to_string(), "模型响应中断：120 秒未收到数据");
+    assert_eq!(error.to_string(), "模型响应中断：60 秒未收到数据");
     Ok(())
 }
 
@@ -423,15 +423,15 @@ async fn only_explicit_reasoning_summaries_are_persistent() -> Result<()> {
 #[tokio::test]
 async fn single_model_call_still_has_a_deadline() -> Result<()> {
     let mut f = connected(Provider::OpenAi).await?;
-    for _ in 0..13 {
+    for _ in 0..6 {
         f.emit(json!({"choices":[{"delta":{"content":"a"}}]}))
             .await?;
         assert_eq!(f.updates.recv().await.as_deref(), Some("Text(\"a\")"));
-        elapse(70).await;
+        elapse(50).await;
     }
     let error = f.reader.await?.unwrap_err();
     assert!(
-        error.to_string().contains("单次模型请求超过 15 分钟"),
+        error.to_string().contains("单次模型请求超过 5 分钟"),
         "{error}"
     );
     Ok(())

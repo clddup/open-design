@@ -1,5 +1,6 @@
 // The settings file contains only a keychain locator or a user-bound DPAPI blob.
 use super::*;
+use std::collections::HashMap;
 
 fn scope(root: &Path, info: &Service) -> String {
     let mut data = root.as_os_str().as_encoded_bytes().to_vec();
@@ -7,6 +8,14 @@ fn scope(root: &Path, info: &Service) -> String {
     data.extend_from_slice(info.provider.name().as_bytes());
     data.extend_from_slice(info.endpoint.as_bytes());
     storage::digest(&data)
+}
+
+pub(super) fn locator(root: &Path, info: &Service) -> String {
+    scope(root, info)
+}
+
+pub(super) fn load_all() -> Result<Option<HashMap<String, String>>> {
+    platform::load_all().context("无法读取模型凭据")
 }
 
 pub(super) fn save(root: &Path, info: &Service, key: &str) -> Result<String> {
@@ -25,29 +34,49 @@ pub(super) fn remove(root: &Path, info: &Service, token: &str) -> Result<()> {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
+    use security_framework::passwords::{get_generic_password, set_generic_password};
 
     const SERVICE: &str = "OpenDesign · Model API";
+    const BUNDLE_ACCOUNT: &str = "OpenDesign";
+
+    fn read_bundle() -> Result<HashMap<String, String>> {
+        match get_generic_password(SERVICE, BUNDLE_ACCOUNT) {
+            Ok(data) => Ok(serde_json::from_slice(&data)?),
+            Err(error) if error.code() == -25300 => Ok(HashMap::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn write_bundle(values: &HashMap<String, String>) -> Result<()> {
+        let data = serde_json::to_vec(values)?;
+        set_generic_password(SERVICE, BUNDLE_ACCOUNT, &data)?;
+        Ok(())
+    }
+
+    pub(super) fn load_all() -> Result<Option<HashMap<String, String>>> {
+        Ok(Some(read_bundle()?))
+    }
 
     pub(super) fn save(scope: &str, key: &str) -> Result<String> {
-        let id = Uuid::new_v4();
-        set_generic_password(SERVICE, &format!("{scope}:{id}"), key.as_bytes())?;
-        Ok(id.to_string())
+        let mut values = read_bundle()?;
+        values.insert(scope.to_owned(), key.to_owned());
+        write_bundle(&values)?;
+        Ok(scope.to_owned())
     }
 
-    pub(super) fn load(scope: &str, token: &str) -> Result<String> {
-        let account = format!("{scope}:{}", Uuid::parse_str(token)?);
-        Ok(String::from_utf8(get_generic_password(SERVICE, &account)?)?)
-    }
-
-    pub(super) fn remove(scope: &str, token: &str) -> Result<()> {
-        let account = format!("{scope}:{}", Uuid::parse_str(token)?);
-        match delete_generic_password(SERVICE, &account) {
-            Err(e) if e.code() != -25300 => Err(e.into()), // errSecItemNotFound
-            _ => Ok(()),
+    pub(super) fn load(scope: &str, _token: &str) -> Result<String> {
+        if let Some(key) = read_bundle()?.get(scope) {
+            return Ok(key.clone());
         }
+        anyhow::bail!("未找到模型 API Key，请重新设置")
+    }
+
+    pub(super) fn remove(scope: &str, _: &str) -> Result<()> {
+        let mut values = read_bundle()?;
+        if values.remove(scope).is_some() {
+            write_bundle(&values)?;
+        }
+        Ok(())
     }
 }
 
@@ -114,6 +143,10 @@ mod platform {
         // No separate vault entry: atomically replacing the settings file removes the blob.
         Ok(())
     }
+
+    pub(super) fn load_all() -> Result<Option<HashMap<String, String>>> {
+        Ok(None)
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -126,5 +159,9 @@ mod platform {
     pub(super) use save as load;
     pub(super) fn remove(_: &str, _: &str) -> Result<()> {
         anyhow::bail!("不支持的凭据类型")
+    }
+
+    pub(super) fn load_all() -> Result<Option<HashMap<String, String>>> {
+        Ok(None)
     }
 }

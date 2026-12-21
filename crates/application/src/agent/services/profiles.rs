@@ -48,15 +48,15 @@ pub(in crate::agent) struct Profiles {
 }
 
 impl Saved {
-    fn restore(self, root: &Path) -> Result<Connection> {
+    fn restore(self, key: Option<String>, locator: String) -> Result<Connection> {
         let Self {
             mut info,
-            credential,
+            credential: old_credential,
         } = self;
         validate_name(&info.name)?;
-        let key = credential
+        let key = old_credential
             .as_ref()
-            .map(|t| vault::load(root, &info, t))
+            .map(|_| key.context("无法读取 API Key"))
             .transpose();
         let gateway = match key {
             Ok(value) => Some(
@@ -70,6 +70,11 @@ impl Saved {
             ),
             // Keep the service editable if system credential access is denied.
             Err(_) => None,
+        };
+        let credential = if gateway.is_some() {
+            Some(locator)
+        } else {
+            old_credential
         };
         info.has_key = gateway.is_some() && credential.is_some();
         Ok(Connection {
@@ -121,9 +126,12 @@ impl Profiles {
         );
         let mut ids = HashSet::new();
         let mut services = Vec::new();
+        let credentials = vault::load_all().ok().flatten().unwrap_or_default();
         for saved in file.services {
-            ensure!(ids.insert(saved.info.id), "服务重复");
-            services.push(saved.restore(&self.root)?);
+            let id = saved.info.id;
+            ensure!(ids.insert(id), "服务重复");
+            let locator = vault::locator(&self.root, &saved.info);
+            services.push(saved.restore(credentials.get(&locator).cloned(), locator)?);
         }
         let prefs = file.preferences.filtered(&services);
         Ok(Some((services, prefs)))

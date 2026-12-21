@@ -5,6 +5,8 @@ use std::collections::VecDeque;
 
 pub(super) use design_api::MAX_BATCH as BATCH;
 pub(super) const RECENT_COMMITS: usize = 6;
+const MAX_READS_AFTER_FAILED_WRITE: usize = 4;
+const MAX_FAILED_WRITES: usize = 2;
 
 pub(super) fn targets(ids: &[String]) -> Vec<String> {
     let mut key = ids.to_vec();
@@ -36,6 +38,9 @@ pub(super) struct Budget {
     revision: Option<u64>,
     reads: VecDeque<Value>,
     rejected: VecDeque<Value>,
+    reads_since_commit: usize,
+    failed_writes: usize,
+    stop_reason: Option<String>,
 }
 impl Budget {
     pub fn new(limit: usize) -> Self {
@@ -45,10 +50,12 @@ impl Budget {
         }
     }
     pub fn available(&self) -> bool {
-        self.used < self.limit
+        self.used < self.limit && self.stop_reason.is_none()
     }
     pub fn pause(&self) -> String {
-        format!("已达本次设计调用上限（{} 次），保留已提交内容", self.used)
+        self.stop_reason
+            .clone()
+            .unwrap_or_else(|| format!("已达本次设计调用上限（{} 次），保留已提交内容", self.used))
     }
     pub fn record(
         &mut self,
@@ -62,6 +69,8 @@ impl Budget {
             self.reads.clear();
             self.copy_ids = None;
             self.rejected.clear();
+            self.reads_since_commit = 0;
+            self.failed_writes = 0;
         }
         let mut result = ctx["last_tool_result"].take();
         let ok = result.get("failed").is_none();
@@ -70,10 +79,22 @@ impl Budget {
         let mut receipt = json!({"call_id":format!("{}-{index}",self.used),"index":index,"tool":name,"revision":revision,"ok":ok,"notices":[],"committed":committed});
         if !ok {
             if design_api::writes(name) {
+                self.failed_writes += 1;
                 if self.rejected.len() == 6 {
                     self.rejected.pop_front();
                 }
                 self.rejected.push_back(json!({"code":result["code"],"path":result["path"],"expected":result["expected"].as_str().filter(|s|s.len()<=96)}));
+                if self.failed_writes >= MAX_FAILED_WRITES {
+                    self.stop_reason = Some(format!(
+                        "连续 {} 次写入失败，已暂停以避免重复重试；请扩大选区或调整操作范围",
+                        self.failed_writes
+                    ));
+                    receipt["notices"] = json!([{
+                        "code":"write_stall",
+                        "level":"error",
+                        "message":"连续写入失败，停止继续读取和重试"
+                    }]);
+                }
             }
             if let Some(fields) = result.as_object_mut() {
                 fields.remove("failed");
@@ -83,13 +104,26 @@ impl Budget {
             return Ok(receipt);
         }
         if committed {
+            self.failed_writes = 0;
             self.remember_commit(&result);
             if let Some(fields) = result.as_object_mut() {
                 fields.remove("committed");
             }
             result["issues"] = ctx["text_issues"].clone();
         } else if let Some(key) = key {
+            self.reads_since_commit += 1;
             self.note_read(&mut receipt, key);
+            if self.failed_writes > 0 && self.reads_since_commit >= MAX_READS_AFTER_FAILED_WRITE {
+                self.stop_reason = Some(format!(
+                    "写入失败后连续读取 {} 次仍未产生修改，已暂停以避免任务陷入检查循环",
+                    self.reads_since_commit
+                ));
+                receipt["notices"] = json!([{
+                    "code":"read_stall",
+                    "level":"error",
+                    "message":"连续读取未产生修改，请直接提交修改或结束任务"
+                }]);
+            }
         }
         receipt["result"] = result;
         Ok(receipt)
@@ -106,6 +140,7 @@ impl Budget {
         self.reads.push_back(key);
     }
     fn remember_commit(&mut self, result: &Value) {
+        self.reads_since_commit = 0;
         self.copy_ids = result.get("id_map").cloned();
         let mut summary = result.clone();
         if let Some(fields) = summary.as_object_mut() {

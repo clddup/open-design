@@ -4,7 +4,8 @@ use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const READ_TIMEOUT: Duration = Duration::from_secs(120);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 mod catalog;
 mod context;
@@ -57,12 +58,9 @@ impl Gateway {
         tools: bool,
         update: impl FnMut(Update),
     ) -> Result<Answer> {
-        tokio::time::timeout(
-            Duration::from_secs(900),
-            self.complete(prompt, tools, update),
-        )
-        .await
-        .context("单次模型请求超过 15 分钟，保留已提交内容")?
+        tokio::time::timeout(REQUEST_TIMEOUT, self.complete(prompt, tools, update))
+            .await
+            .context("单次模型请求超过 5 分钟，保留已提交内容")?
     }
 
     pub async fn generate(&self, prompt: Prompt<'_>, update: impl FnMut(Update)) -> Result<Answer> {

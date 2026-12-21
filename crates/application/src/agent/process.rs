@@ -24,6 +24,9 @@ fn focus(instructions: &str, context: &Value) -> String {
     if progress["remaining_after_this"] == 0 {
         prompt.push_str("\nThere is no follow-up turn for another read or review. Report unresolved work honestly.");
     }
+    if progress["repeated_read"] == true {
+        prompt.push_str("\nA previous read repeated an earlier query. Stop inspecting the same detail; make the smallest valid edit or finish with the remaining issue.");
+    }
     prompt
 }
 

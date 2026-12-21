@@ -227,7 +227,16 @@ fn input_issue(e: &design_api::InputError, why: &str) -> Value {
 }
 
 fn diagnostic(error: &anyhow::Error, why: &str, node_list: NodeList) -> Value {
-    if let Some(e) = error.downcast_ref::<BatchLimitError>() {
+    if why.contains("outside selection") {
+        issue(
+            why,
+            "selection_scope",
+            node_list.prefix,
+            json!("selected subtree"),
+            json!("target outside selected subtree"),
+            "Do not retry this target. A visual overlap does not expand only_edit_selection; update selected descendants only, or ask the user to select the target layers / disable the selection restriction.",
+        )
+    } else if let Some(e) = error.downcast_ref::<BatchLimitError>() {
         issue(
             why,
             "batch_too_large",
@@ -303,7 +312,7 @@ fn parent_issue(e: &design_core::ParentError, why: &str, list: &NodeList) -> Val
     } else {
         (
             "not_container",
-            "Use a frame instead of a leaf shape for the parent, or put both layers under the same container with corrected local coordinates.",
+            "Do not retry this parent: it is a leaf shape, not a container. Use an existing frame as the parent, or update the existing nodes without reparenting.",
         )
     };
     issue(
