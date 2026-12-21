@@ -237,6 +237,7 @@ impl Workbench {
                     self.panels.settings = None;
                     self.notice.clear();
                 }
+                Ok(bridge::Response::IconifyConfigured) => self.notice.clear(),
                 Ok(bridge::Response::Sent(id, text)) => self.composer.accepted(&id, &text),
                 Ok(bridge::Response::TextSaved(result)) => self.text_saved(result),
                 Ok(bridge::Response::Exported(count)) => self.panels.exported = Some(count),

@@ -6,6 +6,7 @@ type Request = (Target, Command, cpui::Waker);
 
 pub enum Response {
     Configured,
+    IconifyConfigured,
     Exported(usize),
     Sent(String, String),
     TextSaved(Result<()>),
@@ -166,7 +167,8 @@ fn dispatch(
                 .ok()?;
             return Some(true);
         }
-        Command::Configure(_) | Command::ConfigureIconify(_) => Some(Response::Configured),
+        Command::Configure(_) => Some(Response::Configured),
+        Command::ConfigureIconify(_) => Some(Response::IconifyConfigured),
         Command::ExportFromDialog(_, format) => Some(Response::Exported(match format {
             application::Format::BoardsPng(ids) | application::Format::BoardsSvg(ids) => ids.len(),
             _ => 1,
